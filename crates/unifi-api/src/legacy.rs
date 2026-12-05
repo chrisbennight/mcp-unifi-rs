@@ -29,7 +29,8 @@ use crate::{
     ApiError, BoundedMessage, TlsMode, http,
     models::{
         ActiveClient, DpiAvailability, DpiReport, HealthSubsystem, NetworkConf, PortForward,
-        PortForwardPatch, RogueAp, SiteWanSample, TrafficRoute, TrafficRule, WlanConf, WlanPatch,
+        PortForwardPatch, RogueAp, SiteWanSample, TrafficRoute, TrafficRule, VpnNetworkRecord,
+        WlanConf, WlanPatch,
     },
     protect::{
         ProtectBootstrap, ProtectEvent, ProtectEventContinuation, ProtectEventPage,
@@ -485,6 +486,90 @@ impl LegacyClient {
                 site,
                 &["rest", "wlanconf", id],
                 Some(body),
+            )
+            .await?;
+        Ok((status, response))
+    }
+
+    /// One `rest/networkconf` record read once, as both the VPN-relevant
+    /// projection with every stored property and a fingerprint of the same
+    /// response, so a VPN update can be judged against one moment.
+    ///
+    /// The record is returned whatever its purpose; the caller decides
+    /// whether it is a VPN record it may change. It carries pre-shared keys
+    /// and private keys and must never be logged.
+    ///
+    /// # Errors
+    ///
+    /// Returns an [`ApiError`] when the session, request, or decoding fails,
+    /// including the accepted controller response when it contains no row,
+    /// several rows, or a row with a different id.
+    pub async fn vpn_network_snapshot(
+        &self,
+        site: &str,
+        id: &str,
+    ) -> Result<(VpnNetworkRecord, RecordFingerprint), ApiError> {
+        let (rows, bytes): (Vec<serde_json::Map<String, serde_json::Value>>, Vec<u8>) = self
+            .request_with_reauth_with_bytes(
+                RequestClass::IdempotentRead,
+                Method::GET,
+                site,
+                &["rest", "networkconf", id],
+                None,
+            )
+            .await?;
+        let row = legacy_detail_row(rows, &bytes, "network configuration")?;
+        let fingerprint = RecordFingerprint(row.clone());
+        let mut record: VpnNetworkRecord =
+            serde_json::from_value(serde_json::Value::Object(row.clone()))
+                .map_err(|error| crate::error::decode_failure(&error, &bytes))?;
+        validate_legacy_detail_id(&record.id, id, &bytes, "network configuration")?;
+        record.fields = row;
+        Ok((record, fingerprint))
+    }
+
+    /// Apply a partial update to one `rest/networkconf` record. Exactly the
+    /// given fields are sent, under the names given; no other property is
+    /// filled in. Returns the accepted HTTP status and complete controller
+    /// envelope.
+    ///
+    /// This is a mutation: it is never retried after an ambiguous transport
+    /// result. The controller acknowledges writes whose individual fields it
+    /// discards, so the caller must read the record back rather than treat
+    /// success as persistence.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`ApiError::Config`] for an empty update or one naming the
+    /// record's identity (`_id`, `site_id`) or `vpn_type`, which an update
+    /// must never send, and an [`ApiError`] when the session or request fails
+    /// or the controller rejects the write.
+    pub async fn update_vpn_network(
+        &self,
+        site: &str,
+        id: &str,
+        fields: &serde_json::Map<String, serde_json::Value>,
+    ) -> Result<(u16, Vec<u8>), ApiError> {
+        if fields.is_empty() {
+            return Err(ApiError::Config(
+                "network configuration update carries no fields".to_owned(),
+            ));
+        }
+        if let Some(field) = ["_id", "site_id", "vpn_type"]
+            .into_iter()
+            .find(|field| fields.contains_key(*field))
+        {
+            return Err(ApiError::Config(format!(
+                "network configuration update must not send {field}"
+            )));
+        }
+        let (_, status, response) = self
+            .request_with_reauth_with_status_bytes::<serde_json::Value>(
+                RequestClass::Mutation,
+                Method::PUT,
+                site,
+                &["rest", "networkconf", id],
+                Some(serde_json::Value::Object(fields.clone())),
             )
             .await?;
         Ok((status, response))

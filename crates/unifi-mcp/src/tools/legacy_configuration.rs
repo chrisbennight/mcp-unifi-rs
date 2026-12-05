@@ -171,7 +171,7 @@ struct ConfigurationRequest {
     family: ConfigurationFamily,
 }
 
-fn validate_id(id: &str) -> Result<(), McpError> {
+pub(super) fn validate_id(id: &str) -> Result<(), McpError> {
     if id.is_empty() || id.len() > 256 || matches!(id, "." | "..") {
         return Err(McpError::invalid_params(
             "id must be nonempty, non-dot, and at most 256 bytes",

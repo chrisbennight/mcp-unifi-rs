@@ -554,6 +554,64 @@ pub struct NetworkConf {
     pub dhcpd_stop: Option<String>,
 }
 
+/// One VPN record from the legacy `rest/networkconf/{id}` read: the few
+/// properties a VPN update decides on, plus every property the controller
+/// stores. Site-to-site tunnels, remote-user VPN servers, and VPN clients all
+/// live in this collection beside LAN and WAN networks.
+///
+/// `fields` holds controller configuration, including pre-shared keys and
+/// private keys, so the [`Debug`] form lists only the record id and how many
+/// properties it holds, and the structure must never be logged.
+#[derive(Clone, Deserialize)]
+pub struct VpnNetworkRecord {
+    #[serde(rename = "_id")]
+    pub id: String,
+    #[serde(default, deserialize_with = "text_or_none")]
+    pub name: Option<String>,
+    /// `site-vpn`, `remote-user-vpn`, `vpn-client`, or a non-VPN purpose.
+    #[serde(default, deserialize_with = "text_or_none")]
+    pub purpose: Option<String>,
+    /// Controller-reported VPN kind, such as `ipsec-vpn` or `wireguard-server`.
+    #[serde(default, deserialize_with = "text_or_none")]
+    pub vpn_type: Option<String>,
+    /// The official Integration API id of the same tunnel or server, when the
+    /// controller reports one.
+    #[serde(default, deserialize_with = "text_or_none")]
+    pub external_id: Option<String>,
+    /// `auto` or `manual` on remote-user VPN servers.
+    #[serde(default, deserialize_with = "text_or_none")]
+    pub setting_preference: Option<String>,
+    /// Every property of the record exactly as the controller reported it.
+    #[serde(skip)]
+    pub fields: serde_json::Map<String, serde_json::Value>,
+}
+
+/// A text property, or `None` when it is absent or not text. These properties
+/// only describe the record; a value of another type must not block an edit
+/// that does not depend on it.
+fn text_or_none<'de, D>(deserializer: D) -> Result<Option<String>, D::Error>
+where
+    D: serde::Deserializer<'de>,
+{
+    let value = Option::<serde_json::Value>::deserialize(deserializer)?;
+    Ok(value.and_then(|value| match value {
+        serde_json::Value::String(text) => Some(text),
+        _ => None,
+    }))
+}
+
+impl std::fmt::Debug for VpnNetworkRecord {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        formatter
+            .debug_struct("VpnNetworkRecord")
+            .field("id", &self.id)
+            .field("purpose", &self.purpose)
+            .field("vpn_type", &self.vpn_type)
+            .field("properties", &self.fields.len())
+            .finish_non_exhaustive()
+    }
+}
+
 /// One configured wireless network from the legacy `rest/wlanconf` read.
 /// `x_passphrase` is a controller configuration value.
 /// and never log the structure.
