@@ -31,7 +31,8 @@ trade the capability away to satisfy a stylistic or speculative concern.
   accepted controller error bodies are returned faithfully. The gateway owns
   disclosure and action policy. Do not hide or mask secrets the controller
   stores, such as passphrases, pre-shared keys, or private keys, in results,
-  previews, or errors. Mark the tool's input or result as sensitive instead.
+  previews, or errors. Instead, a tool that accepts them marks its input as
+  sensitive, and a tool that returns them marks its result as sensitive.
 - Gateway `/mcp` requests require both the rotating gateway bearer and a
   verified gateway identity JWT. Its catalog owns risk classification and
   group authorization. Direct HTTP requires its separate rotating bearer;
