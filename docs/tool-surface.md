@@ -898,6 +898,7 @@ it.
 |---|---|---|---|
 | `wlans.update` | yes | yes | yes |
 | `wlans.configure` | no | yes | yes |
+| `vpn.configure` | yes | yes | yes |
 | `clients.control` | no | no | yes |
 | `devices.control` | no | no | yes |
 | `devices.adopt` | no | yes | yes |
@@ -1003,6 +1004,76 @@ results.
 the source, target, ports, and protocol. Its preview shows the requested
 values and warns when the match or target changes; confirmed changes read the
 rule back and report any field the controller dropped or changed.
+
+### VPN updates: `vpn.configure`
+
+`vpn.configure` updates one existing VPN record: a site-to-site tunnel, a
+remote-user VPN server, or a VPN client of any type the controller supports. It
+takes `operation`, `id`, `configuration`, and `confirm` (default false).
+Currently, `update` is the only supported operation; it requires both `id` (the
+record's `rest/networkconf` `_id`) and `configuration`.
+
+`configuration` uses the controller's own field names, and every field is
+optional. It covers shared settings (`name`, `enabled`, `purpose`, subnets,
+DHCP and DNS for VPN clients, interface MTU, MSS clamping, `route_distance`,
+`local_port`, `setting_preference`, and binding and client options). It also
+covers local and remote networks (`local_vpn_subnets_mode`,
+`local_vpn_networkconf_ids`, `local_vpn_subnets`, `remote_vpn_subnets`,
+`remote_vpn_dynamic_subnets_enabled`), every `ipsec_*` field (including the
+generic, IKE, and ESP encryption, hash, Diffie-Hellman group, and lifetime
+fields), `x_ipsec_pre_shared_key`, and the OpenVPN, WireGuard, L2TP, PPTP
+client, and Identity VPN server fields with their `x_*` keys and certificates.
+A field is sent only when the caller names it. Unknown keys are rejected, and
+`_id`, `site_id`, and `vpn_type` cannot be set. `purpose` can only be set to
+`site-vpn`, `remote-user-vpn`, or `vpn-client`; LAN and WAN networks belong to
+`networks.configure`.
+
+Values are checked only for type, shape, and size: ordinary text can be at most
+1024 bytes; certificates, keys, and configuration files at most 64 KiB; lists
+at most 256 entries; and the whole configuration at most 1 MiB. The controller
+decides which values and combinations it accepts. The tool adds no rules of its
+own; for example, it does not require `ipsec_profile` before IKE or ESP values
+are written.
+
+Every call reads the record first and refuses it unless its `purpose` is a VPN
+purpose. By default, the call runs a preview that writes nothing and returns:
+
+- `changes`: the current and proposed value of each named field that would
+  change, and `unchanged`: named fields that already hold the requested value.
+- `related`: fields the caller did not name that describe the same setting,
+  such as the generic `ipsec_dh_group` and `ipsec_esp_dh_group` alongside a
+  named `ipsec_ike_dh_group`, or `ipsec_profile` alongside IKE or ESP fields.
+- `origin` and `controllerGenerated`: the record's origin from the matching
+  official record (see [VPN configuration](compatibility.md#vpn-configuration)),
+  or the reason the origin is unknown.
+- `warnings`: non-blocking notices covering several cases. They warn if the
+  controller generated the record and may change or replace the edit, or if its
+  origin is unknown. For a site-to-site tunnel, they warn that the peer must be
+  changed to match and the tunnel may drop until it is. For a remote-user VPN
+  server with `setting_preference` set to `auto`, they warn that changing
+  advanced settings switches it from Auto to Manual. They also warn that
+  disabling the VPN stops it from carrying traffic. None of these warnings
+  blocks the change.
+
+A confirmed update sends one partial `PUT` containing only the named fields and
+is never retried after an ambiguous transport result. It returns the accepted
+`responseStatus` and `responseBody`, then reads the record back. Each named
+field is reported as `persisted`, `dropped`, or `coerced`, along with its
+previous, requested, and observed values. A value the controller derived from
+another field (such as an ESP value rewritten to match a new IKE value) is
+reported as coerced. `unexpectedChanges` lists every stored property across the
+whole record that changed without being requested, and `verified` is true only
+when every named field persisted and nothing else changed. `related` then holds
+the read-back values. `readbackScope` states that the readback shows the
+settings the controller saved, not the settings in effect: an established
+tunnel keeps its old settings until it renegotiates. The tool does not report
+tunnel status. If the readback fails or stalls, the error is reported in
+`readbackError` alongside the accepted response.
+
+Pre-shared keys, private keys, passwords, and certificates are returned as the
+controller stores them in previews, readback, and errors, just like
+`wlans.update` passphrases. Both the tool's input and result are marked
+sensitive, and the gateway decides who can see them.
 
 ### Legacy WLAN lifecycle and complete reads
 

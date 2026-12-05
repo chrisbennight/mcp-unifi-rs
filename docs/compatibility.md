@@ -143,6 +143,7 @@ not a promise for every controller version.
 | Health, connected-client context and complete diagnostic source records | Network legacy API |
 | Wireless updates, client block/unblock/reconnect, device locate | Network legacy API |
 | Port forwards, traffic rules/routes, historical statistics, neighboring APs | Network legacy API |
+| VPN updates (`vpn.configure`) | Network legacy API (`rest/networkconf`), with an optional Network Integration API read to find the record's origin |
 | Network event search, recent client events, overview event counts | Network v2 system-log API, using the local session |
 | Protect application/recorder, cameras, other devices, users, live views, settings, actions and live updates | Protect Integration API |
 | Protect hardware/firmware/recording and recorder/storage enrichment | Optional Protect local session |
@@ -218,6 +219,47 @@ Unknown properties survive that round trip. An external edit between the read
 and replacement can be overwritten; this implementation uses no conditional
 update. The preview warns about that window. Readback reports what persisted.
 Full policy authoring is available through `firewall.policies.configure`.
+
+## VPN configuration
+
+The [official Network API](https://developer.ui.com/network/v11.1.61/openapi.json)
+(checked through v11.1.61) can read VPN servers (`vpn/servers`) and site-to-site
+tunnels (`vpn/site-to-site-tunnels`), but it does not support VPN writes.
+Because of this, `vpn.configure` reads and writes VPN records through the local
+session API at `rest/networkconf/{id}`, which also stores LAN and WAN networks.
+The tool only modifies records whose `purpose` is `site-vpn`, `remote-user-vpn`,
+or `vpn-client`.
+
+Each update sends a partial `PUT rest/networkconf/{id}` body containing only the
+fields the caller named. Whether the controller accepts a partial body for VPN
+records without clearing or defaulting other properties is still pending live
+verification. The readback compares every stored property before and after the
+write, so any property the controller cleared or reset is reported as an
+unrequested change rather than missed.
+
+To check whether the controller generated a record, the tool reads the official
+site-to-site tunnel list (for `site-vpn`) or VPN server list (for
+`remote-user-vpn`) and looks for the official record whose `id` matches the
+`networkconf` record's `external_id`. On the controller checked so far, those
+two values are equal. That record's `metadata.origin` is `USER_DEFINED` or
+`DERIVED`, and a derived record can also name its `source`, such as `SDWAN`.
+Because the official API has no VPN client list, a `vpn-client` record's origin
+is always unknown.
+
+The origin lookup scans at most 1000 official records and has at most three
+seconds to finish. If it fails, times out, or finds no match, the preview
+reports that the origin is unknown and why, and the update is still allowed. A
+record is also marked as controller-generated if its `vpn_type` is `auto`,
+`uid-server`, or starts with `sdwan-`.
+
+The controller's own field definitions, published in
+[go-unifi](https://github.com/ubiquiti-community/go-unifi/blob/main/unifi/network.generated.go),
+serve as the reference for typed field names, not as lists of allowed values.
+A live IPsec record had no `ipsec_profile` at all while holding explicit IKE
+and ESP values, and it held both the generic `ipsec_dh_group` and
+`ipsec_ike_dh_group`. Older records can hold only the generic
+`ipsec_encryption`, `ipsec_hash`, and `ipsec_dh_group`. The tool writes each
+value to the exact field the caller names.
 
 ## Sites
 

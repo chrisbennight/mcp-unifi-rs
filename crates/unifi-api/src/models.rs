@@ -554,6 +554,45 @@ pub struct NetworkConf {
     pub dhcpd_stop: Option<String>,
 }
 
+/// One VPN record from the legacy `rest/networkconf/{id}` read: the few
+/// properties a VPN update decides on, plus every property the controller
+/// stores. Site-to-site tunnels, remote-user VPN servers, and VPN clients all
+/// live in this collection beside LAN and WAN networks.
+///
+/// `fields` holds controller configuration, including pre-shared keys and
+/// private keys, so the [`Debug`] form lists only the record id and how many
+/// properties it holds, and the structure must never be logged.
+#[derive(Clone, Deserialize)]
+pub struct VpnNetworkRecord {
+    #[serde(rename = "_id")]
+    pub id: String,
+    pub name: Option<String>,
+    /// `site-vpn`, `remote-user-vpn`, `vpn-client`, or a non-VPN purpose.
+    pub purpose: Option<String>,
+    /// Controller-reported VPN kind, such as `ipsec-vpn` or `wireguard-server`.
+    pub vpn_type: Option<String>,
+    /// The official Integration API id of the same tunnel or server, when the
+    /// controller reports one.
+    pub external_id: Option<String>,
+    /// `auto` or `manual` on remote-user VPN servers.
+    pub setting_preference: Option<String>,
+    /// Every property of the record exactly as the controller reported it.
+    #[serde(skip)]
+    pub fields: serde_json::Map<String, serde_json::Value>,
+}
+
+impl std::fmt::Debug for VpnNetworkRecord {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        formatter
+            .debug_struct("VpnNetworkRecord")
+            .field("id", &self.id)
+            .field("purpose", &self.purpose)
+            .field("vpn_type", &self.vpn_type)
+            .field("properties", &self.fields.len())
+            .finish_non_exhaustive()
+    }
+}
+
 /// One configured wireless network from the legacy `rest/wlanconf` read.
 /// `x_passphrase` is a controller configuration value.
 /// and never log the structure.

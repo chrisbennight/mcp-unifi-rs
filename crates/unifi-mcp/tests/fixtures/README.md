@@ -1,4 +1,4 @@
-# Network traffic fixtures
+# Test fixtures
 
 `network_10_6_106_traffic.json` preserves selected traffic field names, types,
 and absence from bounded read-only checks of Network 10.6.106 on 2026-09-27.
@@ -23,3 +23,11 @@ catalog. Compact attribution uses the modeled fields. Complete traffic source
 reads retain unknown fingerprints and configuration reported by the selected API.
 See [traffic history](../../../../docs/traffic-history.md) for the live source
 evidence and remaining accounting limitations.
+
+`vpn-networkconf.json` holds synthetic `rest/networkconf` VPN records modeled
+on real ones, with every identifier, address, and key replaced: an IPsec
+tunnel without `ipsec_profile` that holds both generic and IKE fields (the
+property set of a current Network release), an IPsec tunnel with
+`ipsec_profile` set, a WireGuard server with `setting_preference` `auto`, and
+an older record holding only the generic IPsec fields, after the record
+published in the Art of WiFi UniFi API browser issue 91.

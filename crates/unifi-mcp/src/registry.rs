@@ -100,6 +100,7 @@ pub enum ToolKind {
     StatsQuery,
     TrafficRead,
     WlansUpdate,
+    VpnConfigure,
     WlansList,
     WlansStatus,
     WlansConfigure,
@@ -128,6 +129,7 @@ impl ToolKind {
     pub const fn requires_write_access(self) -> bool {
         match self {
             Self::WlansUpdate
+            | Self::VpnConfigure
             | Self::WlansConfigure
             | Self::NetworksConfigure
             | Self::WifiBroadcastsConfigure
@@ -295,6 +297,7 @@ impl ToolKind {
             | Self::StatsQuery
             | Self::TrafficRead
             | Self::WlansUpdate
+            | Self::VpnConfigure
             | Self::WlansList
             | Self::WlansStatus
             | Self::WlansConfigure
@@ -946,6 +949,25 @@ pub const TOOL_REGISTRY: &[ToolSpec] = &[
             .result_sensitive(),
     ),
     write_spec(
+        ToolKind::VpnConfigure,
+        "vpn.configure",
+        "Preview or update one existing VPN record (site-to-site tunnel, \
+         remote-user VPN server, or VPN client of any type) by its \
+         rest/networkconf id, with typed IPsec, OpenVPN, WireGuard, L2TP, \
+         PPTP, and shared settings under the controller's own field names. \
+         Only named fields are sent. The preview shows current and proposed \
+         values, related IPsec fields, side effects, and whether the \
+         controller generated the record. A confirmed change is read back \
+         and each field reported as persisted, dropped, or coerced; the \
+         readback shows saved settings, not tunnel status.",
+        // Applying the same settings twice leaves the same state. The input
+        // can carry pre-shared and private keys and the result returns the
+        // stored values.
+        ToolBehavior::write(true)
+            .input_sensitive()
+            .result_sensitive(),
+    ),
+    write_spec(
         ToolKind::ClientsControl,
         "clients.control",
         "Block, unblock, or disconnect one client by MAC address. Previews \
@@ -1169,6 +1191,7 @@ mod tests {
         ToolKind::StatsQuery,
         ToolKind::TrafficRead,
         ToolKind::WlansUpdate,
+        ToolKind::VpnConfigure,
         ToolKind::WlansList,
         ToolKind::WlansStatus,
         ToolKind::WlansConfigure,
@@ -1200,6 +1223,20 @@ mod tests {
         assert_eq!(spec.risk, "high");
         assert!(spec.behavior.destructive);
         assert!(!spec.behavior.idempotent);
+        assert!(spec.behavior.input_sensitive);
+        assert!(spec.behavior.result_sensitive);
+    }
+
+    #[test]
+    fn vpn_configuration_marks_keys_sensitive_in_both_directions() {
+        let spec = TOOL_REGISTRY
+            .iter()
+            .find(|spec| spec.kind == ToolKind::VpnConfigure)
+            .expect("VPN configuration tool");
+        assert_eq!(spec.name, "vpn.configure");
+        assert_eq!(spec.risk, "high");
+        assert!(spec.kind.requires_write_access());
+        assert_eq!(spec.kind.surface(), ToolSurface::Network);
         assert!(spec.behavior.input_sensitive);
         assert!(spec.behavior.result_sensitive);
     }
@@ -1323,6 +1360,7 @@ mod tests {
                 | ToolKind::StatsQuery
                 | ToolKind::TrafficRead
                 | ToolKind::WlansUpdate
+                | ToolKind::VpnConfigure
                 | ToolKind::WlansList
                 | ToolKind::WlansStatus
                 | ToolKind::WlansConfigure

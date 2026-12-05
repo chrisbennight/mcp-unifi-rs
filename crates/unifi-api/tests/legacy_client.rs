@@ -2598,3 +2598,120 @@ async fn switch_port_report_rejects_malformed_and_mismatched_replies() {
         .expect_err("no data list");
     assert!(error.to_string().contains("no data list"), "{error}");
 }
+
+async fn mount_login(server: &MockServer) {
+    Mock::given(method("POST"))
+        .and(path("/api/auth/login"))
+        .respond_with(
+            ResponseTemplate::new(200)
+                .insert_header("set-cookie", "TOKEN=session-1; Path=/")
+                .set_body_json(serde_json::json!({})),
+        )
+        .mount(server)
+        .await;
+}
+
+#[tokio::test]
+async fn a_vpn_snapshot_keeps_every_stored_property_and_a_matching_fingerprint() {
+    let server = MockServer::start().await;
+    mount_login(&server).await;
+    let record = serde_json::json!({
+        "_id": "vpn-1", "name": "Branch", "purpose": "site-vpn", "vpn_type": "ipsec-vpn",
+        "external_id": "0f1e2d3c-4b5a-4968-8778-695a4b3c2d11",
+        "ipsec_dh_group": 14, "ipsec_ike_dh_group": 14,
+        "x_ipsec_pre_shared_key": "synthetic-psk", "unmodeled_property": [1, 2]
+    });
+    Mock::given(method("GET"))
+        .and(path("/proxy/network/api/s/default/rest/networkconf/vpn-1"))
+        .respond_with(
+            ResponseTemplate::new(200).set_body_json(ok_envelope(&serde_json::json!([record]))),
+        )
+        .expect(2)
+        .mount(&server)
+        .await;
+
+    let client = client_for(&server);
+    let (snapshot, fingerprint) = client
+        .vpn_network_snapshot("default", "vpn-1")
+        .await
+        .expect("snapshot");
+    assert_eq!(snapshot.purpose.as_deref(), Some("site-vpn"));
+    assert_eq!(snapshot.vpn_type.as_deref(), Some("ipsec-vpn"));
+    assert_eq!(
+        snapshot.external_id.as_deref(),
+        Some("0f1e2d3c-4b5a-4968-8778-695a4b3c2d11")
+    );
+    assert_eq!(serde_json::Value::Object(snapshot.fields.clone()), record);
+    // The debug form never carries the stored key.
+    assert!(!format!("{snapshot:?}").contains("synthetic-psk"));
+    let (_, again) = client
+        .vpn_network_snapshot("default", "vpn-1")
+        .await
+        .expect("second snapshot");
+    assert!(fingerprint.changed_properties(&again).is_empty());
+}
+
+#[tokio::test]
+async fn a_vpn_snapshot_for_a_different_record_returns_the_controller_body() {
+    let server = MockServer::start().await;
+    mount_login(&server).await;
+    Mock::given(method("GET"))
+        .and(path("/proxy/network/api/s/default/rest/networkconf/vpn-1"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(ok_envelope(
+            &serde_json::json!([{"_id": "vpn-2", "purpose": "site-vpn"}]),
+        )))
+        .mount(&server)
+        .await;
+    let error = client_for(&server)
+        .vpn_network_snapshot("default", "vpn-1")
+        .await
+        .expect_err("id mismatch");
+    assert!(error.to_string().contains("vpn-2"), "{error}");
+}
+
+#[tokio::test]
+async fn a_vpn_update_sends_exactly_the_given_fields_once() {
+    let server = MockServer::start().await;
+    mount_login(&server).await;
+    let fields = serde_json::json!({"ipsec_ike_dh_group": 19, "x_ipsec_pre_shared_key": "new"});
+    Mock::given(method("PUT"))
+        .and(path("/proxy/network/api/s/default/rest/networkconf/vpn-1"))
+        .and(body_json(&fields))
+        .respond_with(ResponseTemplate::new(401))
+        .expect(1)
+        .mount(&server)
+        .await;
+    let error = client_for(&server)
+        .update_vpn_network("default", "vpn-1", fields.as_object().expect("object"))
+        .await
+        .expect_err("surfaced rather than resent");
+    assert!(
+        matches!(error, ApiError::Status { status: 401, .. }),
+        "{error:?}"
+    );
+}
+
+#[tokio::test]
+async fn a_vpn_update_refuses_empty_and_identity_fields_without_a_request() {
+    let server = MockServer::start().await;
+    let client = client_for(&server);
+    for fields in [
+        serde_json::json!({}),
+        serde_json::json!({"name": "x", "_id": "other"}),
+        serde_json::json!({"site_id": "other"}),
+        serde_json::json!({"vpn_type": "openvpn-server"}),
+    ] {
+        let error = client
+            .update_vpn_network("default", "vpn-1", fields.as_object().expect("object"))
+            .await
+            .expect_err("refused");
+        assert!(matches!(error, ApiError::Config(_)), "{error:?}");
+    }
+    assert!(
+        server
+            .received_requests()
+            .await
+            .expect("requests")
+            .is_empty()
+    );
+}

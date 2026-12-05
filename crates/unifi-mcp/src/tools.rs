@@ -71,12 +71,14 @@ use network_configuration::{
 };
 mod system_log;
 mod traffic;
+mod vpn_configuration;
 use firewall_policy_request::FirewallPolicyRequest;
 use system_log::{event_row, log_window};
 use traffic::{
     ClientCounterCoverage, CounterSemantics, CoverageStatus, TrafficCoverage, client_counters,
 };
 use unifi_api::system_log::{SystemLogQuery, SystemLogSeverity};
+use vpn_configuration::{VpnConfigureInput, VpnConfigureOutput};
 
 const ACTION_METADATA_KEY: &str = "io.modelcontextprotocol/action-metadata";
 const TRUST_ANNOTATIONS_KEY: &str = "io.modelcontextprotocol/trust-annotations";
@@ -4788,6 +4790,7 @@ impl ToolSpec {
                 tool::<WlansConfigureInput, LegacyConfigurationResult>(self)
             }
             ToolKind::WlansUpdate => tool::<WlansUpdateInput, WlansUpdateOutput>(self),
+            ToolKind::VpnConfigure => tool::<VpnConfigureInput, VpnConfigureOutput>(self),
             ToolKind::ClientsControl => tool::<ClientsControlInput, ClientsControlOutput>(self),
             ToolKind::DevicesControl => tool::<DevicesControlInput, DevicesControlOutput>(self),
             ToolKind::GuestsStatus => tool::<GuestClientInput, GuestStatusOutput>(self),
@@ -5108,6 +5111,7 @@ impl UnifiMcp {
             ToolKind::WlanGroupsList => self.wlan_groups_list(params).await,
             ToolKind::WlansConfigure => self.wlans_configure(params).await,
             ToolKind::WlansUpdate => self.wlans_update(params).await,
+            ToolKind::VpnConfigure => self.vpn_configure(params).await,
             ToolKind::ClientsControl => self.clients_control(params).await,
             ToolKind::DevicesControl => self.devices_control(params).await,
             ToolKind::GuestsStatus => self.guests_status(params).await,
@@ -15404,6 +15408,9 @@ mod tests {
         // carries a passphrase and the result reports configuration.
         ("wlans.update", true, true, true),
         ("wlans.configure", false, true, true),
+        // Applying the same VPN settings twice leaves the same state; the
+        // input can carry keys and the result returns the stored ones.
+        ("vpn.configure", true, true, true),
         ("networks.configure", false, true, true),
         ("wifi.broadcasts.configure", false, true, true),
         // Disconnecting twice disconnects twice; no secret is involved.
