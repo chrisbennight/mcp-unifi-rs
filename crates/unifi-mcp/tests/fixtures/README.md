@@ -29,5 +29,8 @@ on real ones, with every identifier, address, and key replaced: an IPsec
 tunnel without `ipsec_profile` that holds both generic and IKE fields (the
 property set of a current Network release), an IPsec tunnel with
 `ipsec_profile` set, a WireGuard server with `setting_preference` `auto`, and
-an older record holding only the generic IPsec fields, after the record
-published in the Art of WiFi UniFi API browser issue 91.
+an older record after the one published in the Art of WiFi UniFi API browser
+issue 91. That published record holds the generic encryption and hash fields
+with no IKE or ESP encryption or hash, but it does hold `ipsec_ike_dh_group`
+and `ipsec_esp_dh_group`, so the fixture keeps them. Tests that need a record
+with only generic IPsec fields remove every IKE and ESP field from it.

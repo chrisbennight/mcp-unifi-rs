@@ -248,9 +248,11 @@ is always unknown.
 
 The origin lookup scans at most 1000 official records and has at most three
 seconds to finish, never more than the call has left after reserving time for
-the response and, for a confirmed update, the readback. It checks each page as
-it arrives, so a match is kept even if a later page fails. If it fails, times
-out, or finds no match, the preview
+the response. A preview looks it up before answering; a confirmed update looks
+it up only after the write and its readback, so it never takes time the
+verification needs. It checks each page as it arrives, so a match is kept even
+if a later page fails, and it stops with a reason if a page does not start at
+the offset it asked for. If it fails, times out, or finds no match, the result
 reports that the origin is unknown and why, and the update is still allowed. A
 record is also marked as controller-generated if its `vpn_type` is `auto`,
 `uid-server`, or starts with `sdwan-`.

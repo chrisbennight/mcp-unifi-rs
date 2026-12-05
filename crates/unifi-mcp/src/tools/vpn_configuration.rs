@@ -21,7 +21,7 @@ use super::{
     legacy_configuration::validate_id, mutation, parse, structured,
     structured_with_accepted_response,
 };
-use unifi_api::BoundedMessage;
+use unifi_api::{ApiError, BoundedMessage};
 
 /// `purpose` values of the records this tool may change.
 const VPN_PURPOSES: &[&str] = &["site-vpn", "remote-user-vpn", "vpn-client"];
@@ -750,33 +750,8 @@ impl UnifiMcp {
                 None,
             ));
         }
-        // The optional lookup never takes time the call needs: it gets at most
-        // its own budget and never more than what remains before the call's
-        // deadline, less the response reserve and, for a confirmed call, the
-        // time the write's readback needs.
-        let readback_reserve = if input.confirm {
-            NETWORK_ACTION_READBACK_BUDGET
-        } else {
-            std::time::Duration::ZERO
-        };
-        let origin_budget = self
-            .request_timeout()
-            .saturating_sub(started.elapsed())
-            .saturating_sub(NETWORK_ACTION_RESPONSE_RESERVE)
-            .saturating_sub(readback_reserve)
-            .min(ORIGIN_LOOKUP_BUDGET);
-        let origin = if origin_budget.is_zero() {
-            VpnOrigin::unknown("no time remained for the official API lookup")
-        } else {
-            match tokio::time::timeout(origin_budget, self.vpn_origin(&record)).await {
-                Ok(origin) => origin,
-                Err(_) => VpnOrigin::unknown("the official API lookup timed out"),
-            }
-        };
-        let generated = controller_generated_reason(&record, &origin);
         let before = Value::Object(record.fields.clone());
         let changes = mutation::plan(&requested, &before);
-        let warnings = warnings(&record, &origin, generated.as_deref(), &changes);
         let mut output = VpnConfigureOutput {
             operation: input.operation,
             id,
@@ -784,8 +759,8 @@ impl UnifiMcp {
             purpose: record.purpose.clone(),
             vpn_type: record.vpn_type.clone(),
             applied: false,
-            origin,
-            controller_generated: generated.is_some(),
+            origin: VpnOrigin::default(),
+            controller_generated: false,
             changes: None,
             unchanged: Vec::new(),
             related: related_fields(&requested, &record.fields),
@@ -798,9 +773,11 @@ impl UnifiMcp {
             readback_scope: None,
             readback_error: None,
             readback_error_in_content: None,
-            warnings,
+            warnings: Vec::new(),
         };
         if !input.confirm {
+            self.attach_origin(&mut output, &record, &changes, started)
+                .await;
             output.unchanged = requested
                 .keys()
                 .filter(|field| !changes.iter().any(|change| &change.field == *field))
@@ -810,15 +787,34 @@ impl UnifiMcp {
             return structured(output);
         }
 
-        // Exactly the named fields travel; nothing unnamed is filled in.
-        let (status, body) = self
+        // Exactly the named fields travel; nothing unnamed is filled in. A
+        // success status whose body cannot be decoded still means the
+        // controller accepted the request, so the readback below decides what
+        // was saved instead of the call ending without one.
+        let mut accepted_note = None;
+        match self
             .legacy()
             .update_vpn_network(self.legacy_site(), &output.id, &requested)
             .await
-            .map_err(api_error)?;
+        {
+            Ok((status, body)) => {
+                output.response_status = Some(status);
+                output.response_body =
+                    Some(BoundedMessage::from_controller_bytes(&body).to_string());
+            }
+            Err(ApiError::DecodeResponse {
+                response,
+                diagnostic,
+            }) => {
+                output.response_body = Some(response.to_string());
+                accepted_note = Some(format!(
+                    "the controller accepted the write but its response could not be decoded \
+                     ({diagnostic}); the readback shows what was saved"
+                ));
+            }
+            Err(error) => return Err(api_error(error)),
+        }
         output.applied = true;
-        output.response_status = Some(status);
-        output.response_body = Some(BoundedMessage::from_controller_bytes(&body).to_string());
         output.readback_scope = Some(READBACK_SCOPE.to_owned());
         let budget = self
             .request_timeout()
@@ -830,42 +826,79 @@ impl UnifiMcp {
             // there is nothing observed to show.
             output.related.clear();
             output.readback_error = Some("VPN readback skipped near request deadline".to_owned());
-            return structured_with_accepted_response(output);
+        } else {
+            match tokio::time::timeout(
+                budget,
+                self.legacy()
+                    .vpn_network_snapshot(self.legacy_site(), &output.id),
+            )
+            .await
+            {
+                Ok(Ok((after_record, after_digest))) => {
+                    let after = Value::Object(after_record.fields.clone());
+                    let fields = mutation::verify(&requested, &before, &after);
+                    let unexpected = unrequested_changes(&before_digest, &after_digest, &requested);
+                    output.verified = Some(
+                        unexpected.is_empty()
+                            && fields
+                                .iter()
+                                .all(|outcome| outcome.status == mutation::FieldStatus::Persisted),
+                    );
+                    output.related = related_fields(&requested, &after_record.fields);
+                    output.name = after_record.name;
+                    output.purpose = after_record.purpose;
+                    output.vpn_type = after_record.vpn_type;
+                    output.fields = Some(fields);
+                    output.unexpected_changes = Some(unexpected);
+                }
+                Ok(Err(error)) => {
+                    output.related.clear();
+                    output.readback_error = Some(error.to_string());
+                }
+                Err(_) => {
+                    output.related.clear();
+                    output.readback_error = Some("VPN readback timed out".to_owned());
+                }
+            }
         }
-        match tokio::time::timeout(
-            budget,
-            self.legacy()
-                .vpn_network_snapshot(self.legacy_site(), &output.id),
-        )
-        .await
-        {
-            Ok(Ok((after_record, after_digest))) => {
-                let after = Value::Object(after_record.fields.clone());
-                let fields = mutation::verify(&requested, &before, &after);
-                let unexpected = unrequested_changes(&before_digest, &after_digest, &requested);
-                output.verified = Some(
-                    unexpected.is_empty()
-                        && fields
-                            .iter()
-                            .all(|outcome| outcome.status == mutation::FieldStatus::Persisted),
-                );
-                output.related = related_fields(&requested, &after_record.fields);
-                output.name = after_record.name;
-                output.purpose = after_record.purpose;
-                output.vpn_type = after_record.vpn_type;
-                output.fields = Some(fields);
-                output.unexpected_changes = Some(unexpected);
-            }
-            Ok(Err(error)) => {
-                output.related.clear();
-                output.readback_error = Some(error.to_string());
-            }
-            Err(_) => {
-                output.related.clear();
-                output.readback_error = Some("VPN readback timed out".to_owned());
-            }
+        // The optional origin lookup runs only after the write and its
+        // readback, with whatever time is left, so it never takes time the
+        // verification needs.
+        self.attach_origin(&mut output, &record, &changes, started)
+            .await;
+        if let Some(note) = accepted_note {
+            output.warnings.insert(0, note);
         }
         structured_with_accepted_response(output)
+    }
+
+    /// Look up the record's origin with at most its own budget and never more
+    /// than the call has left before the response reserve, then set the
+    /// origin, the controller-generated flag, and the warnings.
+    async fn attach_origin(
+        &self,
+        output: &mut VpnConfigureOutput,
+        record: &VpnNetworkRecord,
+        changes: &[PlannedChange],
+        started: tokio::time::Instant,
+    ) {
+        let origin_budget = self
+            .request_timeout()
+            .saturating_sub(started.elapsed())
+            .saturating_sub(NETWORK_ACTION_RESPONSE_RESERVE)
+            .min(ORIGIN_LOOKUP_BUDGET);
+        let origin = if origin_budget.is_zero() {
+            VpnOrigin::unknown("no time remained for the official API lookup")
+        } else {
+            match tokio::time::timeout(origin_budget, self.vpn_origin(record)).await {
+                Ok(origin) => origin,
+                Err(_) => VpnOrigin::unknown("the official API lookup timed out"),
+            }
+        };
+        let generated = controller_generated_reason(record, &origin);
+        output.warnings = warnings(record, &origin, generated.as_deref(), changes);
+        output.controller_generated = generated.is_some();
+        output.origin = origin;
     }
 
     /// The record's origin from the official Integration API record whose id
@@ -923,6 +956,16 @@ impl UnifiMcp {
                     ));
                 }
             };
+            // A page that does not start where it was asked to cannot be
+            // placed in the scan, so the result says how far the scan got
+            // rather than claiming it covered records it never saw.
+            if page.offset != offset {
+                return VpnOrigin::unknown(format!(
+                    "the official {label} list answered a request at offset {offset} with \
+                     offset {}; the scan stopped after {offset} records",
+                    page.offset
+                ));
+            }
             // Rows past what was requested are beyond the ceiling and ignored.
             let fetched = (page.data.len() as u64).min(remaining.min(ORIGIN_PAGE_ROWS));
             if let Some(row) = page

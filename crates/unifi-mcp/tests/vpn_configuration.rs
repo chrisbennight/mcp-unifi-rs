@@ -41,6 +41,16 @@ fn with(mut record: Value, changes: &Value) -> Value {
     record
 }
 
+/// The `offset` query parameter of an official list request.
+fn requested_offset(request: &wiremock::Request) -> u64 {
+    request
+        .url
+        .query_pairs()
+        .find(|(key, _)| key == "offset")
+        .and_then(|(_, value)| value.parse().ok())
+        .unwrap_or(0)
+}
+
 fn ok_envelope(data: &Value) -> Value {
     json!({"meta": {"rc": "ok"}, "data": data})
 }
@@ -821,9 +831,12 @@ async fn the_origin_scan_never_requests_rows_past_its_ceiling() {
         .and(path(format!(
             "{PREFIX}/sites/{SITE_ID}/vpn/site-to-site-tunnels"
         )))
-        .respond_with(ResponseTemplate::new(200).set_body_json(json!({
-            "offset": 0, "limit": 200, "count": 150, "totalCount": 5000, "data": rows
-        })))
+        .respond_with(move |request: &wiremock::Request| {
+            ResponseTemplate::new(200).set_body_json(json!({
+                "offset": requested_offset(request), "limit": 200, "count": 150,
+                "totalCount": 5000, "data": rows
+            }))
+        })
         .mount(&server)
         .await;
     forbid_writes(&server).await;
@@ -892,9 +905,12 @@ async fn rows_returned_beyond_the_request_are_not_searched() {
         .and(path(format!(
             "{PREFIX}/sites/{SITE_ID}/vpn/site-to-site-tunnels"
         )))
-        .respond_with(ResponseTemplate::new(200).set_body_json(json!({
-            "offset": 0, "limit": 200, "count": 1100, "totalCount": 5000, "data": rows
-        })))
+        .respond_with(move |request: &wiremock::Request| {
+            ResponseTemplate::new(200).set_body_json(json!({
+                "offset": requested_offset(request), "limit": 200, "count": 1100,
+                "totalCount": 5000, "data": rows
+            }))
+        })
         .mount(&server)
         .await;
     forbid_writes(&server).await;
@@ -947,4 +963,121 @@ async fn a_failed_readback_shows_no_pre_write_values_as_read_back() {
     assert_eq!(output["applied"], true, "{output}");
     assert!(output.get("readbackError").is_some(), "{output}");
     assert!(output.get("related").is_none(), "{output}");
+}
+
+#[tokio::test]
+async fn a_list_that_ignores_paging_stops_the_scan_with_the_reason() {
+    let server = MockServer::start().await;
+    logged_in(&server).await;
+    let before = fixture("ipsec_without_profile");
+    mount_record(&server, &before, &before).await;
+    let rows: Vec<Value> = (0..200)
+        .map(|index| {
+            tunnel(
+                &format!("00000000-0000-4000-8000-{index:012}"),
+                "USER_DEFINED",
+            )
+        })
+        .collect();
+    Mock::given(method("GET"))
+        .and(path(format!("{PREFIX}/sites")))
+        .respond_with(ResponseTemplate::new(200).set_body_json(json!({
+            "offset": 0, "limit": 100, "count": 1, "totalCount": 1,
+            "data": [{"id": SITE_ID, "name": "Default", "internalReference": "default"}]
+        })))
+        .mount(&server)
+        .await;
+    // Every request is answered with the first page.
+    Mock::given(method("GET"))
+        .and(path(format!(
+            "{PREFIX}/sites/{SITE_ID}/vpn/site-to-site-tunnels"
+        )))
+        .respond_with(ResponseTemplate::new(200).set_body_json(json!({
+            "offset": 0, "limit": 200, "count": 200, "totalCount": 5000, "data": rows
+        })))
+        .mount(&server)
+        .await;
+    forbid_writes(&server).await;
+
+    let output = call(
+        &server,
+        &json!({"operation": "update", "id": before["_id"], "configuration": {"name": "Branch"}}),
+    )
+    .await;
+
+    assert_eq!(
+        output["origin"]["unknownReason"],
+        "the official site-to-site tunnel list answered a request at offset 200 with offset 0; \
+         the scan stopped after 200 records",
+        "{output}"
+    );
+}
+
+#[tokio::test]
+async fn an_undecodable_success_reply_still_reads_the_record_back() {
+    let server = MockServer::start().await;
+    logged_in(&server).await;
+    let before = fixture("ipsec_without_profile");
+    let requested = json!({"ipsec_key_exchange": "ikev2"});
+    mount_record(&server, &before, &with(before.clone(), &requested)).await;
+    mount_official(&server, "site-to-site-tunnels", &json!([])).await;
+    Mock::given(method("PUT"))
+        .respond_with(ResponseTemplate::new(200).set_body_string(""))
+        .expect(1)
+        .mount(&server)
+        .await;
+
+    let output = call(
+        &server,
+        &json!({"operation": "update", "id": before["_id"], "configuration": requested, "confirm": true}),
+    )
+    .await;
+
+    assert_eq!(output["applied"], true, "{output}");
+    assert_eq!(output["verified"], true, "{output}");
+    assert!(
+        output["warnings"][0]
+            .as_str()
+            .is_some_and(|warning| warning.contains("could not be decoded")),
+        "{output}"
+    );
+}
+
+#[tokio::test]
+async fn a_confirmed_update_reads_back_before_the_origin_lookup() {
+    let server = MockServer::start().await;
+    logged_in(&server).await;
+    let before = fixture("ipsec_without_profile");
+    let requested = json!({"name": "Branch"});
+    mount_record(&server, &before, &with(before.clone(), &requested)).await;
+    mount_official(&server, "site-to-site-tunnels", &json!([])).await;
+    Mock::given(method("PUT"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(ok_envelope(&json!([]))))
+        .expect(1)
+        .mount(&server)
+        .await;
+
+    call(
+        &server,
+        &json!({"operation": "update", "id": before["_id"], "configuration": requested, "confirm": true}),
+    )
+    .await;
+
+    let requests = server.received_requests().await.expect("requests");
+    let position = |wanted: &dyn Fn(&wiremock::Request) -> bool| {
+        requests.iter().position(wanted).expect("request seen")
+    };
+    let write = position(&|request| request.method == wiremock::http::Method::PUT);
+    let readback = requests
+        .iter()
+        .enumerate()
+        .skip(write + 1)
+        .find(|(_, request)| request.url.path().contains("/rest/networkconf/"))
+        .map(|(index, _)| index)
+        .expect("readback after the write");
+    let lookup = position(&|request| request.url.path().ends_with("/site-to-site-tunnels"));
+    assert!(
+        readback < lookup,
+        "readback {readback} came after lookup {lookup}"
+    );
 }
