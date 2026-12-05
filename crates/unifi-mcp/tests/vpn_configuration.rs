@@ -366,7 +366,7 @@ async fn an_auto_wireguard_server_warns_that_advanced_changes_switch_it_to_manua
         &json!({
             "operation": "update",
             "id": record["_id"],
-            "configuration": {"local_port": 51821, "x_wireguard_private_key": "c3ludGhldGljLW5ldy1rZXk="}
+            "configuration": {"local_port": 51821, "x_wireguard_private_key": "test-new-private-key"}
         }),
     )
     .await;
@@ -375,7 +375,7 @@ async fn an_auto_wireguard_server_warns_that_advanced_changes_switch_it_to_manua
     assert!(warnings.contains("from Auto to Manual"), "{warnings}");
     assert_eq!(
         field(&output, "changes", "x_wireguard_private_key")["from"],
-        "c3ludGhldGljLXByaXZhdGUta2V5LW5vdC1yZWFsLTA9"
+        "test-wireguard-private-key"
     );
     assert_eq!(
         output["origin"]["unknownReason"],
@@ -1014,36 +1014,6 @@ async fn a_list_that_ignores_paging_stops_the_scan_with_the_reason() {
 }
 
 #[tokio::test]
-async fn an_undecodable_success_reply_still_reads_the_record_back() {
-    let server = MockServer::start().await;
-    logged_in(&server).await;
-    let before = fixture("ipsec_without_profile");
-    let requested = json!({"ipsec_key_exchange": "ikev2"});
-    mount_record(&server, &before, &with(before.clone(), &requested)).await;
-    mount_official(&server, "site-to-site-tunnels", &json!([])).await;
-    Mock::given(method("PUT"))
-        .respond_with(ResponseTemplate::new(200).set_body_string(""))
-        .expect(1)
-        .mount(&server)
-        .await;
-
-    let output = call(
-        &server,
-        &json!({"operation": "update", "id": before["_id"], "configuration": requested, "confirm": true}),
-    )
-    .await;
-
-    assert_eq!(output["applied"], true, "{output}");
-    assert_eq!(output["verified"], true, "{output}");
-    assert!(
-        output["warnings"][0]
-            .as_str()
-            .is_some_and(|warning| warning.contains("could not be decoded")),
-        "{output}"
-    );
-}
-
-#[tokio::test]
 async fn a_confirmed_update_reads_back_before_the_origin_lookup() {
     let server = MockServer::start().await;
     logged_in(&server).await;
@@ -1079,5 +1049,42 @@ async fn a_confirmed_update_reads_back_before_the_origin_lookup() {
     assert!(
         readback < lookup,
         "readback {readback} came after lookup {lookup}"
+    );
+}
+
+#[tokio::test]
+async fn a_persisted_purpose_change_looks_up_the_origin_under_the_new_kind() {
+    let server = MockServer::start().await;
+    logged_in(&server).await;
+    let before = fixture("ipsec_without_profile");
+    let requested = json!({"purpose": "vpn-client"});
+    mount_record(&server, &before, &with(before.clone(), &requested)).await;
+    // The old tunnel is still listed as controller-generated.
+    mount_official(
+        &server,
+        "site-to-site-tunnels",
+        &json!([tunnel(
+            before["external_id"].as_str().expect("external id"),
+            "DERIVED"
+        )]),
+    )
+    .await;
+    Mock::given(method("PUT"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(ok_envelope(&json!([]))))
+        .expect(1)
+        .mount(&server)
+        .await;
+
+    let output = call(
+        &server,
+        &json!({"operation": "update", "id": before["_id"], "configuration": requested, "confirm": true}),
+    )
+    .await;
+
+    assert_eq!(output["purpose"], "vpn-client", "{output}");
+    assert_eq!(output["controllerGenerated"], false, "{output}");
+    assert_eq!(
+        output["origin"]["unknownReason"],
+        "the official Network API lists no records of this VPN kind"
     );
 }

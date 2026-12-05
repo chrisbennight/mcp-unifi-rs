@@ -1059,10 +1059,8 @@ purpose. By default, the call runs a preview that writes nothing and returns:
 
 A confirmed update sends one partial `PUT` containing only the named fields and
 is never retried after an ambiguous transport result. It returns the accepted
-`responseStatus` and `responseBody`, then reads the record back. If the
-controller answers the write with a success status but a body that cannot be
-decoded, the result says so in `warnings` and still reads the record back. Each
-named field is reported as `persisted`, `dropped`, or `coerced`, along with its
+`responseStatus` and `responseBody`, then reads the record back. Each named
+field is reported as `persisted`, `dropped`, or `coerced`, along with its
 previous, requested, and observed values; a property the controller does not
 return has no observed value rather than `null`, and is reported as `dropped`. A
 value the controller derived from another field (such as an ESP value rewritten

@@ -21,7 +21,7 @@ use super::{
     legacy_configuration::validate_id, mutation, parse, structured,
     structured_with_accepted_response,
 };
-use unifi_api::{ApiError, BoundedMessage};
+use unifi_api::BoundedMessage;
 
 /// `purpose` values of the records this tool may change.
 const VPN_PURPOSES: &[&str] = &["site-vpn", "remote-user-vpn", "vpn-client"];
@@ -787,35 +787,17 @@ impl UnifiMcp {
             return structured(output);
         }
 
-        // Exactly the named fields travel; nothing unnamed is filled in. A
-        // success status whose body cannot be decoded still means the
-        // controller accepted the request, so the readback below decides what
-        // was saved instead of the call ending without one.
-        let mut accepted_note = None;
-        match self
+        // Exactly the named fields travel; nothing unnamed is filled in.
+        let (status, body) = self
             .legacy()
             .update_vpn_network(self.legacy_site(), &output.id, &requested)
             .await
-        {
-            Ok((status, body)) => {
-                output.response_status = Some(status);
-                output.response_body =
-                    Some(BoundedMessage::from_controller_bytes(&body).to_string());
-            }
-            Err(ApiError::DecodeResponse {
-                response,
-                diagnostic,
-            }) => {
-                output.response_body = Some(response.to_string());
-                accepted_note = Some(format!(
-                    "the controller accepted the write but its response could not be decoded \
-                     ({diagnostic}); the readback shows what was saved"
-                ));
-            }
-            Err(error) => return Err(api_error(error)),
-        }
+            .map_err(api_error)?;
+        output.response_status = Some(status);
+        output.response_body = Some(BoundedMessage::from_controller_bytes(&body).to_string());
         output.applied = true;
         output.readback_scope = Some(READBACK_SCOPE.to_owned());
+        let mut origin_record = record.clone();
         let budget = self
             .request_timeout()
             .saturating_sub(started.elapsed())
@@ -845,6 +827,9 @@ impl UnifiMcp {
                                 .all(|outcome| outcome.status == mutation::FieldStatus::Persisted),
                     );
                     output.related = related_fields(&requested, &after_record.fields);
+                    // The origin describes the record as it now stands, so a
+                    // persisted purpose change is looked up under its new kind.
+                    origin_record = after_record.clone();
                     output.name = after_record.name;
                     output.purpose = after_record.purpose;
                     output.vpn_type = after_record.vpn_type;
@@ -864,11 +849,8 @@ impl UnifiMcp {
         // The optional origin lookup runs only after the write and its
         // readback, with whatever time is left, so it never takes time the
         // verification needs.
-        self.attach_origin(&mut output, &record, &changes, started)
+        self.attach_origin(&mut output, &origin_record, &changes, started)
             .await;
-        if let Some(note) = accepted_note {
-            output.warnings.insert(0, note);
-        }
         structured_with_accepted_response(output)
     }
 
