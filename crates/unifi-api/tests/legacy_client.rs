@@ -2790,15 +2790,38 @@ async fn a_vpn_lookup_reports_a_missing_record_as_none() {
 }
 
 #[tokio::test]
+async fn a_vpn_lookup_without_a_data_list_is_not_an_absence() {
+    let server = MockServer::start().await;
+    mount_login(&server).await;
+    Mock::given(method("GET"))
+        .and(path("/proxy/network/api/s/default/rest/networkconf/vpn-1"))
+        .respond_with(
+            ResponseTemplate::new(200).set_body_json(serde_json::json!({"meta": {"rc": "ok"}})),
+        )
+        .mount(&server)
+        .await;
+    let error = client_for(&server)
+        .vpn_network_lookup("default", "vpn-1")
+        .await
+        .expect_err("no evidence the record is gone");
+    assert!(error.to_string().contains("no data list"), "{error}");
+}
+
+#[tokio::test]
 async fn wireguard_users_accept_a_list_or_a_data_envelope_and_report_anything_else() {
     for (body, expected) in [
-        (serde_json::json!([{"_id": "u1"}]), Some(1)),
+        (serde_json::json!([{"_id": "u1"}]), Ok(1)),
         (
             ok_envelope(&serde_json::json!([{"_id": "u1"}, {"_id": "u2"}])),
-            Some(2),
+            Ok(2),
         ),
-        (serde_json::json!({"meta": {"rc": "ok"}}), None),
-        (serde_json::json!("users"), None),
+        (serde_json::json!({"meta": {"rc": "ok"}}), Err("not a list")),
+        (serde_json::json!("users"), Err("not a list")),
+        // A rejection envelope with an empty list is an error, not zero peers.
+        (
+            serde_json::json!({"meta": {"rc": "error", "msg": "api.err.NoPermission"}, "data": []}),
+            Err("api.err.NoPermission"),
+        ),
     ] {
         let server = MockServer::start().await;
         mount_login(&server).await;
@@ -2814,11 +2837,40 @@ async fn wireguard_users_accept_a_list_or_a_data_envelope_and_report_anything_el
         let result = client_for(&server)
             .wireguard_users("default", "srv-1")
             .await;
-        if let Some(count) = expected {
-            assert_eq!(result.expect("users").len(), count, "{body}");
-        } else {
-            let error = result.expect_err("not a list");
-            assert!(error.to_string().contains("not a list"), "{error}");
+        match expected {
+            Ok(count) => assert_eq!(result.expect("users").len(), count, "{body}"),
+            Err(text) => {
+                let error = result.expect_err("refused");
+                assert!(error.to_string().contains(text), "{error}");
+            }
         }
     }
+}
+
+#[tokio::test]
+async fn an_expired_session_on_the_wireguard_user_read_is_refreshed() {
+    let server = MockServer::start().await;
+    mount_login(&server).await;
+    Mock::given(method("GET"))
+        .and(path(
+            "/proxy/network/v2/api/site/default/wireguard/srv-1/users",
+        ))
+        .respond_with(ResponseTemplate::new(200).set_body_json(serde_json::json!({
+            "meta": {"rc": "error", "msg": "api.err.LoginRequired"}, "data": []
+        })))
+        .up_to_n_times(1)
+        .mount(&server)
+        .await;
+    Mock::given(method("GET"))
+        .and(path(
+            "/proxy/network/v2/api/site/default/wireguard/srv-1/users",
+        ))
+        .respond_with(ResponseTemplate::new(200).set_body_json(serde_json::json!([{"_id": "u1"}])))
+        .mount(&server)
+        .await;
+    let users = client_for(&server)
+        .wireguard_users("default", "srv-1")
+        .await
+        .expect("users after a refreshed session");
+    assert_eq!(users.len(), 1);
 }

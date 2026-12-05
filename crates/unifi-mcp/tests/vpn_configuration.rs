@@ -1951,3 +1951,101 @@ async fn a_non_vpn_record_cannot_be_deleted() {
         error.message
     );
 }
+
+#[tokio::test]
+async fn a_create_that_outlasts_the_call_deadline_still_returns_its_generated_key() {
+    let server = MockServer::start().await;
+    logged_in(&server).await;
+    // The controller would answer after the call's own deadline but well
+    // within its own transport timeout.
+    mount_create(
+        &server,
+        ResponseTemplate::new(200)
+            .set_delay(Duration::from_secs(3))
+            .set_body_json(ok_envelope(&json!([]))),
+    )
+    .await;
+    let handler = handler_for(&server, Duration::from_secs(10))
+        .with_request_limits(4, Duration::from_secs(1));
+
+    let started = std::time::Instant::now();
+    let result = handler
+        .call(
+            &configure(&json!({
+                "operation": "create",
+                "configuration": {"name": "Phones", "purpose": "remote-user-vpn",
+                    "vpn_type": "wireguard-server"},
+                "confirm": true
+            })),
+            None,
+        )
+        .await
+        .expect("a result that carries the key");
+
+    assert!(
+        started.elapsed() < Duration::from_secs(1),
+        "{:?}",
+        started.elapsed()
+    );
+    assert_eq!(result.is_error, Some(true));
+    let output = result.structured_content.expect("structured");
+    assert_eq!(output["writeOutcomeUnknown"], true, "{output}");
+    assert!(output["generatedKey"]["privateKey"].is_string(), "{output}");
+    assert!(
+        output["writeError"]
+            .to_string()
+            .contains("request deadline")
+    );
+}
+
+#[tokio::test]
+async fn a_firewall_search_that_runs_out_of_time_keeps_the_matches_it_found() {
+    let server = MockServer::start().await;
+    logged_in(&server).await;
+    let record = fixture("ipsec_with_profile");
+    let id = record["_id"].as_str().expect("id");
+    let official_id = record["external_id"].as_str().expect("external id");
+    mount_record(&server, &record, &record).await;
+    mount_official(&server, "site-to-site-tunnels", &json!([])).await;
+    // The first page holds a match; the second stalls past the budget.
+    Mock::given(method("GET"))
+        .and(path(format!("{PREFIX}/sites/{SITE_ID}/firewall/zones")))
+        .and(query_param("offset", "0"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(json!({
+            "offset": 0, "limit": 200, "count": 1, "totalCount": 300,
+            "data": [{"id": "z-vpn", "name": "Vpn", "networkIds": [official_id]}]
+        })))
+        .mount(&server)
+        .await;
+    Mock::given(method("GET"))
+        .and(path(format!("{PREFIX}/sites/{SITE_ID}/firewall/zones")))
+        .and(query_param("offset", "1"))
+        .respond_with(
+            ResponseTemplate::new(200)
+                .set_delay(Duration::from_secs(5))
+                .set_body_json(json!({"offset": 1, "limit": 200, "count": 0,
+                    "totalCount": 300, "data": []})),
+        )
+        .mount(&server)
+        .await;
+    mount_firewall(&server, "policies", &json!([])).await;
+    mount_traffic_routes(&server, &json!([])).await;
+    let handler = handler_for(&server, Duration::from_secs(10))
+        .with_request_limits(4, Duration::from_secs(2));
+
+    let output = handler
+        .call(&configure(&json!({"operation": "delete", "id": id})), None)
+        .await
+        .expect("preview")
+        .structured_content
+        .expect("structured");
+
+    let zones = &output["dependents"]["firewallZones"];
+    assert_eq!(zones["complete"], false, "{output}");
+    assert_eq!(zones["matchCount"], 1, "{output}");
+    assert_eq!(zones["matches"][0]["id"], "z-vpn");
+    assert!(
+        zones["incompleteReason"].to_string().contains("timed out"),
+        "{zones}"
+    );
+}

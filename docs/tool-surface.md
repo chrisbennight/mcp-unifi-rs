@@ -1093,8 +1093,9 @@ request would carry.
 The controller does not generate a WireGuard key and refuses a WireGuard
 server without one, so for a new `wireguard-server` or `wireguard-client`:
 
-- When the caller names neither `x_wireguard_private_key` nor
-  `wireguard_client_configuration_file`, this server generates an X25519 key
+- When the caller names none of `x_wireguard_private_key`,
+  `wireguard_public_key`, and `wireguard_client_configuration_file`, this
+  server generates an X25519 key
   pair from the operating system's secure random source and sends both
   `x_wireguard_private_key` and `wireguard_public_key`. The pair is generated
   only when the create is confirmed and is returned once in `generatedKey`
@@ -1104,8 +1105,9 @@ server without one, so for a new `wireguard-server` or `wireguard-client`:
   sends the public key derived from it. A private key that is not 32
   base64-encoded bytes is still sent, with a warning that no public key was
   derived.
-- A client configured from a file carries its key in the file, so nothing is
-  added.
+- A client configured from a file carries its key in the file, and a named
+  `wireguard_public_key` is the caller's choice, so nothing is added in either
+  case.
 
 `toolAdded` lists each field this server adds and why.
 
@@ -1117,8 +1119,10 @@ one persisted. When the accepted response names no single new id, or the
 readback fails, `readbackError` says so. If the write fails after a key was
 generated, the result is still returned, marked as an error, with
 `generatedKey`, `writeError`, and `writeOutcomeUnknown`: true when the reply was
-lost or unreadable and the record may exist, false when the controller refused
-the create. A failed create without a generated key returns the error; when its
+lost, unreadable, a server error status such as a proxy's 504, or did not
+arrive before the call's own deadline, so the record may exist; false when the
+controller refused the create. The create is given only the time the call has
+left, so a slow controller cannot outlast the call and lose the key. A failed create without a generated key returns the error; when its
 outcome is unknown, the error says to look for the record by name before trying
 again.
 
@@ -1142,7 +1146,10 @@ every record:
 - `trafficRoutes`: legacy traffic routes whose `network_id` is the record's id.
 
 The dependent search runs alongside the origin lookup and has at most three
-seconds; any part that does not finish is reported incomplete. `warnings` says
+seconds; any part that does not finish is reported incomplete, and a firewall
+search keeps the matches it found before it ran out of time. A WireGuard peer
+read answered with a controller rejection is reported incomplete, never as
+zero peers. `warnings` says
 that deleting the VPN stops it carrying traffic, that the peer of a
 site-to-site tunnel keeps its side, and, when dependents were found, that the
 controller may leave them behind and some cannot be removed afterwards (the
@@ -1156,8 +1163,9 @@ A confirmed delete sends one `DELETE rest/networkconf/{id}`, never retried
 after an ambiguous transport result; the error then says to read the record
 before trying again. A refusal returns the controller's complete error. After
 an accepted delete, the record is read back: `verifiedAbsent` is true when the
-controller returns no record (an empty detail response or HTTP 404) and false
-when the record is still there.
+controller returns no record (an empty `data` list or HTTP 404) and false when
+the record is still there. A reply with no `data` list proves nothing and is
+reported in `readbackError`.
 
 #### Secrets and large results
 

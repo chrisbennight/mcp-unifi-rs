@@ -950,9 +950,10 @@ enum KeyPlan {
 
 /// Which key fields a create adds. The controller does not generate a
 /// `WireGuard` key and refuses a server without one, and its web interface
-/// sends both halves, so a create without a private key gets a generated
-/// pair, and a caller's private key gets its public key. A client configured
-/// from a file carries its key inside the file, so nothing is added then.
+/// sends both halves, so a create that names no key gets a generated pair,
+/// and a caller's private key gets its public key. A client configured from
+/// a file carries its key inside the file, and a named public key is the
+/// caller's choice, so nothing is added then.
 fn key_plan(requested: &Map<String, Value>) -> KeyPlan {
     let wireguard = requested
         .get("vpn_type")
@@ -962,7 +963,12 @@ fn key_plan(requested: &Map<String, Value>) -> KeyPlan {
         return KeyPlan::None;
     }
     let named = |field: &str| requested.contains_key(field);
-    if !named("x_wireguard_private_key") && !named("wireguard_client_configuration_file") {
+    // A named public key is the caller's chosen identity, so it is never
+    // replaced by a generated one.
+    if !named("x_wireguard_private_key")
+        && !named("wireguard_public_key")
+        && !named("wireguard_client_configuration_file")
+    {
         KeyPlan::Generate
     } else if named("x_wireguard_private_key") && !named("wireguard_public_key") {
         KeyPlan::DerivePublic
@@ -975,11 +981,13 @@ fn key_plan(requested: &Map<String, Value>) -> KeyPlan {
 /// source, encoded as `WireGuard` tools encode keys. The private key is clamped
 /// as `wg genkey` clamps it; the public key is the same either way.
 fn generate_key_pair() -> GeneratedKeyPair {
-    let mut bytes = StaticSecret::random().to_bytes();
+    // The raw bytes are wiped when this function returns; the encoded key is
+    // the value the caller receives.
+    let mut bytes = zeroize::Zeroizing::new(StaticSecret::random().to_bytes());
     bytes[0] &= 0b1111_1000;
     bytes[31] &= 0b0111_1111;
     bytes[31] |= 0b0100_0000;
-    let secret = StaticSecret::from(bytes);
+    let secret = StaticSecret::from(*bytes);
     GeneratedKeyPair {
         private_key: STANDARD.encode(secret.as_bytes()),
         public_key: STANDARD.encode(PublicKey::from(&secret).as_bytes()),
@@ -994,17 +1002,17 @@ fn public_key_for(private_key: &str) -> Option<String> {
     Some(STANDARD.encode(PublicKey::from(&StaticSecret::from(bytes)).as_bytes()))
 }
 
-/// Whether a failed write may still have taken effect. A refusal, rate
-/// limit, or local check means the controller did not apply it; a lost or
-/// unreadable reply leaves the outcome unknown.
+/// Whether a failed write may still have taken effect. A controller
+/// rejection, a client error status, a rate limit, or a local check means the
+/// controller did not apply it. A lost or unreadable reply, or a server error
+/// status such as a proxy's 504 that can follow a write that took effect,
+/// leaves the outcome unknown.
 fn outcome_unknown(error: &ApiError) -> bool {
-    !matches!(
-        error,
-        ApiError::Config(_)
-            | ApiError::Status { .. }
-            | ApiError::Rejected { .. }
-            | ApiError::RateLimited { .. }
-    )
+    match error {
+        ApiError::Status { status, .. } => *status >= 500,
+        ApiError::Config(_) | ApiError::Rejected { .. } | ApiError::RateLimited { .. } => false,
+        _ => true,
+    }
 }
 
 /// The id the controller assigned in an accepted create envelope.
@@ -1301,6 +1309,19 @@ impl UnifiMcp {
             return vpn_result(output, false);
         }
 
+        // The create must answer before the call's own deadline, or a
+        // generated key would be lost with the cancelled call; a create with
+        // no time left is not sent at all.
+        let send_budget = self
+            .request_timeout()
+            .saturating_sub(started.elapsed())
+            .saturating_sub(NETWORK_ACTION_RESPONSE_RESERVE);
+        if send_budget.is_zero() {
+            return Err(McpError::internal_error(
+                "no time remained to send the create; nothing was sent",
+                None,
+            ));
+        }
         if plan == KeyPlan::Generate {
             let pair = generate_key_pair();
             body.insert(
@@ -1323,11 +1344,17 @@ impl UnifiMcp {
         }
         // One POST; never resent, because a lost reply can hide a record that
         // now exists.
-        let (status, response) = match self
-            .legacy()
-            .create_vpn_network(self.legacy_site(), &body)
-            .await
-        {
+        let sent = tokio::time::timeout(
+            send_budget,
+            self.legacy().create_vpn_network(self.legacy_site(), &body),
+        )
+        .await
+        .unwrap_or_else(|_| {
+            Err(ApiError::Transport(BoundedMessage::new(
+                "no reply to the create before the request deadline",
+            )))
+        });
+        let (status, response) = match sent {
             Ok(accepted) => accepted,
             Err(error) => {
                 let unknown = outcome_unknown(&error);
@@ -1584,6 +1611,7 @@ impl UnifiMcp {
         budget: std::time::Duration,
     ) -> VpnDependents {
         let wireguard = record.vpn_type.as_deref() == Some("wireguard-server");
+        let deadline = tokio::time::Instant::now() + budget;
         let (peers, zones, policies, routes) = tokio::join!(
             async {
                 if wireguard {
@@ -1592,21 +1620,17 @@ impl UnifiMcp {
                     None
                 }
             },
-            bounded_scan(
-                budget,
-                self.official_reference_scan(
-                    record,
-                    NetworkPolicyCollection::FirewallZones,
-                    "firewall zone",
-                ),
+            self.official_reference_scan(
+                record,
+                NetworkPolicyCollection::FirewallZones,
+                "firewall zone",
+                deadline,
             ),
-            bounded_scan(
-                budget,
-                self.official_reference_scan(
-                    record,
-                    NetworkPolicyCollection::FirewallPolicies,
-                    "firewall policy",
-                ),
+            self.official_reference_scan(
+                record,
+                NetworkPolicyCollection::FirewallPolicies,
+                "firewall policy",
+                deadline,
             ),
             bounded_scan(budget, self.traffic_route_scan(&record.id)),
         );
@@ -1652,14 +1676,18 @@ impl UnifiMcp {
     }
 
     /// Official records of one collection that name the VPN's official id
-    /// (its `external_id`). Each page is searched as it arrives, so matches
-    /// are kept when a later page fails.
+    /// (its `external_id`). Each page is searched as it arrives and each read
+    /// must finish by the deadline, so matches already found are kept when a
+    /// later page fails or runs out of time.
     async fn official_reference_scan(
         &self,
         record: &VpnNetworkRecord,
         collection: NetworkPolicyCollection,
         label: &str,
+        deadline: tokio::time::Instant,
     ) -> DependentScan {
+        let timed_out =
+            |offset: u64| format!("the search timed out after {offset} official {label} records");
         let Some(external_id) = record.external_id.as_deref().filter(|id| !id.is_empty()) else {
             return DependentScan::incomplete(
                 Vec::new(),
@@ -1669,14 +1697,15 @@ impl UnifiMcp {
                 ),
             );
         };
-        let site_id = match self.site_id().await {
-            Ok(site_id) => site_id.as_str().to_owned(),
-            Err(error) => {
+        let site_id = match tokio::time::timeout_at(deadline, self.site_id()).await {
+            Ok(Ok(site_id)) => site_id.as_str().to_owned(),
+            Ok(Err(error)) => {
                 return DependentScan::incomplete(
                     Vec::new(),
                     format!("the official site could not be resolved: {}", error.message),
                 );
             }
+            Err(_) => return DependentScan::incomplete(Vec::new(), timed_out(0)),
         };
         let mut matches = Vec::new();
         let mut offset: u64 = 0;
@@ -1695,18 +1724,21 @@ impl UnifiMcp {
                 offset,
                 limit: u32::try_from(remaining.min(ORIGIN_PAGE_ROWS)).unwrap_or(1),
             };
-            let page = match self
-                .integration()
-                .network_policy_page(site_id.as_str(), collection, request, None)
-                .await
+            let page = match tokio::time::timeout_at(
+                deadline,
+                self.integration()
+                    .network_policy_page(site_id.as_str(), collection, request, None),
+            )
+            .await
             {
-                Ok((page, _)) => page,
-                Err(error) => {
+                Ok(Ok((page, _))) => page,
+                Ok(Err(error)) => {
                     return DependentScan::incomplete(
                         matches,
                         format!("the official {label} read failed after {offset} records: {error}"),
                     );
                 }
+                Err(_) => return DependentScan::incomplete(matches, timed_out(offset)),
             };
             if page.offset != offset {
                 return DependentScan::incomplete(
@@ -1884,7 +1916,8 @@ mod tests {
     use serde_json::{Map, Value, json};
 
     use super::{
-        KeyPlan, VpnConfigureInput, generate_key_pair, key_plan, public_key_for, references,
+        KeyPlan, VpnConfigureInput, generate_key_pair, key_plan, outcome_unknown, public_key_for,
+        references,
     };
     use base64::{Engine as _, engine::general_purpose::STANDARD};
 
@@ -1975,8 +2008,33 @@ mod tests {
             ),
             KeyPlan::None
         );
+        // A named public key is the caller's identity and is never replaced.
+        assert_eq!(
+            plan(json!({"vpn_type": "wireguard-server", "wireguard_public_key": "p"})),
+            KeyPlan::None
+        );
         assert_eq!(plan(json!({"vpn_type": "ipsec-vpn"})), KeyPlan::None);
         assert_eq!(plan(json!({"vpn_type": "openvpn-server"})), KeyPlan::None);
+    }
+
+    #[test]
+    fn a_server_error_status_leaves_a_write_outcome_unknown() {
+        use unifi_api::{ApiError, BoundedMessage};
+        let status = |status| ApiError::Status {
+            status,
+            message: BoundedMessage::new("upstream"),
+        };
+        assert!(outcome_unknown(&status(504)));
+        assert!(outcome_unknown(&status(500)));
+        assert!(!outcome_unknown(&status(400)));
+        assert!(outcome_unknown(&ApiError::Transport(BoundedMessage::new(
+            "reset"
+        ))));
+        assert!(!outcome_unknown(&ApiError::Rejected {
+            status: Some(400),
+            code: BoundedMessage::new("api.err.InvalidPayload"),
+            message: BoundedMessage::new("{}"),
+        }));
     }
 
     #[test]

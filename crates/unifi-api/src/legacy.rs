@@ -515,16 +515,17 @@ impl LegacyClient {
     }
 
     /// One `rest/networkconf` record, or `None` when the controller answers
-    /// the detail read with no row, which is how it reports a record that
-    /// does not exist. Used to confirm a deletion and to read a new record
+    /// the detail read with an empty `data` list, which is how it reports a
+    /// record that does not exist. Used to confirm a deletion and to read a new record
     /// back; see [`Self::vpn_network_snapshot`] for what the record holds.
     ///
     /// # Errors
     ///
     /// Returns an [`ApiError`] when the session, request, or decoding fails,
     /// including the accepted controller response when it contains several
-    /// rows or a row with a different id. A controller that reports a missing
-    /// record with an HTTP error status returns that error.
+    /// rows, a row with a different id, or no `data` list at all. A
+    /// controller that reports a missing record with an HTTP error status
+    /// returns that error.
     pub async fn vpn_network_lookup(
         &self,
         site: &str,
@@ -532,6 +533,20 @@ impl LegacyClient {
     ) -> Result<Option<(VpnNetworkRecord, RecordFingerprint)>, ApiError> {
         let (rows, bytes) = self.network_configuration_rows(site, id).await?;
         if rows.is_empty() {
+            // Only an explicit empty list says the record is gone; an
+            // acknowledgement without a `data` list says nothing about it.
+            let listed =
+                serde_json::from_slice::<serde_json::Value>(&bytes).is_ok_and(|envelope| {
+                    envelope
+                        .get("data")
+                        .is_some_and(serde_json::Value::is_array)
+                });
+            if !listed {
+                return Err(crate::error::decode_failure(
+                    &"network configuration response contains no data list",
+                    &bytes,
+                ));
+            }
             return Ok(None);
         }
         let row = legacy_detail_row(rows, &bytes, "network configuration")?;
@@ -688,6 +703,12 @@ impl LegacyClient {
                     .header(reqwest::header::ACCEPT, "application/json"),
             )
             .await?;
+        // A successful HTTP status can still carry a legacy rejection
+        // envelope, including an expired session; it is an error, never an
+        // empty list of peers.
+        if let Some(rejected) = envelope_rejection(&bytes) {
+            return Err(rejection(None, rejected.code.as_deref(), &bytes));
+        }
         let value: serde_json::Value = serde_json::from_slice(&bytes)
             .map_err(|error| crate::error::decode_failure(&error, &bytes))?;
         // The web interface's route answers with a bare list; a `data`
