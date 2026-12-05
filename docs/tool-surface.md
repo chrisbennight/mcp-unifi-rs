@@ -1023,7 +1023,8 @@ covers local and remote networks (`local_vpn_subnets_mode`,
 generic, IKE, and ESP encryption, hash, Diffie-Hellman group, and lifetime
 fields), `x_ipsec_pre_shared_key`, and the OpenVPN, WireGuard, L2TP, PPTP
 client, and Identity VPN server fields with their `x_*` keys and certificates.
-A field is sent only when the caller names it. Unknown keys are rejected, and
+A field is sent only when the caller names it, and a field set to `null` is
+rejected rather than silently left out. Unknown keys are rejected, and
 `_id`, `site_id`, and `vpn_type` cannot be set. `purpose` can only be set to
 `site-vpn`, `remote-user-vpn`, or `vpn-client`; LAN and WAN networks belong to
 `networks.configure`.
@@ -1042,7 +1043,8 @@ purpose. By default, the call runs a preview that writes nothing and returns:
   change, and `unchanged`: named fields that already hold the requested value.
 - `related`: fields the caller did not name that describe the same setting,
   such as the generic `ipsec_dh_group` and `ipsec_esp_dh_group` alongside a
-  named `ipsec_ike_dh_group`, or `ipsec_profile` alongside IKE or ESP fields.
+  named `ipsec_ike_dh_group`, `ipsec_profile` alongside IKE or ESP fields, and
+  every stored IKE and ESP value alongside a named `ipsec_profile`.
 - `origin` and `controllerGenerated`: the record's origin from the matching
   official record (see [VPN configuration](compatibility.md#vpn-configuration)),
   or the reason the origin is unknown.
@@ -1055,11 +1057,14 @@ purpose. By default, the call runs a preview that writes nothing and returns:
   disabling the VPN stops it from carrying traffic. None of these warnings
   blocks the change.
 
-A confirmed update sends one partial `PUT` containing only the named fields and
-is never retried after an ambiguous transport result. It returns the accepted
+A confirmed update writes nothing if no time remains in the call to read the
+record back. Otherwise it sends one partial `PUT` containing only the named
+fields and is never retried after an ambiguous transport result. It returns the
+accepted
 `responseStatus` and `responseBody`, then reads the record back. Each named
 field is reported as `persisted`, `dropped`, or `coerced`, along with its
-previous, requested, and observed values. A value the controller derived from
+previous, requested, and observed values; a property the controller does not
+return has no observed value rather than `null`. A value the controller derived from
 another field (such as an ESP value rewritten to match a new IKE value) is
 reported as coerced. `unexpectedChanges` lists every stored property across the
 whole record that changed without being requested, and `verified` is true only

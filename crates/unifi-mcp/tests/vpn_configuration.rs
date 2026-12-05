@@ -10,7 +10,7 @@ use unifi_mcp::UnifiMcp;
 use url::Url;
 use wiremock::{
     Mock, MockServer, ResponseTemplate,
-    matchers::{body_json, method, path},
+    matchers::{body_json, method, path, query_param},
 };
 use zeroize::Zeroizing;
 
@@ -610,4 +610,272 @@ async fn an_ambiguous_write_is_reported_and_never_resent() {
         "{}",
         error.message
     );
+}
+
+#[tokio::test]
+async fn an_explicit_null_is_rejected_before_any_controller_call() {
+    let server = MockServer::start().await;
+    let error = handler_for(&server, Duration::from_secs(5))
+        .call(
+            &configure(&json!({
+                "operation": "update",
+                "id": "6750a1b2c3d4e5f600000101",
+                "configuration": {"name": "Branch", "ipsec_pfs": null}
+            })),
+            None,
+        )
+        .await
+        .expect_err("null field");
+    assert!(error.message.contains("ipsec_pfs"), "{}", error.message);
+    assert!(
+        server
+            .received_requests()
+            .await
+            .expect("requests")
+            .is_empty()
+    );
+}
+
+#[tokio::test]
+async fn naming_ipsec_profile_shows_the_ike_and_esp_values_it_governs() {
+    let server = MockServer::start().await;
+    logged_in(&server).await;
+    let before = fixture("ipsec_without_profile");
+    let requested = json!({"ipsec_profile": "customized"});
+    mount_record(&server, &before, &with(before.clone(), &requested)).await;
+    mount_official(&server, "site-to-site-tunnels", &json!([])).await;
+    forbid_writes(&server).await;
+
+    let output = call(
+        &server,
+        &json!({"operation": "update", "id": before["_id"], "configuration": requested}),
+    )
+    .await;
+
+    assert_eq!(
+        field(&output, "related", "ipsec_ike_encryption")["value"],
+        "aes128"
+    );
+    assert_eq!(field(&output, "related", "ipsec_esp_dh_group")["value"], 14);
+}
+
+#[tokio::test]
+async fn a_confirmed_update_of_an_older_generic_only_record_persists_the_named_field() {
+    let server = MockServer::start().await;
+    logged_in(&server).await;
+    let before = fixture("older_generic_ipsec");
+    let requested = json!({"ipsec_encryption": "aes128"});
+    mount_record(&server, &before, &with(before.clone(), &requested)).await;
+    Mock::given(method("PUT"))
+        .and(body_json(&requested))
+        .respond_with(ResponseTemplate::new(200).set_body_json(ok_envelope(&json!([]))))
+        .expect(1)
+        .mount(&server)
+        .await;
+
+    let output = call(
+        &server,
+        &json!({"operation": "update", "id": before["_id"], "configuration": requested, "confirm": true}),
+    )
+    .await;
+
+    assert_eq!(output["verified"], true, "{output}");
+    assert_eq!(
+        field(&output, "fields", "ipsec_encryption")["status"],
+        "persisted"
+    );
+}
+
+#[tokio::test]
+async fn a_persisted_purpose_change_is_reported_at_the_top_level() {
+    let server = MockServer::start().await;
+    logged_in(&server).await;
+    let before = fixture("older_generic_ipsec");
+    let requested = json!({"purpose": "vpn-client"});
+    mount_record(&server, &before, &with(before.clone(), &requested)).await;
+    Mock::given(method("PUT"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(ok_envelope(&json!([]))))
+        .expect(1)
+        .mount(&server)
+        .await;
+
+    let output = call(
+        &server,
+        &json!({"operation": "update", "id": before["_id"], "configuration": requested, "confirm": true}),
+    )
+    .await;
+
+    assert_eq!(output["purpose"], "vpn-client", "{output}");
+}
+
+#[tokio::test]
+async fn the_origin_lookup_gets_no_time_the_call_does_not_have() {
+    let server = MockServer::start().await;
+    logged_in(&server).await;
+    let before = fixture("ipsec_without_profile");
+    mount_record(&server, &before, &before).await;
+    mount_official(
+        &server,
+        "site-to-site-tunnels",
+        &json!([tunnel(
+            before["external_id"].as_str().expect("external id"),
+            "USER_DEFINED"
+        )]),
+    )
+    .await;
+    forbid_writes(&server).await;
+
+    let output = handler_for(&server, Duration::from_secs(5))
+        .with_request_limits(4, Duration::from_millis(500))
+        .call(
+            &configure(&json!({"operation": "update", "id": before["_id"], "configuration": {"name": "Branch"}})),
+            None,
+        )
+        .await
+        .expect("preview")
+        .structured_content
+        .expect("structured");
+
+    assert_eq!(
+        output["origin"]["unknownReason"], "no time remained for the official API lookup",
+        "{output}"
+    );
+}
+
+#[tokio::test]
+async fn nothing_is_written_when_no_time_remains_to_read_it_back() {
+    let server = MockServer::start().await;
+    logged_in(&server).await;
+    let before = fixture("older_generic_ipsec");
+    mount_record(&server, &before, &before).await;
+    forbid_writes(&server).await;
+
+    let error = handler_for(&server, Duration::from_secs(5))
+        .with_request_limits(4, Duration::from_millis(400))
+        .call(
+            &configure(&json!({
+                "operation": "update",
+                "id": before["_id"],
+                "configuration": {"enabled": true},
+                "confirm": true
+            })),
+            None,
+        )
+        .await
+        .expect_err("no time to verify");
+    assert!(
+        error.message.contains("nothing was written"),
+        "{}",
+        error.message
+    );
+}
+
+/// The official site, and a tunnel list whose first page holds the match and
+/// whose later pages fail.
+#[tokio::test]
+async fn a_match_on_an_earlier_page_survives_a_later_page_failure() {
+    let server = MockServer::start().await;
+    logged_in(&server).await;
+    let before = fixture("ipsec_without_profile");
+    mount_record(&server, &before, &before).await;
+    Mock::given(method("GET"))
+        .and(path(format!("{PREFIX}/sites")))
+        .respond_with(ResponseTemplate::new(200).set_body_json(json!({
+            "offset": 0, "limit": 100, "count": 1, "totalCount": 1,
+            "data": [{"id": SITE_ID, "name": "Default", "internalReference": "default"}]
+        })))
+        .mount(&server)
+        .await;
+    let tunnels = format!("{PREFIX}/sites/{SITE_ID}/vpn/site-to-site-tunnels");
+    let derived = json!({"id": before["external_id"], "name": "Tunnel", "type": "IPSEC",
+        "metadata": {"origin": "DERIVED", "source": "SDWAN"}});
+    Mock::given(method("GET"))
+        .and(path(tunnels.clone()))
+        .and(query_param("offset", "0"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(json!({
+            "offset": 0, "limit": 200, "count": 1, "totalCount": 400, "data": [derived]
+        })))
+        .mount(&server)
+        .await;
+    Mock::given(method("GET"))
+        .and(path(tunnels))
+        .respond_with(ResponseTemplate::new(500))
+        .mount(&server)
+        .await;
+    forbid_writes(&server).await;
+
+    let output = call(
+        &server,
+        &json!({"operation": "update", "id": before["_id"], "configuration": {"name": "Branch"}}),
+    )
+    .await;
+
+    assert_eq!(output["origin"]["value"], "DERIVED", "{output}");
+    assert_eq!(output["controllerGenerated"], true);
+}
+
+#[tokio::test]
+async fn the_origin_scan_never_requests_rows_past_its_ceiling() {
+    let server = MockServer::start().await;
+    logged_in(&server).await;
+    let before = fixture("ipsec_without_profile");
+    mount_record(&server, &before, &before).await;
+    // Every page comes back shorter than requested, and nothing matches.
+    let rows: Vec<Value> = (0..150)
+        .map(|index| {
+            tunnel(
+                &format!("00000000-0000-4000-8000-{index:012}"),
+                "USER_DEFINED",
+            )
+        })
+        .collect();
+    Mock::given(method("GET"))
+        .and(path(format!("{PREFIX}/sites")))
+        .respond_with(ResponseTemplate::new(200).set_body_json(json!({
+            "offset": 0, "limit": 100, "count": 1, "totalCount": 1,
+            "data": [{"id": SITE_ID, "name": "Default", "internalReference": "default"}]
+        })))
+        .mount(&server)
+        .await;
+    Mock::given(method("GET"))
+        .and(path(format!(
+            "{PREFIX}/sites/{SITE_ID}/vpn/site-to-site-tunnels"
+        )))
+        .respond_with(ResponseTemplate::new(200).set_body_json(json!({
+            "offset": 0, "limit": 200, "count": 150, "totalCount": 5000, "data": rows
+        })))
+        .mount(&server)
+        .await;
+    forbid_writes(&server).await;
+
+    let output = call(
+        &server,
+        &json!({"operation": "update", "id": before["_id"], "configuration": {"name": "Branch"}}),
+    )
+    .await;
+
+    assert!(
+        output["origin"]["unknownReason"]
+            .as_str()
+            .is_some_and(|reason| reason.contains("the scan stopped there")),
+        "{output}"
+    );
+    for request in server.received_requests().await.expect("requests") {
+        if !request.url.path().ends_with("/site-to-site-tunnels") {
+            continue;
+        }
+        let number = |name: &str| -> u64 {
+            request
+                .url
+                .query_pairs()
+                .find(|(key, _)| key == name)
+                .and_then(|(_, value)| value.parse().ok())
+                .unwrap_or_else(|| panic!("{name} missing from {}", request.url))
+        };
+        assert!(
+            number("offset") + number("limit") <= 1000,
+            "request reaches past the ceiling: {}",
+            request.url
+        );
+    }
 }

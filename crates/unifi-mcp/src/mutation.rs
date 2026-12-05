@@ -54,7 +54,9 @@ pub(crate) fn plan(requested: &Map<String, Value>, current: &Value) -> Vec<Plann
         .filter(|(field, wanted)| current.get(field.as_str()) != Some(*wanted))
         .map(|(field, wanted)| PlannedChange {
             field: field.clone(),
-            from: Some(current.get(field.as_str()).cloned().unwrap_or(Value::Null)),
+            // An absent property is left out rather than shown as `null`, so a
+            // stored `null` and a missing property stay distinguishable.
+            from: current.get(field.as_str()).cloned(),
             to: Some(wanted.clone()),
         })
         .collect()
@@ -69,9 +71,12 @@ pub(crate) fn verify(
     requested
         .iter()
         .map(|(field, wanted)| {
-            let observed = after.get(field.as_str()).unwrap_or(&Value::Null);
-            let previous = before.get(field.as_str()).unwrap_or(&Value::Null);
-            let status = if observed == wanted {
+            // A property the controller did not return is absent, not `null`:
+            // it is reported without an observed value instead of as a value
+            // the controller never sent.
+            let observed = after.get(field.as_str());
+            let previous = before.get(field.as_str());
+            let status = if observed == Some(wanted) {
                 FieldStatus::Persisted
             } else if observed == previous {
                 FieldStatus::Dropped
@@ -81,9 +86,9 @@ pub(crate) fn verify(
             FieldOutcome {
                 field: field.clone(),
                 status,
-                previous: Some(previous.clone()),
+                previous: previous.cloned(),
                 requested: Some(wanted.clone()),
-                observed: Some(observed.clone()),
+                observed: observed.cloned(),
             }
         })
         .collect()
@@ -97,6 +102,22 @@ mod tests {
 
     fn fields(value: &serde_json::Value) -> serde_json::Map<String, serde_json::Value> {
         value.as_object().expect("object").clone()
+    }
+
+    #[test]
+    fn a_property_the_controller_did_not_return_is_absent_not_null() {
+        let requested = fields(&json!({"mode": "custom"}));
+        let outcome = &verify(&requested, &json!({"mode": "all"}), &json!({}))[0];
+        assert_eq!(outcome.status, FieldStatus::Coerced);
+        assert_eq!(outcome.observed, None);
+        assert_eq!(outcome.previous, Some(json!("all")));
+
+        let never_held = &verify(&requested, &json!({}), &json!({}))[0];
+        assert_eq!(never_held.status, FieldStatus::Dropped);
+        assert_eq!(never_held.previous, None);
+
+        let change = &plan(&requested, &json!({}))[0];
+        assert_eq!(change.from, None);
     }
 
     #[test]

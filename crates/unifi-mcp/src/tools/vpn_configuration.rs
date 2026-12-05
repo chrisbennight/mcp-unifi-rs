@@ -9,13 +9,16 @@
 //! it stored.
 
 use serde_json::{Map, Value};
-use unifi_api::{RecordFingerprint, SiteInventoryKind, models::VpnNetworkRecord};
+use unifi_api::{
+    RecordFingerprint, SiteInventoryKind,
+    models::{PageRequest, VpnNetworkRecord},
+};
 
 use super::{
     CallToolRequestParams, CallToolResult, Deserialize, FieldOutcome, JsonSchema,
     MAXIMUM_POLICY_REQUEST_BYTES, McpError, NETWORK_ACTION_READBACK_BUDGET,
     NETWORK_ACTION_RESPONSE_RESERVE, PlannedChange, Serialize, UnifiMcp, api_error,
-    legacy_configuration::validate_id, mutation, page_at, paged_gather, parse, structured,
+    legacy_configuration::validate_id, mutation, parse, structured,
     structured_with_accepted_response,
 };
 use unifi_api::BoundedMessage;
@@ -49,6 +52,9 @@ const DOCUMENT_FIELDS: &[&str] = &[
 /// Official records scanned while looking for a record's origin. A larger
 /// inventory leaves the origin unknown and says so.
 const ORIGIN_SCAN_CEILING: u64 = 1000;
+
+/// Official records requested per page during the origin lookup.
+const ORIGIN_PAGE_ROWS: u64 = 200;
 /// Time allowed for the optional origin lookup before the origin is reported
 /// unknown, so it can never use up the time a write needs.
 const ORIGIN_LOOKUP_BUDGET: std::time::Duration = std::time::Duration::from_secs(3);
@@ -438,6 +444,34 @@ const READBACK_SCOPE: &str = "the read-back shows the settings the controller sa
      settings in effect: an established tunnel keeps its old settings until it renegotiates, \
      and this tool does not report tunnel status";
 
+/// Refuse an explicit `null` in `configuration`. Deserialization would turn it
+/// into an absent field, so the rest of the request would proceed while the
+/// caller's named field silently vanished from the preview, write, and
+/// readback.
+fn reject_null_fields(params: &CallToolRequestParams) -> Result<(), McpError> {
+    let null_field = params
+        .arguments
+        .as_ref()
+        .and_then(|arguments| arguments.get("configuration"))
+        .and_then(Value::as_object)
+        .and_then(|configuration| {
+            configuration
+                .iter()
+                .find(|(_, value)| value.is_null())
+                .map(|(field, _)| field.clone())
+        });
+    match null_field {
+        Some(field) => Err(McpError::invalid_params(
+            format!(
+                "configuration.{field} is null; name only fields to change, with a value \
+                 (null cannot be sent)"
+            ),
+            None,
+        )),
+        None => Ok(()),
+    }
+}
+
 /// The named fields as they will be sent, after checking type, shape, size,
 /// and the VPN scope rule. Nothing here compares a value against a list of
 /// allowed values except `purpose`, which may not leave the VPN purposes.
@@ -542,6 +576,18 @@ fn related_fields(
     {
         add("ipsec_profile");
     }
+    // Changing the profile changes whether those explicit values apply, so
+    // every IKE and ESP value the record holds is shown beside it.
+    if requested.contains_key("ipsec_profile") {
+        let mut explicit: Vec<&String> = record
+            .keys()
+            .filter(|field| field.starts_with("ipsec_ike_") || field.starts_with("ipsec_esp_"))
+            .collect();
+        explicit.sort();
+        for field in explicit {
+            add(field);
+        }
+    }
     related
 }
 
@@ -645,6 +691,7 @@ impl UnifiMcp {
         params: &CallToolRequestParams,
     ) -> Result<CallToolResult, McpError> {
         let started = tokio::time::Instant::now();
+        reject_null_fields(params)?;
         let input = parse::<VpnConfigureInput>(params)?;
         let (Some(id), Some(configuration)) = (input.id, input.configuration) else {
             return Err(McpError::invalid_params(
@@ -675,11 +722,29 @@ impl UnifiMcp {
                 None,
             ));
         }
-        let origin =
-            match tokio::time::timeout(ORIGIN_LOOKUP_BUDGET, self.vpn_origin(&record)).await {
+        // The optional lookup never takes time the call needs: it gets at most
+        // its own budget and never more than what remains before the call's
+        // deadline, less the response reserve and, for a confirmed call, the
+        // time the write's readback needs.
+        let readback_reserve = if input.confirm {
+            NETWORK_ACTION_READBACK_BUDGET
+        } else {
+            std::time::Duration::ZERO
+        };
+        let origin_budget = self
+            .request_timeout()
+            .saturating_sub(started.elapsed())
+            .saturating_sub(NETWORK_ACTION_RESPONSE_RESERVE)
+            .saturating_sub(readback_reserve)
+            .min(ORIGIN_LOOKUP_BUDGET);
+        let origin = if origin_budget.is_zero() {
+            VpnOrigin::unknown("no time remained for the official API lookup")
+        } else {
+            match tokio::time::timeout(origin_budget, self.vpn_origin(&record)).await {
                 Ok(origin) => origin,
                 Err(_) => VpnOrigin::unknown("the official API lookup timed out"),
-            };
+            }
+        };
         let generated = controller_generated_reason(&record, &origin);
         let before = Value::Object(record.fields.clone());
         let changes = mutation::plan(&requested, &before);
@@ -715,6 +780,20 @@ impl UnifiMcp {
                 .collect();
             output.changes = Some(changes);
             return structured(output);
+        }
+
+        // Write only when time remains to read the result back; otherwise
+        // the change would be applied with nothing to verify it.
+        if self
+            .request_timeout()
+            .saturating_sub(started.elapsed())
+            .saturating_sub(NETWORK_ACTION_RESPONSE_RESERVE)
+            .is_zero()
+        {
+            return Err(McpError::internal_error(
+                "no time remained to write and read back the VPN record; nothing was written",
+                None,
+            ));
         }
 
         // Exactly the named fields travel; nothing unnamed is filled in.
@@ -755,6 +834,8 @@ impl UnifiMcp {
                 );
                 output.related = related_fields(&requested, &after_record.fields);
                 output.name = after_record.name;
+                output.purpose = after_record.purpose;
+                output.vpn_type = after_record.vpn_type;
                 output.fields = Some(fields);
                 output.unexpected_changes = Some(unexpected);
             }
@@ -783,8 +864,8 @@ impl UnifiMcp {
                 );
             }
         };
-        let site_id = match self.site_id().await {
-            Ok(site_id) => site_id,
+        let site_id: String = match self.site_id().await {
+            Ok(site_id) => site_id.as_str().to_owned(),
             Err(error) => {
                 return VpnOrigin::unknown(format!(
                     "the official site could not be resolved: {}",
@@ -792,37 +873,49 @@ impl UnifiMcp {
                 ));
             }
         };
-        let site_id = site_id.as_str();
-        let scan = paged_gather(0, ORIGIN_SCAN_CEILING, |offset| async move {
-            self.integration()
-                .site_inventory(site_id, kind, page_at(offset), None)
-                .await
-                .map(|(page, _)| page)
-        })
-        .await;
-        let (rows, truncated) = match scan {
-            Ok(scan) => scan,
-            Err(error) => {
+        // Each page is searched as it arrives, so a match is kept even if a
+        // later page fails, and no page reaches past the scan ceiling.
+        let mut offset: u64 = 0;
+        let official = loop {
+            let remaining = ORIGIN_SCAN_CEILING.saturating_sub(offset);
+            if remaining == 0 {
                 return VpnOrigin::unknown(format!(
-                    "the official {label} read failed: {}",
-                    error.message
+                    "no match among the first {ORIGIN_SCAN_CEILING} official {label} records; \
+                     the scan stopped there"
+                ));
+            }
+            let request = PageRequest {
+                offset,
+                limit: u32::try_from(remaining.min(ORIGIN_PAGE_ROWS)).unwrap_or(1),
+            };
+            let page = match self
+                .integration()
+                .site_inventory(site_id.as_str(), kind, request, None)
+                .await
+            {
+                Ok((page, _)) => page,
+                Err(error) => {
+                    return VpnOrigin::unknown(format!(
+                        "the official {label} read failed after {offset} records: {error}"
+                    ));
+                }
+            };
+            let fetched = page.data.len() as u64;
+            if let Some(row) = page.data.into_iter().find(|row| {
+                row.get("id")
+                    .and_then(Value::as_str)
+                    .is_some_and(|official| official.eq_ignore_ascii_case(external_id))
+            }) {
+                break row;
+            }
+            offset = offset.saturating_add(fetched);
+            if fetched == 0 || offset >= page.total_count {
+                return VpnOrigin::unknown(format!(
+                    "no official {label} record has the id in external_id"
                 ));
             }
         };
-        let Some(official) = rows.iter().find(|row| {
-            row.get("id")
-                .and_then(Value::as_str)
-                .is_some_and(|official| official.eq_ignore_ascii_case(external_id))
-        }) else {
-            return VpnOrigin::unknown(if truncated {
-                format!(
-                    "no match among the first {ORIGIN_SCAN_CEILING} official {label} records; \
-                     the scan stopped there"
-                )
-            } else {
-                format!("no official {label} record has the id in external_id")
-            });
-        };
+        let official = &official;
         let metadata = official.get("metadata");
         let value = short_text(metadata.and_then(|metadata| metadata.get("origin")));
         VpnOrigin {

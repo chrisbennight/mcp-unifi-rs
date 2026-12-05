@@ -247,7 +247,10 @@ Because the official API has no VPN client list, a `vpn-client` record's origin
 is always unknown.
 
 The origin lookup scans at most 1000 official records and has at most three
-seconds to finish. If it fails, times out, or finds no match, the preview
+seconds to finish, never more than the call has left after reserving time for
+the response and, for a confirmed update, the readback. It checks each page as
+it arrives, so a match is kept even if a later page fails. If it fails, times
+out, or finds no match, the preview
 reports that the origin is unknown and why, and the update is still allowed. A
 record is also marked as controller-generated if its `vpn_type` is `auto`,
 `uid-server`, or starts with `sdwan-`.
