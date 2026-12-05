@@ -100,6 +100,7 @@ pub(super) struct VpnConfigureInput {
 /// `_id`, `site_id`, and `vpn_type` cannot be changed.
 #[derive(Deserialize, Serialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
+#[schemars(transform = without_null)]
 pub(super) struct VpnConfiguration {
     // Shared settings.
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -444,6 +445,36 @@ const READBACK_SCOPE: &str = "the read-back shows the settings the controller sa
      settings in effect: an established tunnel keeps its old settings until it renegotiates, \
      and this tool does not report tunnel status";
 
+/// Remove `null` from every property of the configuration schema. A field is
+/// optional because it can be left out, not because `null` can be sent, and
+/// the tool refuses an explicit `null`.
+fn without_null(schema: &mut schemars::Schema) {
+    let Some(properties) = schema.get_mut("properties").and_then(Value::as_object_mut) else {
+        return;
+    };
+    for property in properties.values_mut() {
+        let Some(property) = property.as_object_mut() else {
+            continue;
+        };
+        if let Some(Value::Array(types)) = property.get_mut("type") {
+            types.retain(|kind| kind != "null");
+            if let [only] = types.as_slice() {
+                let only = only.clone();
+                property.insert("type".to_owned(), only);
+            }
+        }
+        if let Some(Value::Array(options)) = property.get_mut("anyOf") {
+            options.retain(|option| option.get("type") != Some(&Value::from("null")));
+            if let [only] = options.as_slice()
+                && let Some(only) = only.as_object().cloned()
+            {
+                property.remove("anyOf");
+                property.extend(only);
+            }
+        }
+    }
+}
+
 /// Refuse an explicit `null` in `configuration`. Deserialization would turn it
 /// into an absent field, so the rest of the request would proceed while the
 /// caller's named field silently vanished from the preview, write, and
@@ -779,22 +810,6 @@ impl UnifiMcp {
             return structured(output);
         }
 
-        // Write only when the full readback budget remains after the response
-        // reserve; otherwise the change could be applied with nothing to
-        // verify it. A write that itself runs long can still leave too little
-        // time, and the result then says the readback was skipped.
-        if self
-            .request_timeout()
-            .saturating_sub(started.elapsed())
-            .saturating_sub(NETWORK_ACTION_RESPONSE_RESERVE)
-            < NETWORK_ACTION_READBACK_BUDGET
-        {
-            return Err(McpError::internal_error(
-                "no time remained to write and read back the VPN record; nothing was written",
-                None,
-            ));
-        }
-
         // Exactly the named fields travel; nothing unnamed is filled in.
         let (status, body) = self
             .legacy()
@@ -811,6 +826,9 @@ impl UnifiMcp {
             .saturating_sub(NETWORK_ACTION_RESPONSE_RESERVE)
             .min(NETWORK_ACTION_READBACK_BUDGET);
         if budget.is_zero() {
+            // Related values were read before the write; without a readback
+            // there is nothing observed to show.
+            output.related.clear();
             output.readback_error = Some("VPN readback skipped near request deadline".to_owned());
             return structured_with_accepted_response(output);
         }
@@ -838,8 +856,14 @@ impl UnifiMcp {
                 output.fields = Some(fields);
                 output.unexpected_changes = Some(unexpected);
             }
-            Ok(Err(error)) => output.readback_error = Some(error.to_string()),
-            Err(_) => output.readback_error = Some("VPN readback timed out".to_owned()),
+            Ok(Err(error)) => {
+                output.related.clear();
+                output.readback_error = Some(error.to_string());
+            }
+            Err(_) => {
+                output.related.clear();
+                output.readback_error = Some("VPN readback timed out".to_owned());
+            }
         }
         structured_with_accepted_response(output)
     }
@@ -947,6 +971,20 @@ mod tests {
             assert!(
                 required.iter().any(|entry| entry == field),
                 "{field} is not required: {schema}"
+            );
+        }
+    }
+
+    #[test]
+    fn no_configuration_field_advertises_null() {
+        let schema = serde_json::to_value(schemars::schema_for!(super::VpnConfiguration))
+            .expect("schema serializes");
+        let properties = schema["properties"].as_object().expect("properties");
+        assert!(properties.len() > 100, "{}", properties.len());
+        for (field, property) in properties {
+            assert!(
+                !property.to_string().contains("\"null\""),
+                "{field} allows null: {property}"
             );
         }
     }

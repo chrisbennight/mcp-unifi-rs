@@ -24,6 +24,16 @@ fn fixture(name: &str) -> Value {
     all[name].clone()
 }
 
+/// The older record with every IKE and ESP field removed, so only the
+/// generic `IPsec` fields remain.
+fn generic_only() -> Value {
+    let mut record = fixture("older_generic_ipsec");
+    let object = record.as_object_mut().expect("object");
+    object.retain(|field, _| !field.starts_with("ipsec_ike_") && !field.starts_with("ipsec_esp_"));
+    assert!(object.contains_key("ipsec_encryption"));
+    record
+}
+
 fn with(mut record: Value, changes: &Value) -> Value {
     for (field, value) in changes.as_object().expect("object") {
         record[field] = value.clone();
@@ -309,7 +319,7 @@ async fn a_record_without_ipsec_profile_accepts_ike_and_esp_fields() {
 async fn an_older_record_with_only_generic_ipsec_fields_is_written_by_the_named_field() {
     let server = MockServer::start().await;
     logged_in(&server).await;
-    let before = fixture("older_generic_ipsec");
+    let before = generic_only();
     let requested = json!({"ipsec_encryption": "aes128"});
     mount_record(&server, &before, &with(before.clone(), &requested)).await;
     forbid_writes(&server).await;
@@ -663,7 +673,7 @@ async fn naming_ipsec_profile_shows_the_ike_and_esp_values_it_governs() {
 async fn a_confirmed_update_of_an_older_generic_only_record_persists_the_named_field() {
     let server = MockServer::start().await;
     logged_in(&server).await;
-    let before = fixture("older_generic_ipsec");
+    let before = generic_only();
     let requested = json!({"ipsec_encryption": "aes128"});
     mount_record(&server, &before, &with(before.clone(), &requested)).await;
     Mock::given(method("PUT"))
@@ -742,36 +752,6 @@ async fn the_origin_lookup_gets_no_time_the_call_does_not_have() {
     );
 }
 
-#[tokio::test]
-async fn nothing_is_written_when_no_time_remains_to_read_it_back() {
-    let server = MockServer::start().await;
-    logged_in(&server).await;
-    let before = fixture("older_generic_ipsec");
-    mount_record(&server, &before, &before).await;
-    forbid_writes(&server).await;
-
-    let error = handler_for(&server, Duration::from_secs(5))
-        .with_request_limits(4, Duration::from_millis(400))
-        .call(
-            &configure(&json!({
-                "operation": "update",
-                "id": before["_id"],
-                "configuration": {"enabled": true},
-                "confirm": true
-            })),
-            None,
-        )
-        .await
-        .expect_err("no time to verify");
-    assert!(
-        error.message.contains("nothing was written"),
-        "{}",
-        error.message
-    );
-}
-
-/// The official site, and a tunnel list whose first page holds the match and
-/// whose later pages fail.
 #[tokio::test]
 async fn a_match_on_an_earlier_page_survives_a_later_page_failure() {
     let server = MockServer::start().await;
@@ -881,36 +861,6 @@ async fn the_origin_scan_never_requests_rows_past_its_ceiling() {
 }
 
 #[tokio::test]
-async fn nothing_is_written_unless_the_full_readback_budget_remains() {
-    let server = MockServer::start().await;
-    logged_in(&server).await;
-    let before = fixture("older_generic_ipsec");
-    mount_record(&server, &before, &before).await;
-    forbid_writes(&server).await;
-
-    // Three seconds leave time after the response reserve, but less than the
-    // readback needs.
-    let error = handler_for(&server, Duration::from_secs(5))
-        .with_request_limits(4, Duration::from_secs(3))
-        .call(
-            &configure(&json!({
-                "operation": "update",
-                "id": before["_id"],
-                "configuration": {"enabled": true},
-                "confirm": true
-            })),
-            None,
-        )
-        .await
-        .expect_err("not enough time to verify");
-    assert!(
-        error.message.contains("nothing was written"),
-        "{}",
-        error.message
-    );
-}
-
-#[tokio::test]
 async fn rows_returned_beyond_the_request_are_not_searched() {
     let server = MockServer::start().await;
     logged_in(&server).await;
@@ -962,4 +912,39 @@ async fn rows_returned_beyond_the_request_are_not_searched() {
             .is_some_and(|reason| reason.contains("the scan stopped there")),
         "{output}"
     );
+}
+
+#[tokio::test]
+async fn a_failed_readback_shows_no_pre_write_values_as_read_back() {
+    let server = MockServer::start().await;
+    logged_in(&server).await;
+    let before = fixture("ipsec_without_profile");
+    let id = before["_id"].as_str().expect("id");
+    Mock::given(method("GET"))
+        .and(path(format!("{LEGACY}/rest/networkconf/{id}")))
+        .respond_with(ResponseTemplate::new(200).set_body_json(ok_envelope(&json!([before]))))
+        .up_to_n_times(1)
+        .mount(&server)
+        .await;
+    Mock::given(method("GET"))
+        .and(path(format!("{LEGACY}/rest/networkconf/{id}")))
+        .respond_with(ResponseTemplate::new(500))
+        .mount(&server)
+        .await;
+    mount_official(&server, "site-to-site-tunnels", &json!([])).await;
+    Mock::given(method("PUT"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(ok_envelope(&json!([]))))
+        .expect(1)
+        .mount(&server)
+        .await;
+
+    let output = call(
+        &server,
+        &json!({"operation": "update", "id": id, "configuration": {"ipsec_ike_dh_group": 19}, "confirm": true}),
+    )
+    .await;
+
+    assert_eq!(output["applied"], true, "{output}");
+    assert!(output.get("readbackError").is_some(), "{output}");
+    assert!(output.get("related").is_none(), "{output}");
 }
