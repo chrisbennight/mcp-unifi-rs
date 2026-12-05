@@ -1014,19 +1014,20 @@ Currently, `update` is the only supported operation; it requires both `id` (the
 record's `rest/networkconf` `_id`) and `configuration`.
 
 `configuration` uses the controller's own field names, and every field is
-optional. It covers shared settings (`name`, `enabled`, `purpose`, subnets,
-DHCP and DNS for VPN clients, interface MTU, MSS clamping, `route_distance`,
+optional. It covers shared settings (`name`, `enabled`, `purpose`, subnets, DHCP
+and DNS for VPN clients, interface MTU, MSS clamping, `route_distance`,
 `local_port`, `setting_preference`, and binding and client options). It also
 covers local and remote networks (`local_vpn_subnets_mode`,
 `local_vpn_networkconf_ids`, `local_vpn_subnets`, `remote_vpn_subnets`,
 `remote_vpn_dynamic_subnets_enabled`), every `ipsec_*` field (including the
 generic, IKE, and ESP encryption, hash, Diffie-Hellman group, and lifetime
 fields), `x_ipsec_pre_shared_key`, and the OpenVPN, WireGuard, L2TP, PPTP
-client, and Identity VPN server fields with their `x_*` keys and certificates.
-A field is sent only when the caller names it, and a field set to `null` is
-rejected rather than silently left out. Unknown keys are rejected, and
-`_id`, `site_id`, and `vpn_type` cannot be set. `purpose` can only be set to
-`site-vpn`, `remote-user-vpn`, or `vpn-client`; LAN and WAN networks belong to
+client, and Identity VPN server fields with their `x_*` keys and certificates. A
+field is sent only when the caller names it, and a field set to `null` is
+rejected rather than silently left out, and `configuration` must be an object
+that names each field. Unknown keys are rejected, and `_id`, `site_id`, and
+`vpn_type` cannot be set. `purpose` can only be set to `site-vpn`,
+`remote-user-vpn`, or `vpn-client`; LAN and WAN networks belong to
 `networks.configure`.
 
 Values are checked only for type, shape, and size: ordinary text can be at most

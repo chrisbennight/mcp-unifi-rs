@@ -480,10 +480,21 @@ fn without_null(schema: &mut schemars::Schema) {
 /// caller's named field silently vanished from the preview, write, and
 /// readback.
 fn reject_null_fields(params: &CallToolRequestParams) -> Result<(), McpError> {
-    let null_field = params
+    let configuration = params
         .arguments
         .as_ref()
-        .and_then(|arguments| arguments.get("configuration"))
+        .and_then(|arguments| arguments.get("configuration"));
+    // Only an object names its fields. Deserialization would also accept a
+    // positional array and assign its values to fields the caller never named.
+    if let Some(configuration) = configuration
+        && !configuration.is_object()
+    {
+        return Err(McpError::invalid_params(
+            "configuration must be an object that names each field to change",
+            None,
+        ));
+    }
+    let null_field = configuration
         .and_then(Value::as_object)
         .and_then(|configuration| {
             configuration

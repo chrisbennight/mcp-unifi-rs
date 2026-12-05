@@ -1088,3 +1088,31 @@ async fn a_persisted_purpose_change_looks_up_the_origin_under_the_new_kind() {
         "the official Network API lists no records of this VPN kind"
     );
 }
+
+#[tokio::test]
+async fn a_positional_configuration_is_rejected_before_any_controller_call() {
+    let server = MockServer::start().await;
+    let error = handler_for(&server, Duration::from_secs(5))
+        .call(
+            &configure(&json!({
+                "operation": "update",
+                "id": "6750a1b2c3d4e5f600000101",
+                "configuration": ["Branch", true]
+            })),
+            None,
+        )
+        .await
+        .expect_err("positional configuration");
+    assert!(
+        error.message.contains("must be an object"),
+        "{}",
+        error.message
+    );
+    assert!(
+        server
+            .received_requests()
+            .await
+            .expect("requests")
+            .is_empty()
+    );
+}
