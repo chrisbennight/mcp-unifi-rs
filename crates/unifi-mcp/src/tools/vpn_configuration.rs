@@ -610,20 +610,17 @@ fn related_fields(
             }
         }
     }
-    // The profile decides whether explicit IKE and ESP values apply, so it is
-    // shown beside them whenever the record holds one.
-    if requested
-        .keys()
-        .any(|field| field.starts_with("ipsec_ike_") || field.starts_with("ipsec_esp_"))
-    {
+    // The profile decides whether explicit proposal values apply, generic or
+    // IKE and ESP, so it is shown beside any of them the caller names.
+    if requested.keys().any(|field| is_proposal_field(field)) {
         add("ipsec_profile");
     }
-    // Changing the profile changes whether those explicit values apply, so
-    // every IKE and ESP value the record holds is shown beside it.
+    // Changing the profile changes whether those values apply, so every
+    // proposal value the record holds is shown beside it.
     if requested.contains_key("ipsec_profile") {
         let mut explicit: Vec<&String> = record
             .keys()
-            .filter(|field| field.starts_with("ipsec_ike_") || field.starts_with("ipsec_esp_"))
+            .filter(|field| is_proposal_field(field))
             .collect();
         explicit.sort();
         for field in explicit {
@@ -631,6 +628,15 @@ fn related_fields(
         }
     }
     related
+}
+
+/// An `IPsec` proposal value whose effect depends on `ipsec_profile`: the
+/// generic encryption, hash, and Diffie-Hellman fields and every IKE and ESP
+/// field.
+fn is_proposal_field(field: &str) -> bool {
+    matches!(field, "ipsec_encryption" | "ipsec_hash" | "ipsec_dh_group")
+        || field.starts_with("ipsec_ike_")
+        || field.starts_with("ipsec_esp_")
 }
 
 /// Why the controller generated this record, if it did.
@@ -974,9 +980,16 @@ impl UnifiMcp {
                 break row;
             }
             offset = offset.saturating_add(fetched);
-            if fetched == 0 || offset >= page.total_count {
+            if offset >= page.total_count {
                 return VpnOrigin::unknown(format!(
                     "no official {label} record has the id in external_id"
+                ));
+            }
+            if fetched == 0 {
+                return VpnOrigin::unknown(format!(
+                    "the official {label} list returned an empty page after {offset} of {} \
+                     records; the scan stopped there",
+                    page.total_count
                 ));
             }
         };

@@ -566,19 +566,38 @@ pub struct NetworkConf {
 pub struct VpnNetworkRecord {
     #[serde(rename = "_id")]
     pub id: String,
+    #[serde(default, deserialize_with = "text_or_none")]
     pub name: Option<String>,
     /// `site-vpn`, `remote-user-vpn`, `vpn-client`, or a non-VPN purpose.
+    #[serde(default, deserialize_with = "text_or_none")]
     pub purpose: Option<String>,
     /// Controller-reported VPN kind, such as `ipsec-vpn` or `wireguard-server`.
+    #[serde(default, deserialize_with = "text_or_none")]
     pub vpn_type: Option<String>,
     /// The official Integration API id of the same tunnel or server, when the
     /// controller reports one.
+    #[serde(default, deserialize_with = "text_or_none")]
     pub external_id: Option<String>,
     /// `auto` or `manual` on remote-user VPN servers.
+    #[serde(default, deserialize_with = "text_or_none")]
     pub setting_preference: Option<String>,
     /// Every property of the record exactly as the controller reported it.
     #[serde(skip)]
     pub fields: serde_json::Map<String, serde_json::Value>,
+}
+
+/// A text property, or `None` when it is absent or not text. These properties
+/// only describe the record; a value of another type must not block an edit
+/// that does not depend on it.
+fn text_or_none<'de, D>(deserializer: D) -> Result<Option<String>, D::Error>
+where
+    D: serde::Deserializer<'de>,
+{
+    let value = Option::<serde_json::Value>::deserialize(deserializer)?;
+    Ok(value.and_then(|value| match value {
+        serde_json::Value::String(text) => Some(text),
+        _ => None,
+    }))
 }
 
 impl std::fmt::Debug for VpnNetworkRecord {

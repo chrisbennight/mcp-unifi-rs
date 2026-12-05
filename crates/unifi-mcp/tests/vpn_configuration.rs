@@ -348,8 +348,17 @@ async fn an_older_record_with_only_generic_ipsec_fields_is_written_by_the_named_
     let change = field(&output, "changes", "ipsec_encryption");
     assert_eq!(change["from"], "aes256");
     assert_eq!(change["to"], "aes128");
-    // The record holds no IKE or ESP encryption field to show beside it.
-    assert!(output.get("related").is_none(), "{output}");
+    // The record holds no IKE or ESP encryption field, but its profile decides
+    // whether the generic value applies, so the profile is shown beside it.
+    assert_eq!(
+        field(&output, "related", "ipsec_profile")["value"],
+        "customized"
+    );
+    assert_eq!(
+        output["related"].as_array().map(Vec::len),
+        Some(1),
+        "{output}"
+    );
 }
 
 #[tokio::test]
@@ -1114,5 +1123,90 @@ async fn a_positional_configuration_is_rejected_before_any_controller_call() {
             .await
             .expect("requests")
             .is_empty()
+    );
+}
+
+#[tokio::test]
+async fn naming_ipsec_profile_on_an_older_record_shows_its_generic_values() {
+    let server = MockServer::start().await;
+    logged_in(&server).await;
+    let before = generic_only();
+    let requested = json!({"ipsec_profile": "azure_static"});
+    mount_record(&server, &before, &with(before.clone(), &requested)).await;
+    forbid_writes(&server).await;
+
+    let output = call(
+        &server,
+        &json!({"operation": "update", "id": before["_id"], "configuration": requested}),
+    )
+    .await;
+
+    assert_eq!(
+        field(&output, "related", "ipsec_encryption")["value"],
+        "aes256"
+    );
+    assert_eq!(field(&output, "related", "ipsec_hash")["value"], "sha1");
+}
+
+#[tokio::test]
+async fn a_non_text_external_id_leaves_the_origin_unknown_and_allows_the_update() {
+    let server = MockServer::start().await;
+    logged_in(&server).await;
+    let before = with(
+        fixture("ipsec_without_profile"),
+        &json!({"external_id": 42}),
+    );
+    mount_record(&server, &before, &before).await;
+    forbid_writes(&server).await;
+
+    let output = call(
+        &server,
+        &json!({"operation": "update", "id": before["_id"], "configuration": {"name": "Branch"}}),
+    )
+    .await;
+
+    assert_eq!(
+        output["origin"]["unknownReason"], "the record has no external_id to match",
+        "{output}"
+    );
+    assert_eq!(field(&output, "changes", "name")["to"], "Branch");
+}
+
+#[tokio::test]
+async fn an_empty_page_before_the_end_says_the_scan_stopped_early() {
+    let server = MockServer::start().await;
+    logged_in(&server).await;
+    let before = fixture("ipsec_without_profile");
+    mount_record(&server, &before, &before).await;
+    Mock::given(method("GET"))
+        .and(path(format!("{PREFIX}/sites")))
+        .respond_with(ResponseTemplate::new(200).set_body_json(json!({
+            "offset": 0, "limit": 100, "count": 1, "totalCount": 1,
+            "data": [{"id": SITE_ID, "name": "Default", "internalReference": "default"}]
+        })))
+        .mount(&server)
+        .await;
+    Mock::given(method("GET"))
+        .and(path(format!(
+            "{PREFIX}/sites/{SITE_ID}/vpn/site-to-site-tunnels"
+        )))
+        .respond_with(ResponseTemplate::new(200).set_body_json(json!({
+            "offset": 0, "limit": 200, "count": 0, "totalCount": 50, "data": []
+        })))
+        .mount(&server)
+        .await;
+    forbid_writes(&server).await;
+
+    let output = call(
+        &server,
+        &json!({"operation": "update", "id": before["_id"], "configuration": {"name": "Branch"}}),
+    )
+    .await;
+
+    assert_eq!(
+        output["origin"]["unknownReason"],
+        "the official site-to-site tunnel list returned an empty page after 0 of 50 records; \
+         the scan stopped there",
+        "{output}"
     );
 }

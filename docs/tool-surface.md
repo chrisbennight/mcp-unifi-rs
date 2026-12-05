@@ -1044,8 +1044,9 @@ purpose. By default, the call runs a preview that writes nothing and returns:
   change, and `unchanged`: named fields that already hold the requested value.
 - `related`: fields the caller did not name that describe the same setting,
   such as the generic `ipsec_dh_group` and `ipsec_esp_dh_group` alongside a
-  named `ipsec_ike_dh_group`, `ipsec_profile` alongside IKE or ESP fields, and
-  every stored IKE and ESP value alongside a named `ipsec_profile`.
+  named `ipsec_ike_dh_group`, `ipsec_profile` alongside any generic, IKE, or
+  ESP proposal field, and every stored proposal value alongside a named
+  `ipsec_profile`.
 - `origin` and `controllerGenerated`: the record's origin from the matching
   official record (see [VPN configuration](compatibility.md#vpn-configuration)),
   or the reason the origin is unknown.
