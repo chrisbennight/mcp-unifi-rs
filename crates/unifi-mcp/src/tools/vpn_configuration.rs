@@ -85,11 +85,11 @@ pub(super) enum VpnConfigureOperation {
 #[serde(deny_unknown_fields, rename_all = "camelCase")]
 pub(super) struct VpnConfigureInput {
     operation: VpnConfigureOperation,
-    /// The `_id` of the `rest/networkconf` record. Required for `update`.
-    id: Option<String>,
+    /// The `_id` of the `rest/networkconf` record.
+    id: String,
     /// The fields to change, under the controller's own names. Only named
-    /// fields are sent. Required for `update`.
-    configuration: Option<VpnConfiguration>,
+    /// fields are sent.
+    configuration: VpnConfiguration,
     /// Apply the change. Absent or false previews it without writing.
     #[serde(default)]
     confirm: bool,
@@ -693,12 +693,9 @@ impl UnifiMcp {
         let started = tokio::time::Instant::now();
         reject_null_fields(params)?;
         let input = parse::<VpnConfigureInput>(params)?;
-        let (Some(id), Some(configuration)) = (input.id, input.configuration) else {
-            return Err(McpError::invalid_params(
-                "update requires id and configuration",
-                None,
-            ));
-        };
+        let VpnConfigureInput {
+            id, configuration, ..
+        } = input;
         validate_id(&id)?;
         let requested = requested_fields(&configuration)?;
         drop(configuration);
@@ -782,13 +779,15 @@ impl UnifiMcp {
             return structured(output);
         }
 
-        // Write only when time remains to read the result back; otherwise
-        // the change would be applied with nothing to verify it.
+        // Write only when the full readback budget remains after the response
+        // reserve; otherwise the change could be applied with nothing to
+        // verify it. A write that itself runs long can still leave too little
+        // time, and the result then says the readback was skipped.
         if self
             .request_timeout()
             .saturating_sub(started.elapsed())
             .saturating_sub(NETWORK_ACTION_RESPONSE_RESERVE)
-            .is_zero()
+            < NETWORK_ACTION_READBACK_BUDGET
         {
             return Err(McpError::internal_error(
                 "no time remained to write and read back the VPN record; nothing was written",
@@ -900,12 +899,18 @@ impl UnifiMcp {
                     ));
                 }
             };
-            let fetched = page.data.len() as u64;
-            if let Some(row) = page.data.into_iter().find(|row| {
-                row.get("id")
-                    .and_then(Value::as_str)
-                    .is_some_and(|official| official.eq_ignore_ascii_case(external_id))
-            }) {
+            // Rows past what was requested are beyond the ceiling and ignored.
+            let fetched = (page.data.len() as u64).min(remaining.min(ORIGIN_PAGE_ROWS));
+            if let Some(row) = page
+                .data
+                .into_iter()
+                .take(usize::try_from(fetched).unwrap_or(0))
+                .find(|row| {
+                    row.get("id")
+                        .and_then(Value::as_str)
+                        .is_some_and(|official| official.eq_ignore_ascii_case(external_id))
+                })
+            {
                 break row;
             }
             offset = offset.saturating_add(fetched);
@@ -925,6 +930,24 @@ impl UnifiMcp {
             value,
             source: short_text(metadata.and_then(|metadata| metadata.get("source"))),
             official_id: short_text(official.get("id")),
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::VpnConfigureInput;
+
+    #[test]
+    fn the_schema_requires_the_record_id_and_configuration() {
+        let schema = serde_json::to_value(schemars::schema_for!(VpnConfigureInput))
+            .expect("schema serializes");
+        let required = schema["required"].as_array().expect("required list");
+        for field in ["operation", "id", "configuration"] {
+            assert!(
+                required.iter().any(|entry| entry == field),
+                "{field} is not required: {schema}"
+            );
         }
     }
 }

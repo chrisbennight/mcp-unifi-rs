@@ -1057,14 +1057,14 @@ purpose. By default, the call runs a preview that writes nothing and returns:
   disabling the VPN stops it from carrying traffic. None of these warnings
   blocks the change.
 
-A confirmed update writes nothing if no time remains in the call to read the
-record back. Otherwise it sends one partial `PUT` containing only the named
+A confirmed update writes nothing unless the call still has its full readback
+budget left after reserving time for the response. Otherwise it sends one partial `PUT` containing only the named
 fields and is never retried after an ambiguous transport result. It returns the
 accepted
 `responseStatus` and `responseBody`, then reads the record back. Each named
 field is reported as `persisted`, `dropped`, or `coerced`, along with its
 previous, requested, and observed values; a property the controller does not
-return has no observed value rather than `null`. A value the controller derived from
+return has no observed value rather than `null`, and is reported as `dropped`. A value the controller derived from
 another field (such as an ESP value rewritten to match a new IKE value) is
 reported as coerced. `unexpectedChanges` lists every stored property across the
 whole record that changed without being requested, and `verified` is true only

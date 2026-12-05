@@ -72,13 +72,13 @@ pub(crate) fn verify(
         .iter()
         .map(|(field, wanted)| {
             // A property the controller did not return is absent, not `null`:
-            // it is reported without an observed value instead of as a value
-            // the controller never sent.
+            // it has no observed value, and because the controller did not
+            // keep the requested value, the field is dropped.
             let observed = after.get(field.as_str());
             let previous = before.get(field.as_str());
             let status = if observed == Some(wanted) {
                 FieldStatus::Persisted
-            } else if observed == previous {
+            } else if observed.is_none() || observed == previous {
                 FieldStatus::Dropped
             } else {
                 FieldStatus::Coerced
@@ -108,7 +108,7 @@ mod tests {
     fn a_property_the_controller_did_not_return_is_absent_not_null() {
         let requested = fields(&json!({"mode": "custom"}));
         let outcome = &verify(&requested, &json!({"mode": "all"}), &json!({}))[0];
-        assert_eq!(outcome.status, FieldStatus::Coerced);
+        assert_eq!(outcome.status, FieldStatus::Dropped);
         assert_eq!(outcome.observed, None);
         assert_eq!(outcome.previous, Some(json!("all")));
 

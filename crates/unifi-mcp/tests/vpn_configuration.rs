@@ -879,3 +879,87 @@ async fn the_origin_scan_never_requests_rows_past_its_ceiling() {
         );
     }
 }
+
+#[tokio::test]
+async fn nothing_is_written_unless_the_full_readback_budget_remains() {
+    let server = MockServer::start().await;
+    logged_in(&server).await;
+    let before = fixture("older_generic_ipsec");
+    mount_record(&server, &before, &before).await;
+    forbid_writes(&server).await;
+
+    // Three seconds leave time after the response reserve, but less than the
+    // readback needs.
+    let error = handler_for(&server, Duration::from_secs(5))
+        .with_request_limits(4, Duration::from_secs(3))
+        .call(
+            &configure(&json!({
+                "operation": "update",
+                "id": before["_id"],
+                "configuration": {"enabled": true},
+                "confirm": true
+            })),
+            None,
+        )
+        .await
+        .expect_err("not enough time to verify");
+    assert!(
+        error.message.contains("nothing was written"),
+        "{}",
+        error.message
+    );
+}
+
+#[tokio::test]
+async fn rows_returned_beyond_the_request_are_not_searched() {
+    let server = MockServer::start().await;
+    logged_in(&server).await;
+    let before = fixture("ipsec_without_profile");
+    mount_record(&server, &before, &before).await;
+    // The controller ignores the requested page size and returns 1100 rows
+    // every time; the only match sits past the 1000-row ceiling.
+    let mut rows: Vec<Value> = (0..1100)
+        .map(|index| {
+            tunnel(
+                &format!("00000000-0000-4000-8000-{index:012}"),
+                "USER_DEFINED",
+            )
+        })
+        .collect();
+    rows[1050] = tunnel(
+        before["external_id"].as_str().expect("external id"),
+        "DERIVED",
+    );
+    Mock::given(method("GET"))
+        .and(path(format!("{PREFIX}/sites")))
+        .respond_with(ResponseTemplate::new(200).set_body_json(json!({
+            "offset": 0, "limit": 100, "count": 1, "totalCount": 1,
+            "data": [{"id": SITE_ID, "name": "Default", "internalReference": "default"}]
+        })))
+        .mount(&server)
+        .await;
+    Mock::given(method("GET"))
+        .and(path(format!(
+            "{PREFIX}/sites/{SITE_ID}/vpn/site-to-site-tunnels"
+        )))
+        .respond_with(ResponseTemplate::new(200).set_body_json(json!({
+            "offset": 0, "limit": 200, "count": 1100, "totalCount": 5000, "data": rows
+        })))
+        .mount(&server)
+        .await;
+    forbid_writes(&server).await;
+
+    let output = call(
+        &server,
+        &json!({"operation": "update", "id": before["_id"], "configuration": {"name": "Branch"}}),
+    )
+    .await;
+
+    assert!(output["origin"].get("value").is_none(), "{output}");
+    assert!(
+        output["origin"]["unknownReason"]
+            .as_str()
+            .is_some_and(|reason| reason.contains("the scan stopped there")),
+        "{output}"
+    );
+}
