@@ -2715,3 +2715,110 @@ async fn a_vpn_update_refuses_empty_and_identity_fields_without_a_request() {
             .is_empty()
     );
 }
+
+#[tokio::test]
+async fn a_vpn_create_refuses_identity_fields_and_a_missing_kind_without_a_request() {
+    let server = MockServer::start().await;
+    let client = client_for(&server);
+    for fields in [
+        serde_json::json!({"purpose": "site-vpn"}),
+        serde_json::json!({"vpn_type": "ipsec-vpn"}),
+        serde_json::json!({"purpose": "site-vpn", "vpn_type": 1}),
+        serde_json::json!({"purpose": "site-vpn", "vpn_type": "ipsec-vpn", "_id": "x"}),
+        serde_json::json!({"purpose": "site-vpn", "vpn_type": "ipsec-vpn", "site_id": "x"}),
+    ] {
+        let error = client
+            .create_vpn_network("default", fields.as_object().expect("object"))
+            .await
+            .expect_err("refused");
+        assert!(matches!(error, ApiError::Config(_)), "{error:?}");
+    }
+    assert!(
+        server
+            .received_requests()
+            .await
+            .expect("requests")
+            .is_empty()
+    );
+}
+
+#[tokio::test]
+async fn a_vpn_create_posts_exactly_the_given_fields_once() {
+    let server = MockServer::start().await;
+    mount_login(&server).await;
+    let fields =
+        serde_json::json!({"name": "Branch", "purpose": "site-vpn", "vpn_type": "ipsec-vpn"});
+    Mock::given(method("POST"))
+        .and(path("/proxy/network/api/s/default/rest/networkconf"))
+        .and(body_json(&fields))
+        .respond_with(ResponseTemplate::new(401))
+        .expect(1)
+        .mount(&server)
+        .await;
+    let error = client_for(&server)
+        .create_vpn_network("default", fields.as_object().expect("object"))
+        .await
+        .expect_err("surfaced rather than resent");
+    assert!(
+        matches!(error, ApiError::Status { status: 401, .. }),
+        "{error:?}"
+    );
+}
+
+#[tokio::test]
+async fn a_vpn_lookup_reports_a_missing_record_as_none() {
+    let server = MockServer::start().await;
+    mount_login(&server).await;
+    Mock::given(method("GET"))
+        .and(path("/proxy/network/api/s/default/rest/networkconf/vpn-1"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(ok_envelope(&serde_json::json!([]))))
+        .mount(&server)
+        .await;
+    let client = client_for(&server);
+    assert!(
+        client
+            .vpn_network_lookup("default", "vpn-1")
+            .await
+            .expect("lookup")
+            .is_none()
+    );
+    // The snapshot of the same answer is still an error.
+    client
+        .vpn_network_snapshot("default", "vpn-1")
+        .await
+        .expect_err("no row");
+}
+
+#[tokio::test]
+async fn wireguard_users_accept_a_list_or_a_data_envelope_and_report_anything_else() {
+    for (body, expected) in [
+        (serde_json::json!([{"_id": "u1"}]), Some(1)),
+        (
+            ok_envelope(&serde_json::json!([{"_id": "u1"}, {"_id": "u2"}])),
+            Some(2),
+        ),
+        (serde_json::json!({"meta": {"rc": "ok"}}), None),
+        (serde_json::json!("users"), None),
+    ] {
+        let server = MockServer::start().await;
+        mount_login(&server).await;
+        Mock::given(method("GET"))
+            .and(path(
+                "/proxy/network/v2/api/site/default/wireguard/srv-1/users",
+            ))
+            .and(query_param("networkId", "srv-1"))
+            .respond_with(ResponseTemplate::new(200).set_body_json(&body))
+            .expect(1)
+            .mount(&server)
+            .await;
+        let result = client_for(&server)
+            .wireguard_users("default", "srv-1")
+            .await;
+        if let Some(count) = expected {
+            assert_eq!(result.expect("users").len(), count, "{body}");
+        } else {
+            let error = result.expect_err("not a list");
+            assert!(error.to_string().contains("not a list"), "{error}");
+        }
+    }
+}

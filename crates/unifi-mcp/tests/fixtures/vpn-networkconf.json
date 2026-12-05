@@ -125,5 +125,24 @@
     "is_nat": false,
     "site_id": "6750a1b2c3d4e5f600000001",
     "ifname": "vti64"
+  },
+  "wireguard_client": {
+    "_id": "6750a1b2c3d4e5f600000105",
+    "dhcpd_dns_1": "1.1.1.1",
+    "dhcpd_dns_2": "1.0.0.1",
+    "enabled": true,
+    "ip_subnet": "172.16.0.2/32",
+    "name": "Exit through provider",
+    "purpose": "vpn-client",
+    "site_id": "6750a1b2c3d4e5f600000001",
+    "vpn_type": "wireguard-client",
+    "wireguard_client_mode": "manual",
+    "wireguard_client_peer_ip": "vpn.example.net",
+    "wireguard_client_peer_port": 2408,
+    "wireguard_client_peer_public_key": "test-wireguard-peer-public-key",
+    "wireguard_client_preshared_key": "",
+    "wireguard_client_preshared_key_enabled": false,
+    "wireguard_interface": "wan",
+    "x_wireguard_private_key": "test-wireguard-client-private-key"
   }
 }

@@ -143,7 +143,7 @@ not a promise for every controller version.
 | Health, connected-client context and complete diagnostic source records | Network legacy API |
 | Wireless updates, client block/unblock/reconnect, device locate | Network legacy API |
 | Port forwards, traffic rules/routes, historical statistics, neighboring APs | Network legacy API |
-| VPN updates (`vpn.configure`) | Network legacy API (`rest/networkconf`), with an optional Network Integration API read to find the record's origin |
+| VPN create, update, and delete (`vpn.configure`) | Network legacy API (`rest/networkconf`, and the v2 WireGuard user list for delete previews), with optional Network Integration API reads to find the record's origin and the firewall zones and policies that reference it |
 | Network event search, recent client events, overview event counts | Network v2 system-log API, using the local session |
 | Protect application/recorder, cameras, other devices, users, live views, settings, actions and live updates | Protect Integration API |
 | Protect hardware/firmware/recording and recorder/storage enrichment | Optional Protect local session |
@@ -226,9 +226,39 @@ The [official Network API](https://developer.ui.com/network/v11.1.61/openapi.jso
 (checked through v11.1.61) can read VPN servers (`vpn/servers`) and site-to-site
 tunnels (`vpn/site-to-site-tunnels`), but it does not support VPN writes.
 Because of this, `vpn.configure` reads and writes VPN records through the local
-session API at `rest/networkconf/{id}`, which also stores LAN and WAN networks.
-The tool only modifies records whose `purpose` is `site-vpn`, `remote-user-vpn`,
-or `vpn-client`.
+session API: `POST rest/networkconf` to create, `PUT rest/networkconf/{id}` to
+update, and `DELETE rest/networkconf/{id}` to delete. The same collection also
+stores LAN and WAN networks, so the tool only creates, modifies, or deletes
+records whose `purpose` is `site-vpn`, `remote-user-vpn`, or `vpn-client`.
+
+The controller does not generate WireGuard keys: its web interface makes the
+key pair in the browser and sends both `x_wireguard_private_key` and
+`wireguard_public_key`, and a WireGuard server created without a key is
+refused, as the
+[Terraform provider documents](https://github.com/ubiquiti-community/terraform-provider-unifi/blob/main/docs/resources/vpn_server.md).
+`vpn.configure` therefore generates the pair for a new WireGuard server or
+client, or derives the public key from a caller's private key. Whether this
+controller returns a VPN client's `wireguard_public_key` on read is not
+confirmed; the create readback reports it as dropped if it does not.
+
+Deleting a VPN record can leave records that reference it behind. A
+[firsthand report from June 2026](https://www.reddit.com/r/Ubiquiti/comments/1u4uy1f/)
+describes WireGuard peers that could no longer be removed after their server
+was deleted, and a
+[community report](https://uisp.community.ui.com/questions/9cffb9a2-f8f0-43f6-83eb-e01748b9932a)
+describes policy-based routes that could no longer be edited or deleted after
+their VPN client was. The official network references endpoint does not list
+firewall policies or WireGuard peers, so a delete preview searches the v2
+WireGuard user list (`/v2/api/site/{site}/wireguard/{id}/users`, the route the
+web interface uses), the official firewall zones and policies, and the legacy
+traffic routes itself. The controller may also refuse a deletion while other
+records refer to the VPN; the tool returns its complete error.
+
+Create and delete are covered by loopback tests built from synthetic records;
+whether the controller accepts each create body and confirms a deletion with an
+empty detail response or HTTP 404 has not been checked against a live
+controller. The readback reports what the controller stored or whether the
+record is gone, whichever it does.
 
 Each update sends a partial `PUT rest/networkconf/{id}` body containing only the
 fields the caller named. Whether the controller accepts a partial body for VPN
