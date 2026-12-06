@@ -2,17 +2,19 @@
 //! `rest/networkconf` field names.
 //!
 //! Site-to-site tunnels, remote-user VPN servers, and VPN clients share one
-//! controller collection with LAN and WAN networks, so the tool reads each
-//! record first and changes only records whose `purpose` is a VPN purpose.
-//! Values are checked for type, shape, and size only; the controller decides
-//! which values and combinations it accepts, and the readback reports what
-//! it stored.
+//! controller collection with LAN and WAN networks, so the tool creates only
+//! records with a VPN `purpose`, and reads each existing record first and
+//! changes or deletes it only when its `purpose` is a VPN purpose. Values are
+//! checked for type, shape, and size only; the controller decides which values
+//! and combinations it accepts, and the readback reports what it stored.
 
+use base64::{Engine as _, engine::general_purpose::STANDARD};
 use serde_json::{Map, Value};
 use unifi_api::{
-    RecordFingerprint, SiteInventoryKind,
+    ApiError, NetworkPolicyCollection, RecordFingerprint, SiteInventoryKind,
     models::{PageRequest, VpnNetworkRecord},
 };
+use x25519_dalek::{PublicKey, StaticSecret};
 
 use super::{
     CallToolRequestParams, CallToolResult, Deserialize, FieldOutcome, JsonSchema,
@@ -73,31 +75,54 @@ const RELATED_IPSEC_FIELDS: &[&[&str]] = &[
     &["ipsec_ike_lifetime", "ipsec_esp_lifetime"],
 ];
 
-/// What `vpn.configure` does. Only `update` exists so far.
+/// Matching records listed per kind of dependent; the result gives the full
+/// count when there are more.
+const DEPENDENT_DISPLAY_LIMIT: usize = 50;
+/// Firewall policies searched for references to a VPN being deleted; a larger
+/// list is reported as an incomplete search.
+const DEPENDENT_POLICY_ROWS: u32 = 200;
+/// Time allowed for the dependent search before every unfinished part is
+/// reported incomplete.
+const DEPENDENT_LOOKUP_BUDGET: std::time::Duration = std::time::Duration::from_secs(3);
+
+/// `vpn_type` values whose records hold a `WireGuard` key pair of their own.
+const WIREGUARD_TYPES: &[&str] = &["wireguard-server", "wireguard-client"];
+
+/// What `vpn.configure` does.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize, Serialize, JsonSchema)]
 #[serde(rename_all = "camelCase")]
 pub(super) enum VpnConfigureOperation {
-    /// Change named fields of one existing VPN record.
+    /// Create one VPN record from the named fields. Needs `configuration`
+    /// with `purpose` and `vpn_type`, and no `id`.
+    Create,
+    /// Change named fields of one existing VPN record. Needs `id` and
+    /// `configuration`.
     Update,
+    /// Delete one existing VPN record. Needs `id` and no `configuration`.
+    Delete,
 }
 
 #[derive(Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields, rename_all = "camelCase")]
 pub(super) struct VpnConfigureInput {
     operation: VpnConfigureOperation,
-    /// The `_id` of the `rest/networkconf` record.
-    id: String,
-    /// The fields to change, under the controller's own names. Only named
-    /// fields are sent.
-    configuration: VpnConfiguration,
+    /// The `_id` of the `rest/networkconf` record. Required for update and
+    /// delete; not accepted for create.
+    #[serde(default)]
+    id: Option<String>,
+    /// The fields to set, under the controller's own names. Only named
+    /// fields are sent. Required for create and update; not accepted for
+    /// delete.
+    #[serde(default)]
+    configuration: Option<VpnConfiguration>,
     /// Apply the change. Absent or false previews it without writing.
     #[serde(default)]
     confirm: bool,
 }
 
 /// VPN settings of one `rest/networkconf` record under the controller's own
-/// names. Every field is optional and is sent only when named. The record's
-/// `_id`, `site_id`, and `vpn_type` cannot be changed.
+/// names. Every field is optional and is sent only when named. `_id` and
+/// `site_id` cannot be set, and `vpn_type` can be set only when creating.
 #[derive(Deserialize, Serialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 #[schemars(transform = without_null)]
@@ -107,9 +132,12 @@ pub(super) struct VpnConfiguration {
     name: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     enabled: Option<bool>,
-    /// Only `site-vpn`, `remote-user-vpn`, or `vpn-client`; a VPN record cannot become a LAN or WAN network.
+    /// Only `site-vpn`, `remote-user-vpn`, or `vpn-client`; a VPN record cannot become a LAN or WAN network. Required for create.
     #[serde(skip_serializing_if = "Option::is_none")]
     purpose: Option<String>,
+    /// The kind of VPN, such as `ipsec-vpn`, `wireguard-server`, or `openvpn-client`. Required for create; cannot be changed by update.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    vpn_type: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     ip_subnet: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -286,9 +314,10 @@ pub(super) struct VpnConfiguration {
     wireguard_interface_binding_mode_ip_version: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     wireguard_local_wan_ip: Option<String>,
+    /// Public key of this server or client. On create, derived from the private key when not named.
     #[serde(skip_serializing_if = "Option::is_none")]
     wireguard_public_key: Option<String>,
-    /// Server or client private key. Sensitive input; returned in the result.
+    /// Server or client private key. Sensitive input; returned in the result. On create, generated by this server when neither it nor a client configuration file is named.
     #[serde(skip_serializing_if = "Option::is_none")]
     x_wireguard_private_key: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -389,27 +418,141 @@ impl VpnOrigin {
     }
 }
 
+/// A field this server adds to a create request, and why.
+#[derive(Debug, Clone, Serialize, JsonSchema, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub(super) struct ToolAddedField {
+    field: String,
+    reason: String,
+}
+
+/// A `WireGuard` key pair this server generated for a new record. The private
+/// key exists nowhere else until the controller stores it, so it is returned
+/// once, even when the write or its checks fail.
+#[derive(Debug, Clone, Serialize, JsonSchema, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub(super) struct GeneratedKeyPair {
+    /// Base64 X25519 private key, as sent in `x_wireguard_private_key`.
+    private_key: String,
+    /// Base64 public key derived from it, as sent in `wireguard_public_key`.
+    public_key: String,
+}
+
+/// One record that references the VPN record.
+#[derive(Debug, Clone, Serialize, JsonSchema, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub(super) struct DependentRecord {
+    #[serde(skip_serializing_if = "Option::is_none")]
+    id: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    name: Option<String>,
+}
+
+/// The result of searching one kind of record for references to the VPN.
+#[derive(Debug, Clone, Serialize, JsonSchema, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub(super) struct DependentScan {
+    /// True when every record of this kind was searched. When false, records
+    /// that reference the VPN may exist beyond those listed.
+    complete: bool,
+    /// How many matching records the search found.
+    match_count: usize,
+    /// The first matching records, at most 50; `matchCount` gives the total.
+    matches: Vec<DependentRecord>,
+    /// Why the search is incomplete.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    incomplete_reason: Option<String>,
+}
+
+impl DependentScan {
+    fn found(matches: Vec<DependentRecord>) -> Self {
+        Self {
+            complete: true,
+            match_count: matches.len(),
+            matches: matches.into_iter().take(DEPENDENT_DISPLAY_LIMIT).collect(),
+            incomplete_reason: None,
+        }
+    }
+
+    fn incomplete(matches: Vec<DependentRecord>, reason: impl Into<String>) -> Self {
+        Self {
+            complete: false,
+            incomplete_reason: Some(reason.into()),
+            ..Self::found(matches)
+        }
+    }
+}
+
+/// Records that reference the VPN record and that the controller may leave
+/// behind when it is deleted.
+#[derive(Debug, Clone, Serialize, JsonSchema, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub(super) struct VpnDependents {
+    /// Peers of a `WireGuard` VPN server. Absent for other kinds of VPN.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    wireguard_peers: Option<DependentScan>,
+    /// Official firewall policies that name the VPN's network.
+    firewall_policies: DependentScan,
+    /// Traffic routes that send traffic through the VPN.
+    traffic_routes: DependentScan,
+}
+
+impl VpnDependents {
+    fn scans(&self) -> impl Iterator<Item = (&'static str, &DependentScan)> {
+        [
+            ("WireGuard peers", self.wireguard_peers.as_ref()),
+            ("firewall policies", Some(&self.firewall_policies)),
+            ("traffic routes", Some(&self.traffic_routes)),
+        ]
+        .into_iter()
+        .filter_map(|(label, scan)| scan.map(|scan| (label, scan)))
+    }
+}
+
 #[derive(Debug, Clone, Serialize, JsonSchema, PartialEq)]
 #[serde(rename_all = "camelCase")]
 pub(super) struct VpnConfigureOutput {
     operation: VpnConfigureOperation,
-    id: String,
+    /// The record's `_id`. For a create, the id the controller assigned,
+    /// absent when the accepted response named none.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    id: Option<String>,
     /// The record's name, for a human reading the result.
     name: Option<String>,
     purpose: Option<String>,
     vpn_type: Option<String>,
-    /// Whether the controller was written to.
+    /// Whether the controller accepted the write.
     applied: bool,
-    origin: VpnOrigin,
+    /// Where an existing record came from. Absent for a create.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    origin: Option<VpnOrigin>,
     /// True when the controller generated the record, judged from its
-    /// `vpn_type` or a `DERIVED` official origin.
-    controller_generated: bool,
-    /// What would change, with current and proposed values. Preview only.
+    /// `vpn_type` or a `DERIVED` official origin. Absent for a create.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    controller_generated: Option<bool>,
+    /// The complete record a delete would remove. Delete preview only.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    record: Option<Map<String, Value>>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    record_in_content: Option<bool>,
+    /// Records that reference the VPN, which the controller may leave behind
+    /// when it is deleted. Delete preview only.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    dependents: Option<VpnDependents>,
+    /// What would change, with current and proposed values. For a create,
+    /// every field the request would carry. Preview only.
     #[serde(skip_serializing_if = "Option::is_none")]
     changes: Option<Vec<PlannedChange>>,
     /// Named fields that already hold the requested value. Preview only.
     #[serde(skip_serializing_if = "Vec::is_empty")]
     unchanged: Vec<String>,
+    /// Fields this server adds to a create request that the caller did not
+    /// name: a generated or derived `WireGuard` key.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    tool_added: Vec<ToolAddedField>,
+    /// A `WireGuard` key pair this server generated, returned once.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    generated_key: Option<GeneratedKeyPair>,
     /// Fields the caller did not name that describe the same setting as a
     /// named one: current values in a preview, read-back values after a write.
     #[serde(skip_serializing_if = "Vec::is_empty")]
@@ -420,16 +563,27 @@ pub(super) struct VpnConfigureOutput {
     response_body: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     response_body_in_content: Option<bool>,
-    /// What the read-back found per requested field. Applied only.
+    /// The failed create, when a generated key must still be returned.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    write_error: Option<String>,
+    /// True when the failed create may still have taken effect.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    write_outcome_unknown: Option<bool>,
+    /// What the read-back found per field sent. Applied create or update only.
     #[serde(skip_serializing_if = "Option::is_none")]
     fields: Option<Vec<FieldOutcome>>,
-    /// Controller properties that moved without being requested.
+    /// Controller properties that moved without being requested. Applied
+    /// update only.
     #[serde(skip_serializing_if = "Option::is_none")]
     unexpected_changes: Option<Vec<String>>,
-    /// True when every requested field persisted and nothing else moved.
+    /// For an update, true when every requested field persisted and nothing
+    /// else moved; for a create, true when every field sent persisted.
     #[serde(skip_serializing_if = "Option::is_none")]
     verified: Option<bool>,
-    /// What the read-back can and cannot show. Applied only.
+    /// For a delete, true when the read-back found no record.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    verified_absent: Option<bool>,
+    /// What the read-back can and cannot show. Applied create or update only.
     #[serde(skip_serializing_if = "Option::is_none")]
     readback_scope: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -439,6 +593,48 @@ pub(super) struct VpnConfigureOutput {
     /// Consequences worth knowing before confirming.
     #[serde(skip_serializing_if = "Vec::is_empty")]
     warnings: Vec<String>,
+}
+
+impl VpnConfigureOutput {
+    fn new(operation: VpnConfigureOperation, id: Option<String>) -> Self {
+        Self {
+            operation,
+            id,
+            name: None,
+            purpose: None,
+            vpn_type: None,
+            applied: false,
+            origin: None,
+            controller_generated: None,
+            record: None,
+            record_in_content: None,
+            dependents: None,
+            changes: None,
+            unchanged: Vec::new(),
+            tool_added: Vec::new(),
+            generated_key: None,
+            related: Vec::new(),
+            response_status: None,
+            response_body: None,
+            response_body_in_content: None,
+            write_error: None,
+            write_outcome_unknown: None,
+            fields: None,
+            unexpected_changes: None,
+            verified: None,
+            verified_absent: None,
+            readback_scope: None,
+            readback_error: None,
+            readback_error_in_content: None,
+            warnings: Vec::new(),
+        }
+    }
+
+    fn describe(&mut self, record: &VpnNetworkRecord) {
+        self.name.clone_from(&record.name);
+        self.purpose.clone_from(&record.purpose);
+        self.vpn_type.clone_from(&record.vpn_type);
+    }
 }
 
 const READBACK_SCOPE: &str = "the read-back shows the settings the controller saved, not the \
@@ -576,13 +772,19 @@ fn requested_fields(configuration: &VpnConfiguration) -> Result<Map<String, Valu
             _ => {}
         }
     }
-    if Value::Object(requested.clone()).to_string().len() > MAXIMUM_POLICY_REQUEST_BYTES {
+    check_request_size(&requested)?;
+    Ok(requested)
+}
+
+/// Refuse a request body larger than the 1 MiB bound.
+fn check_request_size(body: &Map<String, Value>) -> Result<(), McpError> {
+    if Value::Object(body.clone()).to_string().len() > MAXIMUM_POLICY_REQUEST_BYTES {
         return Err(McpError::invalid_params(
             "configuration exceeds the 1 MiB request bound",
             None,
         ));
     }
-    Ok(requested)
+    Ok(())
 }
 
 /// Fields the record holds that describe the same setting as a named field,
@@ -719,6 +921,14 @@ fn unrequested_changes(
         .collect()
 }
 
+const fn operation_name(operation: VpnConfigureOperation) -> &'static str {
+    match operation {
+        VpnConfigureOperation::Create => "create",
+        VpnConfigureOperation::Update => "update",
+        VpnConfigureOperation::Delete => "delete",
+    }
+}
+
 /// A short controller-reported text value, or nothing when it is absent or
 /// implausibly long for a label.
 fn short_text(value: Option<&Value>) -> Option<String> {
@@ -728,12 +938,186 @@ fn short_text(value: Option<&Value>) -> Option<String> {
         .map(str::to_owned)
 }
 
+/// The `WireGuard` key fields this server adds to a create request.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum KeyPlan {
+    /// The record holds no `WireGuard` key of its own, or the caller named
+    /// every key field it needs.
+    None,
+    /// Generate a key pair and send both halves.
+    Generate,
+    /// Derive the public key from the caller's private key and send it.
+    DerivePublic,
+}
+
+/// Which key fields a create adds. The controller does not generate a
+/// `WireGuard` key and refuses a server without one, and its web interface
+/// sends both halves, so a create that names no key gets a generated pair,
+/// and a caller's private key gets its public key. A client configured from
+/// a file carries its key inside the file, and a named public key is the
+/// caller's choice, so nothing is added then.
+fn key_plan(requested: &Map<String, Value>) -> KeyPlan {
+    if !is_wireguard(requested) {
+        return KeyPlan::None;
+    }
+    let named = |field: &str| requested.contains_key(field);
+    // A named public key is the caller's chosen identity, so it is never
+    // replaced by a generated one.
+    if !named("x_wireguard_private_key")
+        && !named("wireguard_public_key")
+        && !named("wireguard_client_configuration_file")
+    {
+        KeyPlan::Generate
+    } else if named("x_wireguard_private_key") && !named("wireguard_public_key") {
+        KeyPlan::DerivePublic
+    } else {
+        KeyPlan::None
+    }
+}
+
+/// Whether a create request is for a record with its own `WireGuard` key pair.
+fn is_wireguard(requested: &Map<String, Value>) -> bool {
+    requested
+        .get("vpn_type")
+        .and_then(Value::as_str)
+        .is_some_and(|vpn_type| WIREGUARD_TYPES.contains(&vpn_type))
+}
+
+/// A new `WireGuard` key pair from the operating system's secure random
+/// source, base64-encoded as `WireGuard` tools encode keys.
+fn generate_key_pair() -> GeneratedKeyPair {
+    let secret = StaticSecret::random();
+    GeneratedKeyPair {
+        private_key: STANDARD.encode(secret.as_bytes()),
+        public_key: STANDARD.encode(PublicKey::from(&secret).as_bytes()),
+    }
+}
+
+/// The public key of a base64 `WireGuard` private key, or `None` when the text
+/// is not 32 base64-encoded bytes. The controller decides whether it accepts
+/// such a key; this server only cannot derive a public key from it.
+fn public_key_for(private_key: &str) -> Option<String> {
+    let bytes: [u8; 32] = STANDARD.decode(private_key).ok()?.try_into().ok()?;
+    Some(STANDARD.encode(PublicKey::from(&StaticSecret::from(bytes)).as_bytes()))
+}
+
+/// Whether a failed write may still have taken effect. A client error
+/// status, a rate limit, a local check, or a controller rejection without a
+/// server error status means the controller did not apply it. A lost or
+/// unreadable reply, a session expiry, or any server error status such as a
+/// proxy's 504 that can follow a write that took effect, leaves the outcome
+/// unknown, even when its body is a rejection envelope.
+fn outcome_unknown(error: &ApiError) -> bool {
+    // A session expiry is never replayed and says nothing about the write.
+    if error.is_session_expiry() {
+        return true;
+    }
+    match error {
+        ApiError::Status { status, .. }
+        | ApiError::Rejected {
+            status: Some(status),
+            ..
+        } => *status >= 500,
+        ApiError::Config(_) | ApiError::Rejected { .. } | ApiError::RateLimited { .. } => false,
+        _ => true,
+    }
+}
+
+/// The id the controller assigned in an accepted create envelope.
+fn created_id(body: &[u8]) -> Option<String> {
+    let envelope: Value = serde_json::from_slice(body).ok()?;
+    let rows = envelope.get("data")?.as_array()?;
+    match rows.as_slice() {
+        [row] => row.get("_id")?.as_str().map(str::to_owned),
+        _ => None,
+    }
+}
+
+/// Whether a JSON value holds `id` anywhere as text, ignoring case. Official
+/// policies name networks in several places, so the whole record is searched.
+fn references(value: &Value, id: &str) -> bool {
+    match value {
+        Value::String(text) => text.eq_ignore_ascii_case(id),
+        Value::Array(entries) => entries.iter().any(|entry| references(entry, id)),
+        Value::Object(fields) => fields.values().any(|entry| references(entry, id)),
+        _ => false,
+    }
+}
+
+/// A short label for a record that references the VPN.
+fn dependent_record(record: &Value) -> DependentRecord {
+    DependentRecord {
+        id: short_text(record.get("id").or_else(|| record.get("_id"))),
+        name: short_text(record.get("name").or_else(|| record.get("description"))),
+    }
+}
+
+/// Warnings for a delete: the traffic it stops, and the records the
+/// controller may leave behind.
+fn delete_warnings(dependents: &VpnDependents) -> Vec<String> {
+    let mut warnings = Vec::new();
+    let found: Vec<String> = dependents
+        .scans()
+        .filter(|(_, scan)| scan.match_count > 0)
+        .map(|(label, scan)| format!("{} {label}", scan.match_count))
+        .collect();
+    if !found.is_empty() {
+        warnings.push(format!(
+            "records reference this VPN ({}); the controller may leave them behind after the \
+             deletion, and some cannot be removed afterwards, such as the peers of a deleted \
+             WireGuard server and policy-based routes through a deleted VPN client; remove or \
+             change them first, and remove WireGuard peers while the server still exists",
+            found.join(", ")
+        ));
+    }
+    let incomplete: Vec<&str> = dependents
+        .scans()
+        .filter(|(_, scan)| !scan.complete)
+        .map(|(label, _)| label)
+        .collect();
+    if !incomplete.is_empty() {
+        warnings.push(format!(
+            "the search for records that reference this VPN is incomplete for {}; more may \
+             exist than are listed",
+            incomplete.join(", ")
+        ));
+    }
+    warnings
+}
+
+/// The result, with the deleted record, the accepted response, and a
+/// readback error moved to labeled content when the structured result would
+/// grow past its bound. A generated key always stays structured.
+fn vpn_result(output: VpnConfigureOutput, is_error: bool) -> Result<CallToolResult, McpError> {
+    let mut value = serde_json::to_value(output)
+        .map_err(|_| McpError::internal_error("failed to serialize bounded result", None))?;
+    let mut content = Vec::new();
+    for (field, marker) in [
+        ("record", "recordInContent"),
+        ("responseBody", "responseBodyInContent"),
+        ("readbackError", "readbackErrorInContent"),
+    ] {
+        if value.to_string().len() > super::STRUCTURED_CONTENT_TARGET_BYTES
+            && let Value::Object(fields) = &mut value
+            && let Some(part) = fields.remove(field)
+        {
+            fields.insert(marker.to_owned(), Value::Bool(true));
+            let text = part
+                .as_str()
+                .map_or_else(|| part.to_string(), str::to_owned);
+            content.push(rmcp::model::ContentBlock::text(format!("{field}: {text}")));
+        }
+    }
+    let mut result = CallToolResult::structured(value);
+    result.content.extend(content);
+    if is_error {
+        result.is_error = Some(true);
+    }
+    Ok(result)
+}
+
 impl UnifiMcp {
-    /// Preview or apply a change to one VPN record.
-    #[expect(
-        clippy::too_many_lines,
-        reason = "the scope check, preview, single write, and fingerprinted readback form one workflow"
-    )]
+    /// Preview or apply a create, update, or delete of one VPN record.
     pub(super) async fn vpn_configure(
         &self,
         params: &CallToolRequestParams,
@@ -741,16 +1125,56 @@ impl UnifiMcp {
         let started = tokio::time::Instant::now();
         reject_null_fields(params)?;
         let input = parse::<VpnConfigureInput>(params)?;
-        let VpnConfigureInput {
-            id, configuration, ..
-        } = input;
-        validate_id(&id)?;
-        let requested = requested_fields(&configuration)?;
-        drop(configuration);
+        let missing = |what: &str| {
+            McpError::invalid_params(
+                format!("{} requires {what}", operation_name(input.operation)),
+                None,
+            )
+        };
+        let refused = |what: &str| {
+            McpError::invalid_params(
+                format!("{} does not accept {what}", operation_name(input.operation)),
+                None,
+            )
+        };
+        match input.operation {
+            VpnConfigureOperation::Create => {
+                if input.id.is_some() {
+                    return Err(refused("id; the controller assigns it"));
+                }
+                let configuration = input
+                    .configuration
+                    .ok_or_else(|| missing("configuration"))?;
+                Box::pin(self.vpn_create(&configuration, input.confirm, started)).await
+            }
+            VpnConfigureOperation::Update => {
+                let id = input.id.ok_or_else(|| missing("id"))?;
+                let configuration = input
+                    .configuration
+                    .ok_or_else(|| missing("configuration"))?;
+                Box::pin(self.vpn_update(id, &configuration, input.confirm, started)).await
+            }
+            VpnConfigureOperation::Delete => {
+                if input.configuration.is_some() {
+                    return Err(refused("configuration"));
+                }
+                let id = input.id.ok_or_else(|| missing("id"))?;
+                // The delete preview runs several bounded searches at once,
+                // which makes its future large; it lives on the heap.
+                Box::pin(self.vpn_delete(id, input.confirm, started)).await
+            }
+        }
+    }
 
-        let (record, before_digest) = self
+    /// Read one existing record and refuse it unless it is a VPN record.
+    async fn vpn_record(
+        &self,
+        id: &str,
+    ) -> Result<(VpnNetworkRecord, RecordFingerprint), McpError> {
+        validate_id(id)?;
+        let (record, digest) = self
             .legacy()
-            .vpn_network_snapshot(self.legacy_site(), &id)
+            .vpn_network_snapshot(self.legacy_site(), id)
             .await
             .map_err(api_error)?;
         if !record
@@ -767,32 +1191,239 @@ impl UnifiMcp {
                 None,
             ));
         }
+        Ok((record, digest))
+    }
+
+    /// Time left for a readback, or zero when the call is near its deadline.
+    fn readback_budget(&self, started: tokio::time::Instant) -> std::time::Duration {
+        self.request_timeout()
+            .saturating_sub(started.elapsed())
+            .saturating_sub(NETWORK_ACTION_RESPONSE_RESERVE)
+            .min(NETWORK_ACTION_READBACK_BUDGET)
+    }
+
+    /// Preview or create one VPN record. Exactly the named fields travel,
+    /// plus a `WireGuard` key this server generates or derives; the readback
+    /// reports each field sent.
+    #[expect(
+        clippy::too_many_lines,
+        reason = "key handling, the single write, its failure cases, and the readback form one workflow"
+    )]
+    async fn vpn_create(
+        &self,
+        configuration: &VpnConfiguration,
+        confirm: bool,
+        started: tokio::time::Instant,
+    ) -> Result<CallToolResult, McpError> {
+        let mut body = requested_fields(configuration)?;
+        for field in ["purpose", "vpn_type"] {
+            if !body.contains_key(field) {
+                return Err(McpError::invalid_params(
+                    format!("create requires configuration.{field}"),
+                    None,
+                ));
+            }
+        }
+        let plan = key_plan(&body);
+        let mut output = VpnConfigureOutput::new(VpnConfigureOperation::Create, None);
+        output.name = body.get("name").and_then(Value::as_str).map(str::to_owned);
+        output.purpose = body
+            .get("purpose")
+            .and_then(Value::as_str)
+            .map(str::to_owned);
+        output.vpn_type = body
+            .get("vpn_type")
+            .and_then(Value::as_str)
+            .map(str::to_owned);
+        match plan {
+            KeyPlan::None => {}
+            KeyPlan::Generate => {
+                output.tool_added = vec![
+                    ToolAddedField {
+                        field: "x_wireguard_private_key".to_owned(),
+                        reason: "no private key or client configuration file was named, and \
+                                 the controller does not generate one; this server generates \
+                                 a key pair when the create is confirmed"
+                            .to_owned(),
+                    },
+                    ToolAddedField {
+                        field: "wireguard_public_key".to_owned(),
+                        reason: "the public half of the generated key pair".to_owned(),
+                    },
+                ];
+                output.warnings.push(
+                    "the generated WireGuard key pair is returned once in generatedKey and \
+                     cannot be retrieved again; keep it"
+                        .to_owned(),
+                );
+            }
+            KeyPlan::DerivePublic => {
+                let private_key = body
+                    .get("x_wireguard_private_key")
+                    .and_then(Value::as_str)
+                    .unwrap_or_default();
+                match public_key_for(private_key) {
+                    Some(public_key) => {
+                        body.insert("wireguard_public_key".to_owned(), Value::String(public_key));
+                        output.tool_added = vec![ToolAddedField {
+                            field: "wireguard_public_key".to_owned(),
+                            reason: "derived from the named x_wireguard_private_key".to_owned(),
+                        }];
+                    }
+                    None => output.warnings.push(
+                        "x_wireguard_private_key is not 32 base64-encoded bytes, so no \
+                         wireguard_public_key was derived; the controller decides whether it \
+                         accepts the key"
+                            .to_owned(),
+                    ),
+                }
+            }
+        }
+        check_request_size(&body)?;
+        if !confirm {
+            output.changes = Some(mutation::plan(&body, &Value::Object(Map::new())));
+            return vpn_result(output, false);
+        }
+
+        // The create must answer before the call's own deadline, or a
+        // generated key would be lost with the cancelled call; a create with
+        // no time left is not sent at all.
+        let send_budget = self
+            .request_timeout()
+            .saturating_sub(started.elapsed())
+            .saturating_sub(NETWORK_ACTION_RESPONSE_RESERVE);
+        if send_budget.is_zero() {
+            return Err(McpError::internal_error(
+                "no time remained to send the create; nothing was sent",
+                None,
+            ));
+        }
+        if plan == KeyPlan::Generate {
+            let pair = generate_key_pair();
+            body.insert(
+                "x_wireguard_private_key".to_owned(),
+                Value::String(pair.private_key.clone()),
+            );
+            body.insert(
+                "wireguard_public_key".to_owned(),
+                Value::String(pair.public_key.clone()),
+            );
+            output.generated_key = Some(pair);
+        }
+        check_request_size(&body)?;
+        // One POST; never resent, because a lost reply can hide a record that
+        // now exists.
+        let sent = tokio::time::timeout(
+            send_budget,
+            self.legacy().create_vpn_network(self.legacy_site(), &body),
+        )
+        .await
+        .unwrap_or_else(|_| {
+            Err(ApiError::Transport(BoundedMessage::new(
+                "no reply to the create before the request deadline",
+            )))
+        });
+        let (status, response) = match sent {
+            Ok(accepted) => accepted,
+            Err(error) => {
+                let unknown = outcome_unknown(&error);
+                let lookup_first = if unknown {
+                    format!(
+                        "; the create may have taken effect: look for a VPN record named {} \
+                         before trying again",
+                        output.name.as_deref().unwrap_or("(unnamed)")
+                    )
+                } else {
+                    String::new()
+                };
+                if output.generated_key.is_none() {
+                    return Err(McpError::internal_error(
+                        format!("{error}{lookup_first}"),
+                        None,
+                    ));
+                }
+                // The generated key exists nowhere else, so it is returned
+                // even though the write failed.
+                output.write_error = Some(error.to_string());
+                output.write_outcome_unknown = Some(unknown);
+                if unknown {
+                    output
+                        .warnings
+                        .push(format!("the create may have taken effect{lookup_first}"));
+                }
+                return vpn_result(output, true);
+            }
+        };
+        output.applied = true;
+        output.response_status = Some(status);
+        output.response_body = Some(BoundedMessage::from_controller_bytes(&response).to_string());
+        output.readback_scope = Some(READBACK_SCOPE.to_owned());
+        // An id that cannot be read back is as good as none: the record may
+        // exist, so the caller is told to look for it before retrying.
+        let Some(id) = created_id(&response).filter(|id| validate_id(id).is_ok()) else {
+            output.readback_error = Some(format!(
+                "the accepted response names no usable new record id; look for a VPN record \
+                 named {} before trying again",
+                output.name.as_deref().unwrap_or("(unnamed)")
+            ));
+            return vpn_result(output, false);
+        };
+        output.id = Some(id.clone());
+        let budget = self.readback_budget(started);
+        if budget.is_zero() {
+            output.readback_error = Some("VPN readback skipped near request deadline".to_owned());
+            return vpn_result(output, false);
+        }
+        match tokio::time::timeout(
+            budget,
+            self.legacy().vpn_network_lookup(self.legacy_site(), &id),
+        )
+        .await
+        {
+            Ok(Ok(Some((record, _)))) => {
+                let after = Value::Object(record.fields.clone());
+                let fields = mutation::verify(&body, &Value::Object(Map::new()), &after);
+                output.verified = Some(
+                    fields
+                        .iter()
+                        .all(|outcome| outcome.status == mutation::FieldStatus::Persisted),
+                );
+                output.fields = Some(fields);
+                output.describe(&record);
+            }
+            Ok(Ok(None)) => {
+                output.readback_error =
+                    Some("the controller returned no record for the new id".to_owned());
+            }
+            Ok(Err(error)) => output.readback_error = Some(error.to_string()),
+            Err(_) => output.readback_error = Some("VPN readback timed out".to_owned()),
+        }
+        vpn_result(output, false)
+    }
+
+    /// Preview or apply a change to one VPN record.
+    async fn vpn_update(
+        &self,
+        id: String,
+        configuration: &VpnConfiguration,
+        confirm: bool,
+        started: tokio::time::Instant,
+    ) -> Result<CallToolResult, McpError> {
+        validate_id(&id)?;
+        let requested = requested_fields(configuration)?;
+        if requested.contains_key("vpn_type") {
+            return Err(McpError::invalid_params(
+                "update cannot change vpn_type; delete the record and create a new one",
+                None,
+            ));
+        }
+        let (record, before_digest) = self.vpn_record(&id).await?;
         let before = Value::Object(record.fields.clone());
         let changes = mutation::plan(&requested, &before);
-        let mut output = VpnConfigureOutput {
-            operation: input.operation,
-            id,
-            name: record.name.clone(),
-            purpose: record.purpose.clone(),
-            vpn_type: record.vpn_type.clone(),
-            applied: false,
-            origin: VpnOrigin::default(),
-            controller_generated: false,
-            changes: None,
-            unchanged: Vec::new(),
-            related: related_fields(&requested, &record.fields),
-            response_status: None,
-            response_body: None,
-            response_body_in_content: None,
-            fields: None,
-            unexpected_changes: None,
-            verified: None,
-            readback_scope: None,
-            readback_error: None,
-            readback_error_in_content: None,
-            warnings: Vec::new(),
-        };
-        if !input.confirm {
+        let mut output = VpnConfigureOutput::new(VpnConfigureOperation::Update, Some(id.clone()));
+        output.describe(&record);
+        output.related = related_fields(&requested, &record.fields);
+        if !confirm {
             self.attach_origin(&mut output, &record, &changes, started)
                 .await;
             output.unchanged = requested
@@ -807,7 +1438,7 @@ impl UnifiMcp {
         // Exactly the named fields travel; nothing unnamed is filled in.
         let (status, body) = self
             .legacy()
-            .update_vpn_network(self.legacy_site(), &output.id, &requested)
+            .update_vpn_network(self.legacy_site(), &id, &requested)
             .await
             .map_err(api_error)?;
         output.response_status = Some(status);
@@ -815,11 +1446,7 @@ impl UnifiMcp {
         output.applied = true;
         output.readback_scope = Some(READBACK_SCOPE.to_owned());
         let mut origin_record = record.clone();
-        let budget = self
-            .request_timeout()
-            .saturating_sub(started.elapsed())
-            .saturating_sub(NETWORK_ACTION_RESPONSE_RESERVE)
-            .min(NETWORK_ACTION_READBACK_BUDGET);
+        let budget = self.readback_budget(started);
         if budget.is_zero() {
             // Related values were read before the write; without a readback
             // there is nothing observed to show.
@@ -828,8 +1455,7 @@ impl UnifiMcp {
         } else {
             match tokio::time::timeout(
                 budget,
-                self.legacy()
-                    .vpn_network_snapshot(self.legacy_site(), &output.id),
+                self.legacy().vpn_network_snapshot(self.legacy_site(), &id),
             )
             .await
             {
@@ -846,10 +1472,8 @@ impl UnifiMcp {
                     output.related = related_fields(&requested, &after_record.fields);
                     // The origin describes the record as it now stands, so a
                     // persisted purpose change is looked up under its new kind.
-                    origin_record = after_record.clone();
-                    output.name = after_record.name;
-                    output.purpose = after_record.purpose;
-                    output.vpn_type = after_record.vpn_type;
+                    output.describe(&after_record);
+                    origin_record = after_record;
                     output.fields = Some(fields);
                     output.unexpected_changes = Some(unexpected);
                 }
@@ -869,6 +1493,203 @@ impl UnifiMcp {
         self.attach_origin(&mut output, &origin_record, &changes, started)
             .await;
         structured_with_accepted_response(output)
+    }
+
+    /// Preview or apply the deletion of one VPN record. The preview shows the
+    /// record and the records that reference it; a confirmed delete reads
+    /// the record back to confirm it is gone.
+    async fn vpn_delete(
+        &self,
+        id: String,
+        confirm: bool,
+        started: tokio::time::Instant,
+    ) -> Result<CallToolResult, McpError> {
+        let (record, _) = self.vpn_record(&id).await?;
+        let mut output = VpnConfigureOutput::new(VpnConfigureOperation::Delete, Some(id.clone()));
+        output.describe(&record);
+        if !confirm {
+            let dependent_budget = self
+                .request_timeout()
+                .saturating_sub(started.elapsed())
+                .saturating_sub(NETWORK_ACTION_RESPONSE_RESERVE)
+                .min(DEPENDENT_LOOKUP_BUDGET);
+            let ((), dependents) = tokio::join!(
+                self.attach_origin(&mut output, &record, &[], started),
+                self.vpn_dependents(&record, dependent_budget),
+            );
+            output.warnings.extend(delete_warnings(&dependents));
+            output.dependents = Some(dependents);
+            output.record = Some(record.fields);
+            return vpn_result(output, false);
+        }
+
+        let (status, body) = self
+            .legacy()
+            .delete_vpn_network(self.legacy_site(), &id)
+            .await
+            .map_err(|error| {
+                let lookup_first = if outcome_unknown(&error) {
+                    "; the deletion may have taken effect: read the record before trying again"
+                } else {
+                    ""
+                };
+                McpError::internal_error(format!("{error}{lookup_first}"), None)
+            })?;
+        output.applied = true;
+        output.response_status = Some(status);
+        output.response_body = Some(BoundedMessage::from_controller_bytes(&body).to_string());
+        let budget = self.readback_budget(started);
+        if budget.is_zero() {
+            output.readback_error = Some("VPN readback skipped near request deadline".to_owned());
+        } else {
+            match tokio::time::timeout(
+                budget,
+                self.legacy().vpn_network_lookup(self.legacy_site(), &id),
+            )
+            .await
+            {
+                // Only an explicit empty record list proves the deletion. An
+                // error status, including a 404 that can come from session
+                // setup rather than the record read, is reported as is.
+                Ok(Ok(found)) => output.verified_absent = Some(found.is_none()),
+                Ok(Err(error)) => output.readback_error = Some(error.to_string()),
+                Err(_) => output.readback_error = Some("VPN readback timed out".to_owned()),
+            }
+        }
+        vpn_result(output, false)
+    }
+
+    /// Search the records that can reference the VPN, all within one budget.
+    /// A part that fails, or every part when the budget runs out, is reported
+    /// incomplete with the reason.
+    async fn vpn_dependents(
+        &self,
+        record: &VpnNetworkRecord,
+        budget: std::time::Duration,
+    ) -> VpnDependents {
+        let wireguard = record.vpn_type.as_deref() == Some("wireguard-server");
+        let search = async {
+            let (peers, policies, routes) = tokio::join!(
+                async {
+                    if wireguard {
+                        Some(self.wireguard_peer_scan(&record.id).await)
+                    } else {
+                        None
+                    }
+                },
+                self.firewall_policy_scan(record),
+                self.traffic_route_scan(&record.id),
+            );
+            VpnDependents {
+                wireguard_peers: peers,
+                firewall_policies: policies,
+                traffic_routes: routes,
+            }
+        };
+        tokio::time::timeout(budget, search)
+            .await
+            .unwrap_or_else(|_| {
+                let timed_out = || DependentScan::incomplete(Vec::new(), "the search timed out");
+                VpnDependents {
+                    wireguard_peers: wireguard.then(timed_out),
+                    firewall_policies: timed_out(),
+                    traffic_routes: timed_out(),
+                }
+            })
+    }
+
+    async fn wireguard_peer_scan(&self, server_id: &str) -> DependentScan {
+        match self
+            .legacy()
+            .wireguard_users(self.legacy_site(), server_id)
+            .await
+        {
+            Ok(peers) => DependentScan::found(peers.iter().map(dependent_record).collect()),
+            Err(error) => DependentScan::incomplete(
+                Vec::new(),
+                format!("the WireGuard peer read failed: {error}"),
+            ),
+        }
+    }
+
+    /// Traffic routes that send traffic through the VPN.
+    async fn traffic_route_scan(&self, network_id: &str) -> DependentScan {
+        match self.legacy().traffic_routes(self.legacy_site()).await {
+            Ok(routes) => DependentScan::found(
+                routes
+                    .into_iter()
+                    .filter(|route| route.network_id.as_deref() == Some(network_id))
+                    .map(|route| DependentRecord {
+                        name: short_text(route.description.map(Value::String).as_ref()),
+                        id: short_text(Some(&Value::String(route.id))),
+                    })
+                    .collect(),
+            ),
+            Err(error) => DependentScan::incomplete(
+                Vec::new(),
+                format!("the traffic route read failed: {error}"),
+            ),
+        }
+    }
+
+    /// Official firewall policies that name the VPN's official id (its
+    /// `external_id`), from one page; a longer list is reported incomplete.
+    async fn firewall_policy_scan(&self, record: &VpnNetworkRecord) -> DependentScan {
+        let Some(external_id) = record.external_id.as_deref().filter(|id| !id.is_empty()) else {
+            return DependentScan::incomplete(
+                Vec::new(),
+                "the record has no external_id, so official firewall policies cannot be matched \
+                 to it",
+            );
+        };
+        let site_id = match self.site_id().await {
+            Ok(site_id) => site_id.as_str().to_owned(),
+            Err(error) => {
+                return DependentScan::incomplete(
+                    Vec::new(),
+                    format!("the official site could not be resolved: {}", error.message),
+                );
+            }
+        };
+        let request = PageRequest {
+            offset: 0,
+            limit: DEPENDENT_POLICY_ROWS,
+        };
+        match self
+            .integration()
+            .network_policy_page(
+                site_id.as_str(),
+                NetworkPolicyCollection::FirewallPolicies,
+                request,
+                None,
+            )
+            .await
+        {
+            Ok((page, _)) => {
+                let matches = page
+                    .data
+                    .iter()
+                    .filter(|row| references(row, external_id))
+                    .map(dependent_record)
+                    .collect();
+                if page.total_count > page.data.len() as u64 {
+                    DependentScan::incomplete(
+                        matches,
+                        format!(
+                            "only the first {} of {} official firewall policies were searched",
+                            page.data.len(),
+                            page.total_count
+                        ),
+                    )
+                } else {
+                    DependentScan::found(matches)
+                }
+            }
+            Err(error) => DependentScan::incomplete(
+                Vec::new(),
+                format!("the official firewall policy read failed: {error}"),
+            ),
+        }
     }
 
     /// Look up the record's origin with at most its own budget and never more
@@ -896,8 +1717,8 @@ impl UnifiMcp {
         };
         let generated = controller_generated_reason(record, &origin);
         output.warnings = warnings(record, &origin, generated.as_deref(), changes);
-        output.controller_generated = generated.is_some();
-        output.origin = origin;
+        output.controller_generated = Some(generated.is_some());
+        output.origin = Some(origin);
     }
 
     /// The record's origin from the official Integration API record whose id
@@ -1009,20 +1830,13 @@ impl UnifiMcp {
 
 #[cfg(test)]
 mod tests {
-    use super::VpnConfigureInput;
+    use base64::{Engine as _, engine::general_purpose::STANDARD};
+    use serde_json::{Value, json};
+    use unifi_api::{ApiError, BoundedMessage};
 
-    #[test]
-    fn the_schema_requires_the_record_id_and_configuration() {
-        let schema = serde_json::to_value(schemars::schema_for!(VpnConfigureInput))
-            .expect("schema serializes");
-        let required = schema["required"].as_array().expect("required list");
-        for field in ["operation", "id", "configuration"] {
-            assert!(
-                required.iter().any(|entry| entry == field),
-                "{field} is not required: {schema}"
-            );
-        }
-    }
+    use super::{
+        KeyPlan, generate_key_pair, key_plan, outcome_unknown, public_key_for, references,
+    };
 
     #[test]
     fn no_configuration_field_advertises_null() {
@@ -1036,5 +1850,92 @@ mod tests {
                 "{field} allows null: {property}"
             );
         }
+    }
+
+    /// A wrong public key breaks the tunnel. RFC 7748 section 6.1: Alice's
+    /// private key and its public key.
+    #[test]
+    fn the_public_key_matches_the_rfc_7748_test_vector() {
+        let private = STANDARD.encode([
+            0x77, 0x07, 0x6d, 0x0a, 0x73, 0x18, 0xa5, 0x7d, 0x3c, 0x16, 0xc1, 0x72, 0x51, 0xb2,
+            0x66, 0x45, 0xdf, 0x4c, 0x2f, 0x87, 0xeb, 0xc0, 0x99, 0x2a, 0xb1, 0x77, 0xfb, 0xa5,
+            0x1d, 0xb9, 0x2c, 0x2a,
+        ]);
+        let public = STANDARD.encode([
+            0x85, 0x20, 0xf0, 0x09, 0x89, 0x30, 0xa7, 0x54, 0x74, 0x8b, 0x7d, 0xdc, 0xb4, 0x3e,
+            0xf7, 0x5a, 0x0d, 0xbf, 0x3a, 0x0d, 0x26, 0x38, 0x1a, 0xf4, 0xeb, 0xa4, 0xa9, 0x8e,
+            0xaa, 0x9b, 0x4e, 0x6a,
+        ]);
+        assert_eq!(public_key_for(&private), Some(public));
+        assert_eq!(public_key_for("not a key"), None);
+    }
+
+    #[test]
+    fn a_generated_pair_is_consistent_and_fresh() {
+        let first = generate_key_pair();
+        let second = generate_key_pair();
+        assert_ne!(first.private_key, second.private_key);
+        assert_eq!(public_key_for(&first.private_key), Some(first.public_key));
+    }
+
+    /// A key the caller or a configuration file supplies is never replaced.
+    #[test]
+    fn only_a_wireguard_create_that_names_no_key_generates_one() {
+        let plan = |value: Value| key_plan(value.as_object().expect("object"));
+        assert_eq!(
+            plan(json!({"vpn_type": "wireguard-server"})),
+            KeyPlan::Generate
+        );
+        assert_eq!(
+            plan(json!({"vpn_type": "wireguard-client"})),
+            KeyPlan::Generate
+        );
+        assert_eq!(
+            plan(
+                json!({"vpn_type": "wireguard-client", "wireguard_client_configuration_file": "x"})
+            ),
+            KeyPlan::None
+        );
+        assert_eq!(
+            plan(json!({"vpn_type": "wireguard-server", "x_wireguard_private_key": "k"})),
+            KeyPlan::DerivePublic
+        );
+        assert_eq!(
+            plan(json!({"vpn_type": "wireguard-server", "wireguard_public_key": "p"})),
+            KeyPlan::None
+        );
+        assert_eq!(plan(json!({"vpn_type": "ipsec-vpn"})), KeyPlan::None);
+    }
+
+    /// An outcome that may have taken effect must tell the caller to look
+    /// before retrying, or a retry makes a duplicate VPN.
+    #[test]
+    fn a_lost_or_server_error_reply_leaves_a_write_outcome_unknown() {
+        let status = |status| ApiError::Status {
+            status,
+            message: BoundedMessage::new("upstream"),
+        };
+        assert!(outcome_unknown(&ApiError::Transport(BoundedMessage::new(
+            "reset"
+        ))));
+        assert!(outcome_unknown(&status(504)));
+        assert!(!outcome_unknown(&status(400)));
+        assert!(!outcome_unknown(&ApiError::Rejected {
+            status: Some(400),
+            code: BoundedMessage::new("api.err.InvalidPayload"),
+            message: BoundedMessage::new("{}"),
+        }));
+    }
+
+    #[test]
+    fn a_policy_reference_is_found_anywhere_in_the_record_ignoring_case() {
+        let id = "0f1e2d3c-4b5a-4968-8778-695a4b3c2d11";
+        let policy = json!({"id": "p", "source": {"trafficFilter": {"type": "NETWORK",
+            "networkFilter": {"networkIds": ["0F1E2D3C-4B5A-4968-8778-695A4B3C2D11"]}}}});
+        assert!(references(&policy, id));
+        assert!(!references(
+            &json!({"id": "p", "networkIds": ["other"]}),
+            id
+        ));
     }
 }

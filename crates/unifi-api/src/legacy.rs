@@ -509,23 +509,137 @@ impl LegacyClient {
         site: &str,
         id: &str,
     ) -> Result<(VpnNetworkRecord, RecordFingerprint), ApiError> {
-        let (rows, bytes): (Vec<serde_json::Map<String, serde_json::Value>>, Vec<u8>) = self
-            .request_with_reauth_with_bytes(
-                RequestClass::IdempotentRead,
-                Method::GET,
+        let (rows, bytes) = self.network_configuration_rows(site, id).await?;
+        let row = legacy_detail_row(rows, &bytes, "network configuration")?;
+        vpn_network_from_row(row, id, &bytes)
+    }
+
+    /// One `rest/networkconf` record, or `None` when the controller answers
+    /// the detail read with an empty `data` list, which is how it reports a
+    /// record that does not exist. Used to confirm a deletion and to read a new record
+    /// back; see [`Self::vpn_network_snapshot`] for what the record holds.
+    ///
+    /// # Errors
+    ///
+    /// Returns an [`ApiError`] when the session, request, or decoding fails,
+    /// including the accepted controller response when it contains several
+    /// rows, a row with a different id, or no `data` list at all. A
+    /// controller that reports a missing record with an HTTP error status
+    /// returns that error.
+    pub async fn vpn_network_lookup(
+        &self,
+        site: &str,
+        id: &str,
+    ) -> Result<Option<(VpnNetworkRecord, RecordFingerprint)>, ApiError> {
+        let (rows, bytes) = self.network_configuration_rows(site, id).await?;
+        if rows.is_empty() {
+            // Only an explicit empty list says the record is gone; an
+            // acknowledgement without a `data` list says nothing about it.
+            if !lists_data(&bytes) {
+                return Err(crate::error::decode_failure(
+                    &"network configuration response contains no data list",
+                    &bytes,
+                ));
+            }
+            return Ok(None);
+        }
+        let row = legacy_detail_row(rows, &bytes, "network configuration")?;
+        vpn_network_from_row(row, id, &bytes).map(Some)
+    }
+
+    async fn network_configuration_rows(
+        &self,
+        site: &str,
+        id: &str,
+    ) -> Result<(Vec<serde_json::Map<String, serde_json::Value>>, Vec<u8>), ApiError> {
+        self.request_with_reauth_with_bytes(
+            RequestClass::IdempotentRead,
+            Method::GET,
+            site,
+            &["rest", "networkconf", id],
+            None,
+        )
+        .await
+    }
+
+    /// Create one `rest/networkconf` record from exactly the given fields;
+    /// no other property is filled in. Returns the accepted HTTP status and
+    /// complete controller envelope, which carries the new record.
+    ///
+    /// This is a mutation: it is never retried after an ambiguous transport
+    /// result, because a lost reply can hide a record that now exists.
+    ///
+    /// # Errors
+    ///
+    /// Returns an [`ApiError`] when the session or request fails or the
+    /// controller rejects the write.
+    pub async fn create_vpn_network(
+        &self,
+        site: &str,
+        fields: &serde_json::Map<String, serde_json::Value>,
+    ) -> Result<(u16, Vec<u8>), ApiError> {
+        let (_, status, response) = self
+            .request_with_reauth_with_status_bytes::<serde_json::Value>(
+                RequestClass::Mutation,
+                Method::POST,
+                site,
+                &["rest", "networkconf"],
+                Some(serde_json::Value::Object(fields.clone())),
+            )
+            .await?;
+        Ok((status, response))
+    }
+
+    /// Delete one `rest/networkconf` record. Returns the accepted HTTP status
+    /// and complete controller envelope. Never retried after an ambiguous
+    /// transport result; read the record back to learn whether it is gone.
+    ///
+    /// # Errors
+    ///
+    /// Returns an [`ApiError`] when the session or request fails or the
+    /// controller refuses the deletion.
+    pub async fn delete_vpn_network(
+        &self,
+        site: &str,
+        id: &str,
+    ) -> Result<(u16, Vec<u8>), ApiError> {
+        let (_, status, response) = self
+            .request_with_reauth_with_status_bytes::<serde_json::Value>(
+                RequestClass::Mutation,
+                Method::DELETE,
                 site,
                 &["rest", "networkconf", id],
                 None,
             )
             .await?;
-        let row = legacy_detail_row(rows, &bytes, "network configuration")?;
-        let fingerprint = RecordFingerprint(row.clone());
-        let mut record: VpnNetworkRecord =
-            serde_json::from_value(serde_json::Value::Object(row.clone()))
-                .map_err(|error| crate::error::decode_failure(&error, &bytes))?;
-        validate_legacy_detail_id(&record.id, id, &bytes, "network configuration")?;
-        record.fields = row;
-        Ok((record, fingerprint))
+        Ok((status, response))
+    }
+
+    /// Every `WireGuard` peer (the controller calls them users) of one
+    /// `WireGuard` VPN server, as complete controller records, from the v2
+    /// route the web interface uses. The response is bounded by the
+    /// transport body limit and fails explicitly when it exceeds it.
+    ///
+    /// Peer records can carry pre-shared keys and must never be logged.
+    ///
+    /// # Errors
+    ///
+    /// Returns an [`ApiError`] for session, transport, or controller
+    /// failures, and a decode error carrying the response when it is not a
+    /// list.
+    pub async fn wireguard_users(
+        &self,
+        site: &str,
+        server_id: &str,
+    ) -> Result<Vec<serde_json::Value>, ApiError> {
+        let bytes = self
+            .v2_read(
+                site,
+                &["wireguard", server_id, "users"],
+                &[("networkId", server_id.to_owned())],
+            )
+            .await?;
+        serde_json::from_slice(&bytes).map_err(|error| crate::error::decode_failure(&error, &bytes))
     }
 
     /// Apply a partial update to one `rest/networkconf` record. Exactly the
@@ -890,35 +1004,56 @@ impl LegacyClient {
     /// # Errors
     /// Returns an [`ApiError`] for session, transport, or controller failures.
     pub async fn ap_groups(&self, site: &str) -> Result<serde_json::Value, ApiError> {
+        let bytes = self.v2_read(site, &["apgroups"], &[]).await?;
+        let groups: Vec<serde_json::Value> = serde_json::from_slice(&bytes)
+            .map_err(|error| crate::error::decode_failure(&error, &bytes))?;
+        Ok(serde_json::Value::Array(groups))
+    }
+
+    /// The body of one read from the controller's v2 API, which the web
+    /// interface uses for data the legacy REST routes do not carry. An expired
+    /// session is refreshed once, and a short rate limit is waited out once.
+    async fn v2_read(
+        &self,
+        site: &str,
+        tail: &[&str],
+        query: &[(&str, String)],
+    ) -> Result<Vec<u8>, ApiError> {
         let generation = self.ensure_session().await?;
-        match self.execute_ap_groups(site).await {
+        match self.execute_v2_read(site, tail, query).await {
             Err(error) if is_login_required(&error) => {
                 self.refresh_session(generation)
                     .await
                     .map_err(|refresh| error.with_refresh_failure(refresh))?;
-                self.execute_ap_groups(site).await
+                self.execute_v2_read(site, tail, query).await
             }
             Err(ApiError::RateLimited {
                 retry_after: Some(delay),
                 ..
             }) if delay <= MAXIMUM_RETRY_AFTER => {
                 tokio::time::sleep(delay).await;
-                self.execute_ap_groups(site).await
+                self.execute_v2_read(site, tail, query).await
             }
             other => other,
         }
     }
 
-    async fn execute_ap_groups(&self, site: &str) -> Result<serde_json::Value, ApiError> {
+    async fn execute_v2_read(
+        &self,
+        site: &str,
+        tail: &[&str],
+        query: &[(&str, String)],
+    ) -> Result<Vec<u8>, ApiError> {
         let kind =
             self.session.lock().await.kind.ok_or_else(|| {
                 ApiError::Config("session used before console detection".to_owned())
             })?;
-        let segments: &[&str] = match kind {
-            ConsoleKind::UnifiOs => &["proxy", "network", "v2", "api", "site", site, "apgroups"],
-            ConsoleKind::Standalone => &["v2", "api", "site", site, "apgroups"],
+        let mut segments: Vec<&str> = match kind {
+            ConsoleKind::UnifiOs => vec!["proxy", "network", "v2", "api", "site", site],
+            ConsoleKind::Standalone => vec!["v2", "api", "site", site],
         };
-        let url = http::build_url(&self.base, segments, &[])?;
+        segments.extend_from_slice(tail);
+        let url = http::build_url(&self.base, &segments, query)?;
         let (_, bytes) = self
             .execute_request_bytes(
                 RequestClass::IdempotentRead,
@@ -927,9 +1062,7 @@ impl LegacyClient {
                     .header(reqwest::header::ACCEPT, "application/json"),
             )
             .await?;
-        let groups: Vec<serde_json::Value> = serde_json::from_slice(&bytes)
-            .map_err(|error| crate::error::decode_failure(&error, &bytes))?;
-        Ok(serde_json::Value::Array(groups))
+        Ok(bytes)
     }
 
     /// Disconnect one wireless client; it may reconnect immediately. Returns
@@ -1850,6 +1983,33 @@ fn legacy_record_envelope(bytes: &[u8]) -> Result<serde_json::Value, ApiError> {
     Ok(envelope)
 }
 
+/// Whether a legacy envelope carries an explicit `data` list. The envelope
+/// decoder treats a missing list as empty, which is not evidence that the
+/// controller has no records.
+fn lists_data(bytes: &[u8]) -> bool {
+    serde_json::from_slice::<serde_json::Value>(bytes).is_ok_and(|envelope| {
+        envelope
+            .get("data")
+            .is_some_and(serde_json::Value::is_array)
+    })
+}
+
+/// The VPN projection and fingerprint of one `rest/networkconf` row, after
+/// checking that it is the requested record.
+fn vpn_network_from_row(
+    row: serde_json::Map<String, serde_json::Value>,
+    id: &str,
+    bytes: &[u8],
+) -> Result<(VpnNetworkRecord, RecordFingerprint), ApiError> {
+    let fingerprint = RecordFingerprint(row.clone());
+    let mut record: VpnNetworkRecord =
+        serde_json::from_value(serde_json::Value::Object(row.clone()))
+            .map_err(|error| crate::error::decode_failure(&error, bytes))?;
+    validate_legacy_detail_id(&record.id, id, bytes, "network configuration")?;
+    record.fields = row;
+    Ok((record, fingerprint))
+}
+
 fn legacy_detail_row<T>(rows: Vec<T>, bytes: &[u8], kind: &str) -> Result<T, ApiError> {
     if rows.len() != 1 {
         let diagnostic = if rows.is_empty() {
@@ -2013,6 +2173,16 @@ fn header_value(response: &Response, name: &str) -> Option<String> {
         .get(name)
         .and_then(|value| value.to_str().ok())
         .map(str::to_owned)
+}
+
+impl ApiError {
+    /// Whether the controller reported an expired or missing session. On a
+    /// write this proves nothing about whether the write took effect, and on
+    /// a read it proves nothing about the record.
+    #[must_use]
+    pub fn is_session_expiry(&self) -> bool {
+        is_login_required(self)
+    }
 }
 
 fn is_login_required(error: &ApiError) -> bool {

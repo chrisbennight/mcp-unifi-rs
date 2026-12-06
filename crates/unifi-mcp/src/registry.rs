@@ -951,19 +951,23 @@ pub const TOOL_REGISTRY: &[ToolSpec] = &[
     write_spec(
         ToolKind::VpnConfigure,
         "vpn.configure",
-        "Preview or update one existing VPN record (site-to-site tunnel, \
-         remote-user VPN server, or VPN client of any type) by its \
-         rest/networkconf id, with typed IPsec, OpenVPN, WireGuard, L2TP, \
-         PPTP, and shared settings under the controller's own field names. \
-         Only named fields are sent. The preview shows current and proposed \
-         values, related IPsec fields, side effects, and whether the \
-         controller generated the record. A confirmed change is read back \
-         and each field reported as persisted, dropped, or coerced; the \
+        "Preview or create, update, or delete one VPN record (site-to-site \
+         tunnel, remote-user VPN server, or VPN client of any type) in \
+         rest/networkconf, with typed IPsec, OpenVPN, WireGuard, L2TP, PPTP, \
+         and shared settings under the controller's own field names. Only \
+         named fields are sent; a new WireGuard server or client that names \
+         no key or configuration file gets a key pair generated here and \
+         returned once. The preview shows proposed values, side effects, \
+         whether the controller generated the record, and, for a delete, the \
+         record and the peers, firewall policies, and traffic routes that \
+         reference it. \
+         A confirmed change is read back and each field reported as \
+         persisted, dropped, or coerced, or the deletion confirmed; the \
          readback shows saved settings, not tunnel status.",
-        // Applying the same settings twice leaves the same state. The input
-        // can carry pre-shared and private keys and the result returns the
-        // stored values.
-        ToolBehavior::write(true)
+        // Creating twice creates two records, so a retry is not safe. The
+        // input can carry pre-shared and private keys, and the result returns
+        // the stored values and any generated private key.
+        ToolBehavior::write(false)
             .input_sensitive()
             .result_sensitive(),
     ),
@@ -1239,6 +1243,10 @@ mod tests {
         assert_eq!(spec.kind.surface(), ToolSurface::Network);
         assert!(spec.behavior.input_sensitive);
         assert!(spec.behavior.result_sensitive);
+        // Create and delete make a retry unsafe and a confirmed call
+        // destructive.
+        assert!(spec.behavior.destructive);
+        assert!(!spec.behavior.idempotent);
     }
 
     #[test]

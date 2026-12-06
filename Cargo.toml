@@ -53,6 +53,9 @@ unifi-mcp = { path = "crates/unifi-mcp" }
 tracing-subscriber = { version = "0.3", features = ["env-filter", "json"] }
 url = "2"
 wiremock = "0.6"
+# Static secrets give the 32 private-key bytes back for a WireGuard key pair;
+# `getrandom` draws them from the operating system's secure random source.
+x25519-dalek = { version = "3", features = ["static_secrets", "getrandom"] }
 zeroize = "1.8"
 
 [workspace.lints.rust]

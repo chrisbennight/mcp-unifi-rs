@@ -898,7 +898,7 @@ it.
 |---|---|---|---|
 | `wlans.update` | yes | yes | yes |
 | `wlans.configure` | no | yes | yes |
-| `vpn.configure` | yes | yes | yes |
+| `vpn.configure` | no | yes | yes |
 | `clients.control` | no | no | yes |
 | `devices.control` | no | no | yes |
 | `devices.adopt` | no | yes | yes |
@@ -1005,19 +1005,21 @@ the source, target, ports, and protocol. Its preview shows the requested
 values and warns when the match or target changes; confirmed changes read the
 rule back and report any field the controller dropped or changed.
 
-### VPN updates: `vpn.configure`
+### VPN lifecycle: `vpn.configure`
 
-`vpn.configure` updates one existing VPN record: a site-to-site tunnel, a
-remote-user VPN server, or a VPN client of any type the controller supports. It
-takes `operation`, `id`, `configuration`, and `confirm` (default false).
-Currently, `update` is the only supported operation; it requires both `id` (the
-record's `rest/networkconf` `_id`) and `configuration`.
+`vpn.configure` creates, updates, or deletes one VPN record: a site-to-site
+tunnel, a remote-user VPN server, or a VPN client of any type the controller
+supports. It takes `operation` (`create`, `update`, or `delete`), `id`,
+`configuration`, and `confirm` (default false). `create` requires
+`configuration` and refuses `id`, because the controller assigns it. `update`
+requires both `id` (the record's `rest/networkconf` `_id`) and
+`configuration`. `delete` requires `id` and refuses `configuration`.
 
 `configuration` uses the controller's own field names, and every field is
-optional. It covers shared settings (`name`, `enabled`, `purpose`, subnets, DHCP
-and DNS for VPN clients, interface MTU, MSS clamping, `route_distance`,
-`local_port`, `setting_preference`, and binding and client options). It also
-covers local and remote networks (`local_vpn_subnets_mode`,
+optional. It covers shared settings (`name`, `enabled`, `purpose`, `vpn_type`,
+subnets, DHCP and DNS for VPN clients, interface MTU, MSS clamping,
+`route_distance`, `local_port`, `setting_preference`, and binding and client
+options). It also covers local and remote networks (`local_vpn_subnets_mode`,
 `local_vpn_networkconf_ids`, `local_vpn_subnets`, `remote_vpn_subnets`,
 `remote_vpn_dynamic_subnets_enabled`), every `ipsec_*` field (including the
 generic, IKE, and ESP encryption, hash, Diffie-Hellman group, and lifetime
@@ -1025,10 +1027,10 @@ fields), `x_ipsec_pre_shared_key`, and the OpenVPN, WireGuard, L2TP, PPTP
 client, and Identity VPN server fields with their `x_*` keys and certificates. A
 field is sent only when the caller names it, and a field set to `null` is
 rejected rather than silently left out, and `configuration` must be an object
-that names each field. Unknown keys are rejected, and `_id`, `site_id`, and
-`vpn_type` cannot be set. `purpose` can only be set to `site-vpn`,
-`remote-user-vpn`, or `vpn-client`; LAN and WAN networks belong to
-`networks.configure`.
+that names each field. Unknown keys are rejected, and `_id` and `site_id`
+cannot be set. `purpose` can only be `site-vpn`, `remote-user-vpn`, or
+`vpn-client`; LAN and WAN networks belong to `networks.configure`. A create must
+name both `purpose` and `vpn_type`; an update cannot change `vpn_type`.
 
 Values are checked only for type, shape, and size: ordinary text can be at most
 1024 bytes; certificates, keys, and configuration files at most 64 KiB; lists
@@ -1037,7 +1039,9 @@ decides which values and combinations it accepts. The tool adds no rules of its
 own; for example, it does not require `ipsec_profile` before IKE or ESP values
 are written.
 
-Every call reads the record first and refuses it unless its `purpose` is a VPN
+#### Update
+
+Every update reads the record first and refuses it unless its `purpose` is a VPN
 purpose. By default, the call runs a preview that writes nothing and returns:
 
 - `changes`: the current and proposed value of each named field that would
@@ -1077,10 +1081,70 @@ stalls, or runs out of time because the write itself took long, the error is
 reported in `readbackError` alongside the accepted response, `verified` is
 absent, and `related` is left out because nothing was read back.
 
+#### Create
+
+A create sends exactly the named fields, `purpose` and `vpn_type` among them,
+plus any WireGuard key field described below, in one `POST` to
+`rest/networkconf`. If the controller requires a field the caller left out, or
+refuses a value, its complete error is returned. A preview makes no controller
+request and returns `changes` with every field the request would carry.
+
+The controller does not generate WireGuard keys and refuses a WireGuard server
+without one, so for a new `wireguard-server` or `wireguard-client`:
+
+- When the caller names no private key, public key, or client configuration
+  file, this server generates an X25519 key pair from the operating system's
+  secure random source, sends both halves, and returns them in `generatedKey`.
+  The private key cannot be retrieved again, and this server keeps no copy.
+- When the caller names `x_wireguard_private_key` alone, it is sent unchanged
+  with the public key derived from it.
+- Otherwise nothing is added.
+
+`toolAdded` lists each field this server adds.
+
+A confirmed create is sent once and never retried. It reads the new record
+back and reports each field sent as `persisted`, `dropped`, or `coerced`;
+`verified` is true only when every one persisted. If the write fails after a
+key was generated, the result is still returned, marked as an error, with
+`generatedKey` and `writeOutcomeUnknown`. The create is given only the time
+the call has left, so a slow reply cannot lose the key. Whenever the record
+may exist without the caller knowing its id (a lost reply, a server error, or
+an accepted reply that names no id), the result says to look for a VPN record
+with that name before trying again, so a retry does not create a duplicate.
+
+#### Delete
+
+A delete reads the record first and refuses it unless its `purpose` is a VPN
+purpose. A preview writes nothing and returns the complete `record`, its
+`origin` and `controllerGenerated` as for an update, and `dependents`: records
+that reference the VPN, which the controller can leave behind and which may
+then be impossible to remove:
+
+- `wireguardPeers`: the peers of a WireGuard server.
+- `firewallPolicies`: official firewall policies that name the VPN's official
+  id (`external_id`), from the first 200 policies.
+- `trafficRoutes`: traffic routes whose `network_id` is the record's id.
+
+Each reports `complete`, `matchCount`, up to 50 `matches`, and
+`incompleteReason` when it could not search everything; the whole search has
+at most three seconds. `warnings` lists what was found and which searches are
+incomplete. None of this blocks the deletion.
+
+A confirmed delete sends one `DELETE rest/networkconf/{id}` and never retries
+it; after a lost reply, the error says to read the record before trying again.
+The record is then read back: `verifiedAbsent` is true only when the
+controller answers with an empty record list, and false when the record is
+still there. Any other answer is reported in `readbackError` without a
+verdict.
+
+#### Secrets and large results
+
 Pre-shared keys, private keys, passwords, and certificates are returned as the
-controller stores them in previews, readback, and errors, just like
-`wlans.update` passphrases. Both the tool's input and result are marked
-sensitive, and the gateway decides who can see them.
+controller stores them, like `wlans.update` passphrases. Both the tool's input
+and result are marked sensitive, and the gateway decides who can see them.
+When a result would exceed the structured size bound, the deleted `record`,
+`responseBody`, and `readbackError` move to labeled text content with a
+matching `...InContent` marker; `generatedKey` always stays structured.
 
 ### Legacy WLAN lifecycle and complete reads
 

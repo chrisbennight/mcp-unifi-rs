@@ -3,6 +3,7 @@
 
 use std::{sync::Arc, time::Duration};
 
+use base64::{Engine as _, engine::general_purpose::STANDARD};
 use rmcp::model::CallToolRequestParams;
 use serde_json::{Value, json};
 use unifi_api::{ControllerConfig, IntegrationClient, LegacyClient, LegacyConfig, TlsMode};
@@ -524,17 +525,22 @@ async fn an_unknown_configuration_key_is_rejected_before_any_controller_call() {
 }
 
 #[tokio::test]
-async fn identity_and_vpn_type_fields_and_other_operations_are_not_accepted() {
+async fn bad_requests_and_non_vpn_purposes_are_refused_before_any_call() {
     let server = MockServer::start().await;
     let handler = handler_for(&server, Duration::from_secs(5));
     for arguments in [
         json!({"operation": "update", "id": "a", "configuration": {"vpn_type": "openvpn-server"}}),
         json!({"operation": "update", "id": "a", "configuration": {"_id": "b"}}),
         json!({"operation": "update", "id": "a", "configuration": {"site_id": "b"}}),
-        json!({"operation": "create", "configuration": {"name": "New"}}),
         json!({"operation": "update", "id": "a", "configuration": {}}),
         json!({"operation": "update", "configuration": {"name": "x"}}),
         json!({"operation": "update", "id": "a", "configuration": {"name": "x".repeat(1025)}}),
+        json!({"operation": "create", "configuration": {"name": "New", "vpn_type": "ipsec-vpn"}}),
+        json!({"operation": "create", "configuration": {"purpose": "site-vpn"}}),
+        json!({"operation": "create", "configuration": {"purpose": "corporate", "vpn_type": "ipsec-vpn"}}),
+        json!({"operation": "create", "id": "a", "configuration": {"purpose": "site-vpn", "vpn_type": "ipsec-vpn"}}),
+        json!({"operation": "delete"}),
+        json!({"operation": "delete", "id": "a", "configuration": {"name": "x"}}),
     ] {
         handler
             .call(&configure(&arguments), None)
@@ -1207,6 +1213,537 @@ async fn an_empty_page_before_the_end_says_the_scan_stopped_early() {
         output["origin"]["unknownReason"],
         "the official site-to-site tunnel list returned an empty page after 0 of 50 records; \
          the scan stopped there",
+        "{output}"
+    );
+}
+
+// Create and delete.
+
+const NEW_ID: &str = "6750a1b2c3d4e5f600000901";
+
+/// The single POST to the VPN collection, answered with `accepted`.
+async fn mount_create(server: &MockServer, accepted: ResponseTemplate) {
+    Mock::given(method("POST"))
+        .and(path(format!("{LEGACY}/rest/networkconf")))
+        .respond_with(accepted)
+        .expect(1)
+        .mount(server)
+        .await;
+}
+
+/// The new record that every read of its id returns.
+async fn mount_created(server: &MockServer, record: &Value) {
+    Mock::given(method("GET"))
+        .and(path(format!("{LEGACY}/rest/networkconf/{NEW_ID}")))
+        .respond_with(ResponseTemplate::new(200).set_body_json(ok_envelope(&json!([record]))))
+        .mount(server)
+        .await;
+}
+
+/// The JSON body of the one create request.
+async fn sent_body(server: &MockServer) -> Value {
+    let requests = server.received_requests().await.expect("requests");
+    let creates: Vec<_> = requests
+        .iter()
+        .filter(|request| {
+            request.method.as_str() == "POST"
+                && request.url.path() == format!("{LEGACY}/rest/networkconf")
+        })
+        .collect();
+    assert_eq!(creates.len(), 1, "a create is sent exactly once");
+    serde_json::from_slice(&creates[0].body).expect("JSON body")
+}
+
+/// The public key of a base64 private key, computed with the X25519 function
+/// directly rather than through the tool.
+fn public_key_of(private_key: &str) -> String {
+    let bytes: [u8; 32] = STANDARD
+        .decode(private_key)
+        .expect("base64")
+        .try_into()
+        .expect("32 bytes");
+    STANDARD.encode(x25519_dalek::x25519(
+        bytes,
+        x25519_dalek::X25519_BASEPOINT_BYTES,
+    ))
+}
+
+#[tokio::test]
+async fn a_create_preview_makes_no_controller_request() {
+    let server = MockServer::start().await;
+    let output = call(
+        &server,
+        &json!({
+            "operation": "create",
+            "configuration": {"name": "Remote access", "purpose": "remote-user-vpn",
+                "vpn_type": "wireguard-server", "ip_subnet": "192.168.40.1/24"}
+        }),
+    )
+    .await;
+
+    assert_eq!(output["applied"], false, "{output}");
+    assert_eq!(
+        field(&output, "changes", "ip_subnet")["to"],
+        "192.168.40.1/24"
+    );
+    assert_eq!(output["toolAdded"][0]["field"], "x_wireguard_private_key");
+    assert!(output.get("generatedKey").is_none(), "{output}");
+    assert!(
+        server
+            .received_requests()
+            .await
+            .expect("requests")
+            .is_empty()
+    );
+}
+
+#[tokio::test]
+async fn a_create_sends_only_named_fields_and_reports_what_the_controller_kept() {
+    let server = MockServer::start().await;
+    logged_in(&server).await;
+    let requested = json!({
+        "name": "Branch",
+        "purpose": "site-vpn",
+        "vpn_type": "ipsec-vpn",
+        "ipsec_peer_ip": "203.0.113.10",
+        "local_vpn_subnets_mode": "custom",
+        "ipsec_ike_encryption": "aes128"
+    });
+    // Stored the peer, did not return the subnet mode, rewrote the IKE value.
+    let stored = json!({
+        "_id": NEW_ID, "name": "Branch", "purpose": "site-vpn", "vpn_type": "ipsec-vpn",
+        "ipsec_peer_ip": "203.0.113.10", "ipsec_ike_encryption": "aes256", "enabled": true
+    });
+    mount_create(
+        &server,
+        ResponseTemplate::new(200).set_body_json(ok_envelope(&json!([stored]))),
+    )
+    .await;
+    mount_created(&server, &stored).await;
+
+    let output = call(
+        &server,
+        &json!({"operation": "create", "configuration": requested, "confirm": true}),
+    )
+    .await;
+
+    assert_eq!(sent_body(&server).await, requested);
+    assert_eq!(output["id"], NEW_ID, "{output}");
+    assert_eq!(
+        field(&output, "fields", "ipsec_peer_ip")["status"],
+        "persisted"
+    );
+    assert_eq!(
+        field(&output, "fields", "local_vpn_subnets_mode")["status"],
+        "dropped"
+    );
+    assert_eq!(
+        field(&output, "fields", "ipsec_ike_encryption")["status"],
+        "coerced"
+    );
+    assert_eq!(output["verified"], false);
+}
+
+#[tokio::test]
+async fn a_generated_key_pair_is_sent_and_returned() {
+    let server = MockServer::start().await;
+    logged_in(&server).await;
+    let mut stored = fixture("wireguard_server");
+    stored["_id"] = json!(NEW_ID);
+    mount_create(
+        &server,
+        ResponseTemplate::new(200).set_body_json(ok_envelope(&json!([stored]))),
+    )
+    .await;
+    mount_created(&server, &stored).await;
+
+    let output = call(
+        &server,
+        &json!({
+            "operation": "create",
+            "configuration": {"name": "Remote access", "purpose": "remote-user-vpn",
+                "vpn_type": "wireguard-server"},
+            "confirm": true
+        }),
+    )
+    .await;
+
+    let sent = sent_body(&server).await;
+    let key = &output["generatedKey"];
+    let private_key = key["privateKey"].as_str().expect("generated private key");
+    assert_eq!(sent["x_wireguard_private_key"], *private_key);
+    assert_eq!(sent["wireguard_public_key"], key["publicKey"]);
+    assert_eq!(key["publicKey"], public_key_of(private_key));
+}
+
+#[tokio::test]
+async fn a_generated_key_survives_a_rejected_create() {
+    let server = MockServer::start().await;
+    logged_in(&server).await;
+    mount_create(
+        &server,
+        ResponseTemplate::new(400).set_body_json(json!({
+            "meta": {"rc": "error", "msg": "api.err.InvalidLocalPort"}, "data": []
+        })),
+    )
+    .await;
+
+    let result = handler_for(&server, Duration::from_secs(5))
+        .call(
+            &configure(&json!({
+                "operation": "create",
+                "configuration": {"purpose": "remote-user-vpn", "vpn_type": "wireguard-server"},
+                "confirm": true
+            })),
+            None,
+        )
+        .await
+        .expect("a result that carries the key");
+
+    assert_eq!(result.is_error, Some(true));
+    let output = result.structured_content.expect("structured");
+    assert_eq!(output["writeOutcomeUnknown"], false, "{output}");
+    assert!(output["generatedKey"]["privateKey"].is_string(), "{output}");
+}
+
+/// A create whose reply never arrives is sent once, keeps its generated key,
+/// and tells the caller to look for the record before retrying.
+#[tokio::test]
+async fn an_unanswered_create_is_sent_once_and_never_loses_its_key() {
+    // With a generated key: the call's own deadline (1 s) ends the wait.
+    let server = MockServer::start().await;
+    logged_in(&server).await;
+    mount_create(
+        &server,
+        ResponseTemplate::new(200)
+            .set_delay(Duration::from_secs(30))
+            .set_body_json(ok_envelope(&json!([]))),
+    )
+    .await;
+    let result = handler_for(&server, Duration::from_secs(10))
+        .with_request_limits(4, Duration::from_secs(1))
+        .call(
+            &configure(&json!({
+                "operation": "create",
+                "configuration": {"name": "Phones", "purpose": "remote-user-vpn",
+                    "vpn_type": "wireguard-server"},
+                "confirm": true
+            })),
+            None,
+        )
+        .await
+        .expect("a result that carries the key");
+    let output = result.structured_content.expect("structured");
+    assert_eq!(output["writeOutcomeUnknown"], true, "{output}");
+    assert!(output["generatedKey"]["privateKey"].is_string(), "{output}");
+    assert!(
+        output["warnings"].to_string().contains("Phones"),
+        "{output}"
+    );
+
+    // Without a generated key: the transport timeout ends the wait.
+    let server = MockServer::start().await;
+    logged_in(&server).await;
+    mount_create(
+        &server,
+        ResponseTemplate::new(200)
+            .set_delay(Duration::from_secs(30))
+            .set_body_json(ok_envelope(&json!([]))),
+    )
+    .await;
+    let error = handler_for(&server, Duration::from_millis(300))
+        .call(
+            &configure(&json!({
+                "operation": "create",
+                "configuration": {"name": "Branch", "purpose": "site-vpn", "vpn_type": "ipsec-vpn"},
+                "confirm": true
+            })),
+            None,
+        )
+        .await
+        .expect_err("no reply");
+    assert!(error.message.contains("Branch"), "{}", error.message);
+}
+
+#[tokio::test]
+async fn a_caller_private_key_is_sent_unchanged_with_its_derived_public_key() {
+    let server = MockServer::start().await;
+    logged_in(&server).await;
+    let private_key = STANDARD.encode([7_u8; 32]);
+    let mut stored = fixture("wireguard_client");
+    stored["_id"] = json!(NEW_ID);
+    mount_create(
+        &server,
+        ResponseTemplate::new(200).set_body_json(ok_envelope(&json!([stored]))),
+    )
+    .await;
+    mount_created(&server, &stored).await;
+
+    let output = call(
+        &server,
+        &json!({
+            "operation": "create",
+            "configuration": {"name": "Exit through provider", "purpose": "vpn-client",
+                "vpn_type": "wireguard-client", "x_wireguard_private_key": private_key},
+            "confirm": true
+        }),
+    )
+    .await;
+
+    let sent = sent_body(&server).await;
+    assert_eq!(sent["x_wireguard_private_key"], *private_key);
+    assert_eq!(sent["wireguard_public_key"], public_key_of(&private_key));
+    assert!(output.get("generatedKey").is_none(), "{output}");
+}
+
+async fn mount_traffic_routes(server: &MockServer, routes: &Value) {
+    Mock::given(method("GET"))
+        .and(path(format!("{LEGACY}/rest/trafficroute")))
+        .respond_with(ResponseTemplate::new(200).set_body_json(ok_envelope(routes)))
+        .mount(server)
+        .await;
+}
+
+/// The record on its first read, then no row, as the controller answers for
+/// a deleted record.
+async fn mount_deleted(server: &MockServer, record: &Value, after: &Value) {
+    let id = record["_id"].as_str().expect("id");
+    Mock::given(method("GET"))
+        .and(path(format!("{LEGACY}/rest/networkconf/{id}")))
+        .respond_with(ResponseTemplate::new(200).set_body_json(ok_envelope(&json!([record]))))
+        .up_to_n_times(1)
+        .mount(server)
+        .await;
+    Mock::given(method("GET"))
+        .and(path(format!("{LEGACY}/rest/networkconf/{id}")))
+        .respond_with(ResponseTemplate::new(200).set_body_json(after))
+        .mount(server)
+        .await;
+}
+
+#[tokio::test]
+async fn a_delete_preview_shows_the_record_and_what_references_it_without_deleting() {
+    let server = MockServer::start().await;
+    logged_in(&server).await;
+    let record = fixture("wireguard_server");
+    let id = record["_id"].as_str().expect("id");
+    let official_id = record["external_id"].as_str().expect("external id");
+    mount_record(&server, &record, &record).await;
+    mount_official(
+        &server,
+        "servers",
+        &json!([{"id": official_id, "metadata": {"origin": "USER_DEFINED"}}]),
+    )
+    .await;
+    Mock::given(method("GET"))
+        .and(path(format!(
+            "/proxy/network/v2/api/site/default/wireguard/{id}/users"
+        )))
+        .respond_with(ResponseTemplate::new(200).set_body_json(json!([
+            {"_id": "6750a1b2c3d4e5f600000a01", "name": "anne-phone"},
+            {"_id": "6750a1b2c3d4e5f600000a02", "name": "ben-laptop"}
+        ])))
+        .mount(&server)
+        .await;
+    Mock::given(method("GET"))
+        .and(path(format!("{PREFIX}/sites/{SITE_ID}/firewall/policies")))
+        .respond_with(ResponseTemplate::new(200).set_body_json(json!({
+            "offset": 0, "limit": 200, "count": 2, "totalCount": 2,
+            "data": [
+                {"id": "p-allow", "name": "VPN to NAS",
+                    "source": {"networkFilter": {"networkIds": [official_id]}}},
+                {"id": "p-other", "name": "Guests"}
+            ]
+        })))
+        .mount(&server)
+        .await;
+    mount_traffic_routes(
+        &server,
+        &json!([
+            {"_id": "6750a1b2c3d4e5f600000b01", "description": "Through VPN", "network_id": id},
+            {"_id": "6750a1b2c3d4e5f600000b02", "description": "Elsewhere",
+                "network_id": "6750a1b2c3d4e5f600000999"}
+        ]),
+    )
+    .await;
+    forbid_deletes(&server).await;
+
+    let output = call(&server, &json!({"operation": "delete", "id": id})).await;
+
+    assert_eq!(output["applied"], false, "{output}");
+    assert_eq!(output["record"], record);
+    let dependents = &output["dependents"];
+    assert_eq!(dependents["wireguardPeers"]["matchCount"], 2, "{output}");
+    assert_eq!(
+        dependents["firewallPolicies"]["matches"][0]["id"],
+        "p-allow"
+    );
+    assert_eq!(dependents["firewallPolicies"]["matchCount"], 1);
+    assert_eq!(dependents["trafficRoutes"]["matchCount"], 1);
+    assert!(!output["warnings"].as_array().expect("warnings").is_empty());
+}
+
+#[tokio::test]
+async fn a_delete_preview_marks_searches_it_could_not_finish_incomplete() {
+    let server = MockServer::start().await;
+    logged_in(&server).await;
+    // A VPN client has no external_id, and here the route read fails.
+    let record = fixture("wireguard_client");
+    let id = record["_id"].as_str().expect("id");
+    mount_record(&server, &record, &record).await;
+    Mock::given(method("GET"))
+        .and(path(format!("{LEGACY}/rest/trafficroute")))
+        .respond_with(ResponseTemplate::new(500))
+        .mount(&server)
+        .await;
+
+    let output = call(&server, &json!({"operation": "delete", "id": id})).await;
+
+    let dependents = &output["dependents"];
+    assert_eq!(
+        dependents["firewallPolicies"]["complete"], false,
+        "{output}"
+    );
+    assert_eq!(dependents["trafficRoutes"]["complete"], false, "{output}");
+    assert!(dependents.get("wireguardPeers").is_none());
+}
+
+async fn forbid_deletes(server: &MockServer) {
+    Mock::given(method("DELETE"))
+        .respond_with(ResponseTemplate::new(500))
+        .expect(0)
+        .mount(server)
+        .await;
+}
+
+/// The readback after a delete claims "gone" only on an explicit empty list.
+#[tokio::test]
+async fn a_confirmed_delete_reports_gone_only_when_the_record_is_gone() {
+    let record = fixture("ipsec_with_profile");
+    let id = record["_id"].as_str().expect("id");
+    for (after, absent) in [
+        (ok_envelope(&json!([])), Some(true)),
+        (ok_envelope(&json!([record])), Some(false)),
+        (
+            json!({"meta": {"rc": "error", "msg": "api.err.LoginRequired"}, "data": []}),
+            None,
+        ),
+    ] {
+        let server = MockServer::start().await;
+        logged_in(&server).await;
+        mount_deleted(&server, &record, &after).await;
+        Mock::given(method("DELETE"))
+            .and(path(format!("{LEGACY}/rest/networkconf/{id}")))
+            .respond_with(ResponseTemplate::new(200).set_body_json(ok_envelope(&json!([]))))
+            .expect(1)
+            .mount(&server)
+            .await;
+
+        let output = call(
+            &server,
+            &json!({"operation": "delete", "id": id, "confirm": true}),
+        )
+        .await;
+
+        assert_eq!(output["applied"], true, "{output}");
+        assert_eq!(
+            output.get("verifiedAbsent").and_then(Value::as_bool),
+            absent,
+            "{output}"
+        );
+    }
+}
+
+#[tokio::test]
+async fn a_controller_generated_record_carries_a_warning_in_the_delete_preview() {
+    let server = MockServer::start().await;
+    logged_in(&server).await;
+    let record = fixture("ipsec_without_profile");
+    let id = record["_id"].as_str().expect("id");
+    mount_record(&server, &record, &record).await;
+    mount_official(
+        &server,
+        "site-to-site-tunnels",
+        &json!([{"id": record["external_id"], "metadata": {"origin": "DERIVED"}}]),
+    )
+    .await;
+    mount_traffic_routes(&server, &json!([])).await;
+    forbid_deletes(&server).await;
+
+    let output = call(&server, &json!({"operation": "delete", "id": id})).await;
+
+    assert_eq!(output["controllerGenerated"], true, "{output}");
+    assert!(!output["warnings"].as_array().expect("warnings").is_empty());
+}
+
+#[tokio::test]
+async fn an_unanswered_delete_is_sent_once() {
+    let server = MockServer::start().await;
+    logged_in(&server).await;
+    let record = fixture("older_generic_ipsec");
+    let id = record["_id"].as_str().expect("id");
+    mount_record(&server, &record, &record).await;
+    Mock::given(method("DELETE"))
+        .respond_with(
+            ResponseTemplate::new(200)
+                .set_delay(Duration::from_secs(30))
+                .set_body_json(ok_envelope(&json!([]))),
+        )
+        .expect(1)
+        .mount(&server)
+        .await;
+
+    handler_for(&server, Duration::from_millis(300))
+        .call(
+            &configure(&json!({"operation": "delete", "id": id, "confirm": true})),
+            None,
+        )
+        .await
+        .expect_err("no reply");
+}
+
+#[tokio::test]
+async fn a_non_vpn_record_cannot_be_deleted() {
+    let server = MockServer::start().await;
+    logged_in(&server).await;
+    let lan = json!({"_id": "6750a1b2c3d4e5f600000301", "name": "LAN", "purpose": "corporate"});
+    mount_record(&server, &lan, &lan).await;
+    forbid_deletes(&server).await;
+
+    handler_for(&server, Duration::from_secs(5))
+        .call(
+            &configure(&json!({"operation": "delete", "id": lan["_id"], "confirm": true})),
+            None,
+        )
+        .await
+        .expect_err("non-VPN record");
+}
+
+/// An accepted create whose id cannot be read back may still have made the
+/// record, so the caller is told to look for it before retrying.
+#[tokio::test]
+async fn an_accepted_create_without_a_usable_id_says_to_look_before_retrying() {
+    let server = MockServer::start().await;
+    logged_in(&server).await;
+    mount_create(
+        &server,
+        ResponseTemplate::new(200).set_body_json(ok_envelope(&json!([{"_id": ""}]))),
+    )
+    .await;
+
+    let output = call(
+        &server,
+        &json!({
+            "operation": "create",
+            "configuration": {"name": "Branch", "purpose": "site-vpn", "vpn_type": "ipsec-vpn"},
+            "confirm": true
+        }),
+    )
+    .await;
+
+    assert_eq!(output["applied"], true, "{output}");
+    assert!(
+        output["readbackError"].to_string().contains("Branch"),
         "{output}"
     );
 }
