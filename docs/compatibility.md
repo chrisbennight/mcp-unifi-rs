@@ -143,7 +143,7 @@ not a promise for every controller version.
 | Health, connected-client context and complete diagnostic source records | Network legacy API |
 | Wireless updates, client block/unblock/reconnect, device locate | Network legacy API |
 | Port forwards, traffic rules/routes, historical statistics, neighboring APs | Network legacy API |
-| VPN create, update, and delete (`vpn.configure`) | Network legacy API (`rest/networkconf`, and the v2 WireGuard user list for delete previews), with optional Network Integration API reads to find the record's origin and the firewall zones and policies that reference it |
+| VPN create, update, and delete (`vpn.configure`) | Network legacy API (`rest/networkconf`, and the v2 WireGuard user list for delete previews), with optional Network Integration API reads to find the record's origin and the firewall policies that reference it |
 | Network event search, recent client events, overview event counts | Network v2 system-log API, using the local session |
 | Protect application/recorder, cameras, other devices, users, live views, settings, actions and live updates | Protect Integration API |
 | Protect hardware/firmware/recording and recorder/storage enrichment | Optional Protect local session |

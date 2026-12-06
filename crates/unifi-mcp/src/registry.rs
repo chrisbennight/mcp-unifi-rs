@@ -955,11 +955,12 @@ pub const TOOL_REGISTRY: &[ToolSpec] = &[
          tunnel, remote-user VPN server, or VPN client of any type) in \
          rest/networkconf, with typed IPsec, OpenVPN, WireGuard, L2TP, PPTP, \
          and shared settings under the controller's own field names. Only \
-         named fields are sent; a new WireGuard server or client without a \
-         private key gets a key pair generated here and returned once. The \
-         preview shows proposed values, side effects, whether the controller \
-         generated the record, and, for a delete, the record and the peers, \
-         firewall zones and policies, and traffic routes that reference it. \
+         named fields are sent; a new WireGuard server or client that names \
+         no key or configuration file gets a key pair generated here and \
+         returned once. The preview shows proposed values, side effects, \
+         whether the controller generated the record, and, for a delete, the \
+         record and the peers, firewall policies, and traffic routes that \
+         reference it. \
          A confirmed change is read back and each field reported as \
          persisted, dropped, or coerced, or the deletion confirmed; the \
          readback shows saved settings, not tunnel status.",
