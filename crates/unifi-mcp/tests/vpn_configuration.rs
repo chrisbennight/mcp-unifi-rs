@@ -2153,3 +2153,102 @@ async fn a_firewall_page_whose_counts_disagree_leaves_the_search_incomplete() {
         "{output}"
     );
 }
+
+#[tokio::test]
+async fn a_confirmed_delete_keeps_the_origin_of_a_record_whose_official_twin_goes_with_it() {
+    let server = MockServer::start().await;
+    logged_in(&server).await;
+    let record = fixture("ipsec_without_profile");
+    let id = record["_id"].as_str().expect("id");
+    mount_deleted(&server, &record).await;
+    Mock::given(method("GET"))
+        .and(path(format!("{PREFIX}/sites")))
+        .respond_with(ResponseTemplate::new(200).set_body_json(json!({
+            "offset": 0, "limit": 100, "count": 1, "totalCount": 1,
+            "data": [{"id": SITE_ID, "name": "Default", "internalReference": "default"}]
+        })))
+        .mount(&server)
+        .await;
+    // The official record is listed only until the deletion removes it.
+    Mock::given(method("GET"))
+        .and(path(format!(
+            "{PREFIX}/sites/{SITE_ID}/vpn/site-to-site-tunnels"
+        )))
+        .respond_with(ResponseTemplate::new(200).set_body_json(json!({
+            "offset": 0, "limit": 200, "count": 1, "totalCount": 1,
+            "data": [{"id": record["external_id"], "name": "Magic", "type": "IPSEC",
+                "metadata": {"origin": "DERIVED", "source": "SDWAN"}}]
+        })))
+        .up_to_n_times(1)
+        .mount(&server)
+        .await;
+    Mock::given(method("GET"))
+        .and(path(format!(
+            "{PREFIX}/sites/{SITE_ID}/vpn/site-to-site-tunnels"
+        )))
+        .respond_with(ResponseTemplate::new(200).set_body_json(json!({
+            "offset": 0, "limit": 200, "count": 0, "totalCount": 0, "data": []
+        })))
+        .mount(&server)
+        .await;
+    Mock::given(method("DELETE"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(ok_envelope(&json!([]))))
+        .expect(1)
+        .mount(&server)
+        .await;
+
+    let output = call(
+        &server,
+        &json!({"operation": "delete", "id": id, "confirm": true}),
+    )
+    .await;
+
+    assert_eq!(output["controllerGenerated"], true, "{output}");
+    assert_eq!(output["origin"]["value"], "DERIVED");
+    assert_eq!(output["verifiedAbsent"], true);
+}
+
+#[tokio::test]
+async fn a_firewall_page_with_a_value_that_is_not_a_record_leaves_the_search_incomplete() {
+    let server = MockServer::start().await;
+    logged_in(&server).await;
+    let record = fixture("ipsec_with_profile");
+    let id = record["_id"].as_str().expect("id");
+    mount_record(&server, &record, &record).await;
+    mount_official(&server, "site-to-site-tunnels", &json!([])).await;
+    mount_firewall(&server, "zones", &json!([null])).await;
+    mount_firewall(&server, "policies", &json!([])).await;
+    mount_traffic_routes(&server, &json!([])).await;
+
+    let output = call(&server, &json!({"operation": "delete", "id": id})).await;
+
+    let zones = &output["dependents"]["firewallZones"];
+    assert_eq!(zones["complete"], false, "{output}");
+    assert!(
+        zones["incompleteReason"]
+            .to_string()
+            .contains("not a record"),
+        "{zones}"
+    );
+}
+
+#[tokio::test]
+async fn a_public_key_without_a_private_key_is_sent_as_named_with_a_warning() {
+    let server = MockServer::start().await;
+    let output = call(
+        &server,
+        &json!({
+            "operation": "create",
+            "configuration": {"purpose": "remote-user-vpn", "vpn_type": "wireguard-server",
+                "wireguard_public_key": "test-wireguard-public-key"}
+        }),
+    )
+    .await;
+    assert!(output.get("toolAdded").is_none(), "{output}");
+    assert!(
+        output["warnings"]
+            .to_string()
+            .contains("may refuse a WireGuard server without a private key"),
+        "{output}"
+    );
+}

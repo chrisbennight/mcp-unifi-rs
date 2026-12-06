@@ -1110,7 +1110,8 @@ server without one, so for a new `wireguard-server` or `wireguard-client`:
   derived.
 - A client configured from a file carries its key in the file, and a named
   `wireguard_public_key` is the caller's choice, so nothing is added in either
-  case.
+  case. A public key named without a private key is sent as named, with a
+  warning that the controller may refuse a server without a private key.
 
 `toolAdded` lists each field this server adds and why.
 
@@ -1145,9 +1146,11 @@ every record:
 - `wireguardPeers`: the peers of a WireGuard server, read from
   `/v2/api/site/{site}/wireguard/{id}/users`. Absent for other kinds of VPN.
 - `firewallZones` and `firewallPolicies`: official zone-based firewall records
-  that name the VPN's official id (its `external_id`) anywhere in the record,
+  that name the VPN's official id (its `external_id`) anywhere in the record
+  other than an `id`, `name`, or `description` property,
   searching at most 1000 records of each. A page whose reported counts
-  disagree with the records it carries stops the search as incomplete. A record without `external_id`, such
+  disagree with the records it carries, or that carries a value that is not a
+  record, stops the search as incomplete. A record without `external_id`, such
   as a VPN client, cannot be matched, and a console on the classic firewall
   answers the read with an error; both are reported as incomplete.
 - `trafficRoutes`: legacy traffic routes whose `network_id` is the record's id.
@@ -1167,7 +1170,9 @@ still exists. It also names any incomplete search. A controller-generated
 record can be deleted, with the same warning as an update. None of these
 warnings blocks the deletion.
 
-A confirmed delete sends one `DELETE rest/networkconf/{id}`, never retried
+A confirmed delete looks up the record's origin first, because the official
+record that shows it goes away with the VPN, then sends one
+`DELETE rest/networkconf/{id}`, never retried
 after an ambiguous transport result; the error then says to read the record
 before trying again. A refusal returns the controller's complete error. After
 an accepted delete, the record is read back: `verifiedAbsent` is true when the

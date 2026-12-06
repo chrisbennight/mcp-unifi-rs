@@ -984,11 +984,7 @@ enum KeyPlan {
 /// a file carries its key inside the file, and a named public key is the
 /// caller's choice, so nothing is added then.
 fn key_plan(requested: &Map<String, Value>) -> KeyPlan {
-    let wireguard = requested
-        .get("vpn_type")
-        .and_then(Value::as_str)
-        .is_some_and(|vpn_type| WIREGUARD_TYPES.contains(&vpn_type));
-    if !wireguard {
+    if !is_wireguard(requested) {
         return KeyPlan::None;
     }
     let named = |field: &str| requested.contains_key(field);
@@ -1004,6 +1000,14 @@ fn key_plan(requested: &Map<String, Value>) -> KeyPlan {
     } else {
         KeyPlan::None
     }
+}
+
+/// Whether a create request is for a record with its own `WireGuard` key pair.
+fn is_wireguard(requested: &Map<String, Value>) -> bool {
+    requested
+        .get("vpn_type")
+        .and_then(Value::as_str)
+        .is_some_and(|vpn_type| WIREGUARD_TYPES.contains(&vpn_type))
 }
 
 /// A new `WireGuard` key pair from the operating system's secure random
@@ -1063,14 +1067,23 @@ fn created_id(body: &[u8]) -> Option<String> {
     }
 }
 
-/// Whether a JSON value holds `id` anywhere as text, ignoring case. Official
-/// records name networks in several places (zone network lists, policy
-/// network filters), so the whole record is searched.
+/// Properties that label a record rather than point at another one, so a
+/// value there is never a reference.
+const LABEL_PROPERTIES: &[&str] = &["id", "name", "description"];
+
+/// Whether a JSON value holds `id` as text anywhere except in a label
+/// property, ignoring case. Official records name networks in several places
+/// (zone network lists, policy network filters), so the whole record is
+/// searched, but a record whose own id, name, or description happens to equal
+/// the VPN's id does not refer to it.
 fn references(value: &Value, id: &str) -> bool {
     match value {
         Value::String(text) => text.eq_ignore_ascii_case(id),
         Value::Array(entries) => entries.iter().any(|entry| references(entry, id)),
-        Value::Object(fields) => fields.values().any(|entry| references(entry, id)),
+        Value::Object(fields) => fields
+            .iter()
+            .filter(|(field, _)| !LABEL_PROPERTIES.contains(&field.as_str()))
+            .any(|(_, entry)| references(entry, id)),
         _ => false,
     }
 }
@@ -1156,6 +1169,33 @@ fn vpn_result(output: VpnConfigureOutput, is_error: bool) -> Result<CallToolResu
         result.is_error = Some(true);
     }
     Ok(result)
+}
+
+/// Why a page of an official list cannot show that the search covered every
+/// record: it starts at another offset, its counts disagree with what it
+/// carries, or it carries a value that is not a record.
+fn page_problem(page: &unifi_api::models::Page<Value>, offset: u64, label: &str) -> Option<String> {
+    let carried = page.data.len() as u64;
+    if page.offset != offset {
+        Some(format!(
+            "the official {label} list answered a request at offset {offset} with offset {}; \
+             the search stopped after {offset} records",
+            page.offset
+        ))
+    } else if page.count != carried || offset.saturating_add(carried) > page.total_count {
+        Some(format!(
+            "the official {label} list sent a page at offset {offset} that reports {} records \
+             of {} but carries {carried}; the search stopped there",
+            page.count, page.total_count
+        ))
+    } else if page.data.iter().any(|row| !row.is_object()) {
+        Some(format!(
+            "the official {label} list sent a value that is not a record at offset {offset}; \
+             the search stopped there"
+        ))
+    } else {
+        None
+    }
 }
 
 /// One part of the dependent search within its budget, reported incomplete
@@ -1292,7 +1332,21 @@ impl UnifiMcp {
             .and_then(Value::as_str)
             .map(str::to_owned);
         match plan {
-            KeyPlan::None => {}
+            KeyPlan::None => {
+                let named = |field: &str| body.contains_key(field);
+                if is_wireguard(&body)
+                    && named("wireguard_public_key")
+                    && !named("x_wireguard_private_key")
+                    && !named("wireguard_client_configuration_file")
+                {
+                    output.warnings.push(
+                        "wireguard_public_key is named without x_wireguard_private_key, so this \
+                         server generates no key pair; the controller may refuse a WireGuard \
+                         server without a private key"
+                            .to_owned(),
+                    );
+                }
+            }
             KeyPlan::Generate => {
                 output.tool_added = vec![
                     ToolAddedField {
@@ -1609,6 +1663,9 @@ impl UnifiMcp {
             return vpn_result(output, false);
         }
 
+        // The official record that shows whether the controller generated
+        // this VPN disappears with it, so its origin is looked up first.
+        self.attach_origin(&mut output, &record, &[], started).await;
         let (status, body) = self
             .legacy()
             .delete_vpn_network(self.legacy_site(), &id)
@@ -1651,7 +1708,6 @@ impl UnifiMcp {
                 Err(_) => output.readback_error = Some("VPN readback timed out".to_owned()),
             }
         }
-        self.attach_origin(&mut output, &record, &[], started).await;
         output.warnings.extend(delete_warnings(&record, None));
         vpn_result(output, false)
     }
@@ -1798,28 +1854,8 @@ impl UnifiMcp {
                 }
                 Err(_) => return DependentScan::incomplete(matches, timed_out(offset)),
             };
-            if page.offset != offset {
-                return DependentScan::incomplete(
-                    matches,
-                    format!(
-                        "the official {label} list answered a request at offset {offset} with \
-                         offset {}; the search stopped after {offset} records",
-                        page.offset
-                    ),
-                );
-            }
-            // A page whose own counts disagree with what it carries cannot
-            // show the search covered every record.
-            let carried = page.data.len() as u64;
-            if page.count != carried || offset.saturating_add(carried) > page.total_count {
-                return DependentScan::incomplete(
-                    matches,
-                    format!(
-                        "the official {label} list sent a page at offset {offset} that reports \
-                         {} records of {} but carries {carried}; the search stopped there",
-                        page.count, page.total_count
-                    ),
-                );
+            if let Some(problem) = page_problem(&page, offset, label) {
+                return DependentScan::incomplete(matches, problem);
             }
             let fetched = (page.data.len() as u64).min(remaining.min(ORIGIN_PAGE_ROWS));
             matches.extend(
@@ -2157,6 +2193,11 @@ mod tests {
         assert!(references(&policy, id));
         assert!(!references(
             &json!({"id": "p", "networkIds": ["other"]}),
+            id
+        ));
+        // A record's own label equal to the id is not a reference.
+        assert!(!references(
+            &json!({"id": id, "name": id, "description": id, "networkIds": ["other"]}),
             id
         ));
     }
