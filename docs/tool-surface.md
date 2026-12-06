@@ -1159,8 +1159,8 @@ record:
 - `trafficRoutes`: legacy traffic routes whose `network_id` is the record's id
   or whose `interface` is the record's `ifname`.
   A reply without a `data` list is reported as incomplete, not as no routes, and
-  so is a search for a record without `ifname` when some route names only an
-  interface.
+  so is a search for a record without `ifname` when some route that does not
+  name its id names an interface.
 
 The dependent search runs alongside the origin lookup and has at most three
 seconds; any part that does not finish is reported incomplete, and a firewall

@@ -1814,12 +1814,13 @@ impl UnifiMcp {
             .await
         {
             Ok(routes) => {
-                // Without the VPN's interface name, a route that names only
-                // an interface cannot be tied to this VPN or ruled out.
+                // Without the VPN's interface name, a route that names an
+                // interface and does not name this VPN's id cannot be tied to
+                // this VPN or ruled out.
                 let undecidable = interface.is_none()
-                    && routes
-                        .iter()
-                        .any(|route| route.network_id.is_none() && route.interface.is_some());
+                    && routes.iter().any(|route| {
+                        route.interface.is_some() && route.network_id.as_deref() != Some(network_id)
+                    });
                 let matches = routes
                     .into_iter()
                     .filter(|route| {
@@ -1835,8 +1836,8 @@ impl UnifiMcp {
                 if undecidable {
                     DependentScan::incomplete(
                         matches,
-                        "the record has no ifname, so routes that name only an interface \
-                         cannot be matched to it",
+                        "the record has no ifname, so routes that name an interface cannot \
+                         be matched to it",
                     )
                 } else {
                     DependentScan::found(matches)
