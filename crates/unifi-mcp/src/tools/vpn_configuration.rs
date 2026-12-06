@@ -1358,18 +1358,16 @@ impl UnifiMcp {
         output.response_status = Some(status);
         output.response_body = Some(BoundedMessage::from_controller_bytes(&response).to_string());
         output.readback_scope = Some(READBACK_SCOPE.to_owned());
-        let Some(id) = created_id(&response) else {
+        // An id that cannot be read back is as good as none: the record may
+        // exist, so the caller is told to look for it before retrying.
+        let Some(id) = created_id(&response).filter(|id| validate_id(id).is_ok()) else {
             output.readback_error = Some(format!(
-                "the accepted response names no single new record id; look for a VPN record \
+                "the accepted response names no usable new record id; look for a VPN record \
                  named {} before trying again",
                 output.name.as_deref().unwrap_or("(unnamed)")
             ));
             return vpn_result(output, false);
         };
-        if let Err(error) = validate_id(&id) {
-            output.readback_error = Some(error.message.to_string());
-            return vpn_result(output, false);
-        }
         output.id = Some(id.clone());
         let budget = self.readback_budget(started);
         if budget.is_zero() {

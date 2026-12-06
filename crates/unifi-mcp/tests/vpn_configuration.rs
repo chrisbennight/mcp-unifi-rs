@@ -1718,3 +1718,32 @@ async fn a_non_vpn_record_cannot_be_deleted() {
         .await
         .expect_err("non-VPN record");
 }
+
+/// An accepted create whose id cannot be read back may still have made the
+/// record, so the caller is told to look for it before retrying.
+#[tokio::test]
+async fn an_accepted_create_without_a_usable_id_says_to_look_before_retrying() {
+    let server = MockServer::start().await;
+    logged_in(&server).await;
+    mount_create(
+        &server,
+        ResponseTemplate::new(200).set_body_json(ok_envelope(&json!([{"_id": ""}]))),
+    )
+    .await;
+
+    let output = call(
+        &server,
+        &json!({
+            "operation": "create",
+            "configuration": {"name": "Branch", "purpose": "site-vpn", "vpn_type": "ipsec-vpn"},
+            "confirm": true
+        }),
+    )
+    .await;
+
+    assert_eq!(output["applied"], true, "{output}");
+    assert!(
+        output["readbackError"].to_string().contains("Branch"),
+        "{output}"
+    );
+}
