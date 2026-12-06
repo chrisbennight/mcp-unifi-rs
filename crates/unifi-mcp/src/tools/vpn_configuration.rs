@@ -1090,10 +1090,30 @@ fn references(value: &Value, id: &str) -> bool {
 
 /// A short label for a record that references the VPN.
 fn dependent_record(record: &Value) -> DependentRecord {
+    let text = |value: Option<&Value>| value.and_then(Value::as_str).map(dependent_label);
     DependentRecord {
-        id: short_text(record.get("id").or_else(|| record.get("_id"))),
-        name: short_text(record.get("name").or_else(|| record.get("description"))),
+        id: text(record.get("id").or_else(|| record.get("_id"))),
+        name: text(record.get("name").or_else(|| record.get("description"))),
     }
+}
+
+/// Longest dependent label shown, in bytes, before it is cut.
+const DEPENDENT_LABEL_BYTES: usize = 256;
+/// Marks a dependent label cut to its display bound.
+const TRUNCATION_MARKER: &str = "...[truncated]";
+
+/// A dependent's id or name, cut at a character boundary with a visible
+/// marker when it is longer than the display bound, so a long label still
+/// identifies the record instead of disappearing.
+fn dependent_label(text: &str) -> String {
+    if text.len() <= DEPENDENT_LABEL_BYTES {
+        return text.to_owned();
+    }
+    let mut end = DEPENDENT_LABEL_BYTES - TRUNCATION_MARKER.len();
+    while !text.is_char_boundary(end) {
+        end -= 1;
+    }
+    format!("{}{TRUNCATION_MARKER}", &text[..end])
 }
 
 /// Warnings for a delete: the traffic it stops, and the records the
@@ -1802,8 +1822,8 @@ impl UnifiMcp {
                                 .is_some_and(|name| route.interface.as_deref() == Some(name))
                     })
                     .map(|route| DependentRecord {
-                        name: route.description.filter(|text| text.len() <= 256),
-                        id: Some(route.id).filter(|id| id.len() <= 256),
+                        name: route.description.as_deref().map(dependent_label),
+                        id: Some(dependent_label(&route.id)),
                     })
                     .collect(),
             ),
@@ -2207,6 +2227,28 @@ mod tests {
         assert_eq!(
             generate_key_pair().private_key.len(),
             super::GENERATED_KEY_LENGTH
+        );
+    }
+
+    #[test]
+    fn a_long_dependent_label_is_cut_with_a_visible_marker() {
+        assert_eq!(super::dependent_label("short"), "short");
+        let long = "é".repeat(200);
+        let cut = super::dependent_label(&long);
+        assert!(cut.len() <= super::DEPENDENT_LABEL_BYTES, "{}", cut.len());
+        assert!(cut.ends_with(super::TRUNCATION_MARKER), "{cut}");
+        assert!(cut.starts_with("éé"));
+        let record =
+            super::dependent_record(&json!({"id": "x".repeat(300), "name": "y".repeat(300)}));
+        assert!(
+            record
+                .id
+                .is_some_and(|id| id.ends_with(super::TRUNCATION_MARKER))
+        );
+        assert!(
+            record
+                .name
+                .is_some_and(|name| name.ends_with(super::TRUNCATION_MARKER))
         );
     }
 

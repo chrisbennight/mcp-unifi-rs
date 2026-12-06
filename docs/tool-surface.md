@@ -1140,8 +1140,9 @@ purpose. A preview writes nothing and returns the complete `record`, its
 `origin` and `controllerGenerated` as for an update, and `dependents`: records
 that reference it, which the controller may leave behind after the deletion.
 Each kind of dependent reports `complete`, `matchCount`, up to 50 `matches`
-(`id` and `name`), and `incompleteReason` when the search could not cover
-every record:
+(`id` and `name`, each cut to 256 bytes with a visible `...[truncated]` marker
+when longer), and `incompleteReason` when the search could not cover every
+record:
 
 - `wireguardPeers`: the peers of a WireGuard server, read from
   `/v2/api/site/{site}/wireguard/{id}/users`. Absent for other kinds of VPN. A
