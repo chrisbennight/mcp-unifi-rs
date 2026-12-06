@@ -1494,8 +1494,9 @@ impl UnifiMcp {
                 output.write_outcome_unknown = Some(unknown);
                 if unknown {
                     output.warnings.push(format!(
-                        "the create may have taken effect{lookup_first}; if it did, the record \
-                         holds the key in generatedKey"
+                        "the create may have taken effect{lookup_first}; if it did, the request \
+                         carried the key in generatedKey, so read the record to see which key the \
+                         controller stored before configuring a peer with it"
                     ));
                 }
                 return vpn_result(output, true);
@@ -1884,6 +1885,9 @@ impl UnifiMcp {
         };
         let mut matches = Vec::new();
         let mut offset: u64 = 0;
+        // Offset paging over a list that changes between pages can skip a
+        // record, so a total that moves during the search makes it incomplete.
+        let mut first_total: Option<u64> = None;
         loop {
             let remaining = DEPENDENT_SCAN_CEILING.saturating_sub(offset);
             if remaining == 0 {
@@ -1917,6 +1921,17 @@ impl UnifiMcp {
             };
             if let Some(problem) = page_problem(&page, offset, label) {
                 return DependentScan::incomplete(matches, problem);
+            }
+            let total = *first_total.get_or_insert(page.total_count);
+            if page.total_count != total {
+                return DependentScan::incomplete(
+                    matches,
+                    format!(
+                        "the official {label} list changed from {total} to {} records during the \
+                         search, so a record may have been skipped",
+                        page.total_count
+                    ),
+                );
             }
             let fetched = (page.data.len() as u64).min(remaining.min(ORIGIN_PAGE_ROWS));
             matches.extend(

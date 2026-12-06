@@ -1153,7 +1153,8 @@ record:
   other than an `id`, `name`, or `description` property,
   searching at most 1000 records of each. A page whose reported counts
   disagree with the records it carries, or that carries a value that is not a
-  record, stops the search as incomplete. A record without `external_id`, such
+  record, stops the search as incomplete, and so does a total that changes
+  between pages, because a record may have shifted past the search. A record without `external_id`, such
   as a VPN client, cannot be matched, and a console on the classic firewall
   answers the read with an error; both are reported as incomplete.
 - `trafficRoutes`: legacy traffic routes whose `network_id` is the record's id

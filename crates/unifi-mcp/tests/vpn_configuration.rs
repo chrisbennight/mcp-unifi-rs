@@ -2429,3 +2429,44 @@ async fn a_route_naming_an_interface_without_the_vpn_interface_name_leaves_the_s
         "{routes}"
     );
 }
+
+#[tokio::test]
+async fn a_firewall_list_that_changes_during_the_search_leaves_it_incomplete() {
+    let server = MockServer::start().await;
+    logged_in(&server).await;
+    let record = fixture("ipsec_with_profile");
+    let id = record["_id"].as_str().expect("id");
+    mount_record(&server, &record, &record).await;
+    mount_official(&server, "site-to-site-tunnels", &json!([])).await;
+    // The first page reports 2 records; by the second page one was removed.
+    Mock::given(method("GET"))
+        .and(path(format!("{PREFIX}/sites/{SITE_ID}/firewall/zones")))
+        .and(query_param("offset", "0"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(json!({
+            "offset": 0, "limit": 200, "count": 1, "totalCount": 2,
+            "data": [{"id": "z-internal", "name": "Internal", "networkIds": []}]
+        })))
+        .mount(&server)
+        .await;
+    Mock::given(method("GET"))
+        .and(path(format!("{PREFIX}/sites/{SITE_ID}/firewall/zones")))
+        .and(query_param("offset", "1"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(json!({
+            "offset": 1, "limit": 200, "count": 0, "totalCount": 1, "data": []
+        })))
+        .mount(&server)
+        .await;
+    mount_firewall(&server, "policies", &json!([])).await;
+    mount_traffic_routes(&server, &json!([])).await;
+
+    let output = call(&server, &json!({"operation": "delete", "id": id})).await;
+
+    let zones = &output["dependents"]["firewallZones"];
+    assert_eq!(zones["complete"], false, "{output}");
+    assert!(
+        zones["incompleteReason"]
+            .to_string()
+            .contains("changed from 2 to 1"),
+        "{zones}"
+    );
+}
