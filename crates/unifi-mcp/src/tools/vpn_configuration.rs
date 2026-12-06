@@ -1715,14 +1715,22 @@ impl UnifiMcp {
         record: &VpnNetworkRecord,
         budget: std::time::Duration,
     ) -> VpnDependents {
-        let wireguard = record.vpn_type.as_deref() == Some("wireguard-server");
         let deadline = tokio::time::Instant::now() + budget;
         let (peers, zones, policies, routes) = tokio::join!(
             async {
-                if wireguard {
-                    Some(bounded_scan(budget, self.wireguard_peer_scan(&record.id)).await)
-                } else {
-                    None
+                match (record.purpose.as_deref(), record.vpn_type.as_deref()) {
+                    (_, Some("wireguard-server")) => {
+                        Some(bounded_scan(budget, self.wireguard_peer_scan(&record.id)).await)
+                    }
+                    // A remote-user VPN server whose kind cannot be read may
+                    // be a WireGuard server with peers, so the skipped search
+                    // is reported rather than left out.
+                    (Some("remote-user-vpn"), None) => Some(DependentScan::incomplete(
+                        Vec::new(),
+                        "the record has no readable vpn_type, so whether it has WireGuard \
+                         peers is unknown",
+                    )),
+                    _ => None,
                 }
             },
             self.official_reference_scan(

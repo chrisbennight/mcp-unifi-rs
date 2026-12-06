@@ -1145,7 +1145,8 @@ every record:
 
 - `wireguardPeers`: the peers of a WireGuard server, read from
   `/v2/api/site/{site}/wireguard/{id}/users`. Absent for other kinds of VPN. A
-  list holding a value that is not a record is reported as incomplete.
+  list holding a value that is not a record, or a remote-user VPN server whose
+  `vpn_type` cannot be read, is reported as incomplete.
 - `firewallZones` and `firewallPolicies`: official zone-based firewall records
   that name the VPN's official id (its `external_id`) anywhere in the record
   other than an `id`, `name`, or `description` property,

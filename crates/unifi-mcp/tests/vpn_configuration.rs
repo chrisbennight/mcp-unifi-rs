@@ -2375,3 +2375,27 @@ async fn a_record_that_stops_being_a_vpn_during_the_origin_lookup_is_not_deleted
         error.message
     );
 }
+
+#[tokio::test]
+async fn a_server_without_a_readable_vpn_type_reports_the_peer_search_as_incomplete() {
+    let server = MockServer::start().await;
+    logged_in(&server).await;
+    let mut record = fixture("wireguard_server");
+    record.as_object_mut().expect("object").remove("vpn_type");
+    let id = record["_id"].as_str().expect("id");
+    mount_record(&server, &record, &record).await;
+
+    let output = call(&server, &json!({"operation": "delete", "id": id})).await;
+
+    let peers = &output["dependents"]["wireguardPeers"];
+    assert_eq!(peers["complete"], false, "{output}");
+    assert!(
+        peers["incompleteReason"]
+            .to_string()
+            .contains("no readable vpn_type")
+    );
+    assert!(
+        output["warnings"].to_string().contains("WireGuard peers"),
+        "{output}"
+    );
+}
