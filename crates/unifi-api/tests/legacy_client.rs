@@ -2874,3 +2874,34 @@ async fn an_expired_session_on_the_wireguard_user_read_is_refreshed() {
         .expect("users after a refreshed session");
     assert_eq!(users.len(), 1);
 }
+
+#[tokio::test]
+async fn a_traffic_route_inventory_needs_an_explicit_data_list() {
+    for (body, expected) in [
+        (ok_envelope(&serde_json::json!([])), Ok(0)),
+        (
+            ok_envelope(&serde_json::json!([{"_id": "r1", "network_id": "n1"}])),
+            Ok(1),
+        ),
+        (
+            serde_json::json!({"meta": {"rc": "ok"}}),
+            Err("no data list"),
+        ),
+    ] {
+        let server = MockServer::start().await;
+        mount_login(&server).await;
+        Mock::given(method("GET"))
+            .and(path("/proxy/network/api/s/default/rest/trafficroute"))
+            .respond_with(ResponseTemplate::new(200).set_body_json(&body))
+            .mount(&server)
+            .await;
+        let result = client_for(&server).traffic_route_inventory("default").await;
+        match expected {
+            Ok(count) => assert_eq!(result.expect("routes").len(), count, "{body}"),
+            Err(text) => {
+                let error = result.expect_err("no inventory");
+                assert!(error.to_string().contains(text), "{error}");
+            }
+        }
+    }
+}

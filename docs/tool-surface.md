@@ -1098,8 +1098,11 @@ server without one, so for a new `wireguard-server` or `wireguard-client`:
   server generates an X25519 key
   pair from the operating system's secure random source and sends both
   `x_wireguard_private_key` and `wireguard_public_key`. The pair is generated
-  only when the create is confirmed and is returned once in `generatedKey`
-  (`privateKey` and `publicKey`); a later call generates a different pair.
+  only when the create is confirmed and is returned in that call's result in
+  `generatedKey` (`privateKey` and `publicKey`); the same private key also
+  appears in that result's `fields` entry and in `responseBody` when the
+  controller echoes it. A later call generates a different pair, and this
+  server keeps no copy.
 - When the caller names `x_wireguard_private_key` but not
   `wireguard_public_key`, the private key is sent unchanged and this server
   sends the public key derived from it. A private key that is not 32
@@ -1115,11 +1118,14 @@ A confirmed create is never retried after an ambiguous transport result. It
 returns the accepted `responseStatus` and `responseBody` and the new record's
 `id`, then reads the record back: each field sent is reported in `fields` as
 `persisted`, `dropped`, or `coerced`, and `verified` is true only when every
-one persisted. When the accepted response names no single new id, or the
+one persisted. `unexpectedChanges` lists every property the controller stored
+that was not sent, such as a default it filled in (`_id` and `site_id` are
+left out). When the accepted response names no single new id, or the
 readback fails, `readbackError` says so. If the write fails after a key was
 generated, the result is still returned, marked as an error, with
 `generatedKey`, `writeError`, and `writeOutcomeUnknown`: true when the reply was
-lost, unreadable, a server error status such as a proxy's 504, or did not
+lost, unreadable, any server error status such as a proxy's 504 (even with a
+controller rejection body), or did not
 arrive before the call's own deadline, so the record may exist; false when the
 controller refused the create. The create is given only the time the call has
 left, so a slow controller cannot outlast the call and lose the key. A failed create without a generated key returns the error; when its
@@ -1144,6 +1150,7 @@ every record:
   as a VPN client, cannot be matched, and a console on the classic firewall
   answers the read with an error; both are reported as incomplete.
 - `trafficRoutes`: legacy traffic routes whose `network_id` is the record's id.
+  A reply without a `data` list is reported as incomplete, not as no routes.
 
 The dependent search runs alongside the origin lookup and has at most three
 seconds; any part that does not finish is reported incomplete, and a firewall

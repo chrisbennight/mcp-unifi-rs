@@ -576,8 +576,10 @@ pub(super) struct VpnConfigureOutput {
     /// What the read-back found per field sent. Applied create or update only.
     #[serde(skip_serializing_if = "Option::is_none")]
     fields: Option<Vec<FieldOutcome>>,
-    /// Controller properties that moved without being requested. Applied
-    /// update only.
+    /// For an applied update, controller properties that moved without being
+    /// requested. For an applied create, properties the controller stored
+    /// that were not sent, such as defaults it filled in; `_id` and
+    /// `site_id` are left out.
     #[serde(skip_serializing_if = "Option::is_none")]
     unexpected_changes: Option<Vec<String>>,
     /// For an update, true when every requested field persisted and nothing
@@ -776,13 +778,20 @@ fn requested_fields(configuration: &VpnConfiguration) -> Result<Map<String, Valu
             _ => {}
         }
     }
-    if Value::Object(requested.clone()).to_string().len() > MAXIMUM_POLICY_REQUEST_BYTES {
+    check_request_size(&requested)?;
+    Ok(requested)
+}
+
+/// Refuse a request body larger than the 1 MiB bound. A create checks again
+/// after adding key fields, so the body actually sent stays within it.
+fn check_request_size(body: &Map<String, Value>) -> Result<(), McpError> {
+    if Value::Object(body.clone()).to_string().len() > MAXIMUM_POLICY_REQUEST_BYTES {
         return Err(McpError::invalid_params(
             "configuration exceeds the 1 MiB request bound",
             None,
         ));
     }
-    Ok(requested)
+    Ok(())
 }
 
 /// Fields the record holds that describe the same setting as a named field,
@@ -1002,14 +1011,19 @@ fn public_key_for(private_key: &str) -> Option<String> {
     Some(STANDARD.encode(PublicKey::from(&StaticSecret::from(bytes)).as_bytes()))
 }
 
-/// Whether a failed write may still have taken effect. A controller
-/// rejection, a client error status, a rate limit, or a local check means the
-/// controller did not apply it. A lost or unreadable reply, or a server error
-/// status such as a proxy's 504 that can follow a write that took effect,
-/// leaves the outcome unknown.
+/// Whether a failed write may still have taken effect. A client error
+/// status, a rate limit, a local check, or a controller rejection without a
+/// server error status means the controller did not apply it. A lost or
+/// unreadable reply, or any server error status such as a proxy's 504 that
+/// can follow a write that took effect, leaves the outcome unknown, even when
+/// its body is a rejection envelope.
 fn outcome_unknown(error: &ApiError) -> bool {
     match error {
-        ApiError::Status { status, .. } => *status >= 500,
+        ApiError::Status { status, .. }
+        | ApiError::Rejected {
+            status: Some(status),
+            ..
+        } => *status >= 500,
         ApiError::Config(_) | ApiError::Rejected { .. } | ApiError::RateLimited { .. } => false,
         _ => true,
     }
@@ -1304,6 +1318,7 @@ impl UnifiMcp {
                     .to_owned(),
             );
         }
+        check_request_size(&body)?;
         if !confirm {
             output.changes = Some(mutation::plan(&body, &Value::Object(Map::new())));
             return vpn_result(output, false);
@@ -1342,6 +1357,7 @@ impl UnifiMcp {
                     .to_owned(),
             );
         }
+        check_request_size(&body)?;
         // One POST; never resent, because a lost reply can hide a record that
         // now exists.
         let sent = tokio::time::timeout(
@@ -1414,6 +1430,18 @@ impl UnifiMcp {
             Ok(Ok(Some((record, _)))) => {
                 let after = Value::Object(record.fields.clone());
                 let fields = mutation::verify(&body, &Value::Object(Map::new()), &after);
+                // Every property the controller stored without being sent,
+                // such as a default it filled in, apart from its identity.
+                let mut unrequested: Vec<String> = record
+                    .fields
+                    .keys()
+                    .filter(|field| {
+                        !body.contains_key(*field) && !matches!(field.as_str(), "_id" | "site_id")
+                    })
+                    .cloned()
+                    .collect();
+                unrequested.sort();
+                output.unexpected_changes = Some(unrequested);
                 output.verified = Some(
                     fields
                         .iter()
@@ -1657,7 +1685,11 @@ impl UnifiMcp {
     }
 
     async fn traffic_route_scan(&self, network_id: &str) -> DependentScan {
-        match self.legacy().traffic_routes(self.legacy_site()).await {
+        match self
+            .legacy()
+            .traffic_route_inventory(self.legacy_site())
+            .await
+        {
             Ok(routes) => DependentScan::found(
                 routes
                     .into_iter()
@@ -1916,8 +1948,8 @@ mod tests {
     use serde_json::{Map, Value, json};
 
     use super::{
-        KeyPlan, VpnConfigureInput, generate_key_pair, key_plan, outcome_unknown, public_key_for,
-        references,
+        KeyPlan, VpnConfigureInput, check_request_size, generate_key_pair, key_plan,
+        outcome_unknown, public_key_for, references,
     };
     use base64::{Engine as _, engine::general_purpose::STANDARD};
 
@@ -2030,11 +2062,38 @@ mod tests {
         assert!(outcome_unknown(&ApiError::Transport(BoundedMessage::new(
             "reset"
         ))));
+        // A server error status stays unknown even with a rejection body.
+        assert!(outcome_unknown(&ApiError::Rejected {
+            status: Some(502),
+            code: BoundedMessage::new("api.err.Internal"),
+            message: BoundedMessage::new("{}"),
+        }));
         assert!(!outcome_unknown(&ApiError::Rejected {
             status: Some(400),
             code: BoundedMessage::new("api.err.InvalidPayload"),
             message: BoundedMessage::new("{}"),
         }));
+    }
+
+    #[test]
+    fn the_request_bound_covers_the_whole_body() {
+        let mut body = Map::new();
+        body.insert(
+            "x_ca_crt".to_owned(),
+            Value::String("c".repeat(super::MAXIMUM_POLICY_REQUEST_BYTES - 64)),
+        );
+        assert!(check_request_size(&body).is_ok());
+        // Key fields added after the caller's configuration push it over.
+        let pair = generate_key_pair();
+        body.insert(
+            "x_wireguard_private_key".to_owned(),
+            Value::String(pair.private_key),
+        );
+        body.insert(
+            "wireguard_public_key".to_owned(),
+            Value::String(pair.public_key),
+        );
+        assert!(check_request_size(&body).is_err());
     }
 
     #[test]

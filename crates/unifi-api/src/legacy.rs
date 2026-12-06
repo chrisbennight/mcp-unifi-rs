@@ -535,13 +535,7 @@ impl LegacyClient {
         if rows.is_empty() {
             // Only an explicit empty list says the record is gone; an
             // acknowledgement without a `data` list says nothing about it.
-            let listed =
-                serde_json::from_slice::<serde_json::Value>(&bytes).is_ok_and(|envelope| {
-                    envelope
-                        .get("data")
-                        .is_some_and(serde_json::Value::is_array)
-                });
-            if !listed {
+            if !lists_data(&bytes) {
                 return Err(crate::error::decode_failure(
                     &"network configuration response contains no data list",
                     &bytes,
@@ -1190,6 +1184,34 @@ impl LegacyClient {
             None,
         )
         .await
+    }
+
+    /// Every traffic route, refusing a reply that carries no `data` list, so
+    /// an acknowledgement without the inventory is never read as "no
+    /// routes". Use this when an empty answer is evidence of absence.
+    ///
+    /// # Errors
+    ///
+    /// Returns an [`ApiError`] when the session, request, or decoding fails,
+    /// including a decode error carrying the response when it has no `data`
+    /// list.
+    pub async fn traffic_route_inventory(&self, site: &str) -> Result<Vec<TrafficRoute>, ApiError> {
+        let (routes, bytes): (Vec<TrafficRoute>, Vec<u8>) = self
+            .request_with_reauth_with_bytes(
+                RequestClass::IdempotentRead,
+                Method::GET,
+                site,
+                &["rest", "trafficroute"],
+                None,
+            )
+            .await?;
+        if !lists_data(&bytes) {
+            return Err(crate::error::decode_failure(
+                &"traffic route response contains no data list",
+                &bytes,
+            ));
+        }
+        Ok(routes)
     }
 
     /// # Errors
@@ -2049,6 +2071,17 @@ fn legacy_record_envelope(bytes: &[u8]) -> Result<serde_json::Value, ApiError> {
         ));
     }
     Ok(envelope)
+}
+
+/// Whether a legacy envelope carries an explicit `data` list. The envelope
+/// decoder treats a missing list as empty, which is not evidence that the
+/// controller has no records.
+fn lists_data(bytes: &[u8]) -> bool {
+    serde_json::from_slice::<serde_json::Value>(bytes).is_ok_and(|envelope| {
+        envelope
+            .get("data")
+            .is_some_and(serde_json::Value::is_array)
+    })
 }
 
 /// The VPN projection and fingerprint of one `rest/networkconf` row, after

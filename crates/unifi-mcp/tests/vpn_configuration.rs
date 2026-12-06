@@ -1394,6 +1394,8 @@ async fn a_create_sends_only_named_fields_and_reports_persisted_dropped_and_coer
     assert_eq!(encryption["status"], "coerced");
     assert_eq!(encryption["observed"], "aes256");
     assert_eq!(output["verified"], false);
+    // The controller enabled the new tunnel on its own; that is reported.
+    assert_eq!(output["unexpectedChanges"], json!(["enabled"]), "{output}");
     assert!(output["readbackScope"].is_string());
     assert!(output.get("generatedKey").is_none(), "{output}");
     assert!(
@@ -2047,5 +2049,30 @@ async fn a_firewall_search_that_runs_out_of_time_keeps_the_matches_it_found() {
     assert!(
         zones["incompleteReason"].to_string().contains("timed out"),
         "{zones}"
+    );
+}
+
+#[tokio::test]
+async fn a_route_reply_without_an_inventory_leaves_the_route_search_incomplete() {
+    let server = MockServer::start().await;
+    logged_in(&server).await;
+    let record = fixture("wireguard_client");
+    let id = record["_id"].as_str().expect("id");
+    mount_record(&server, &record, &record).await;
+    Mock::given(method("GET"))
+        .and(path(format!("{LEGACY}/rest/trafficroute")))
+        .respond_with(ResponseTemplate::new(200).set_body_json(json!({"meta": {"rc": "ok"}})))
+        .mount(&server)
+        .await;
+
+    let output = call(&server, &json!({"operation": "delete", "id": id})).await;
+
+    let routes = &output["dependents"]["trafficRoutes"];
+    assert_eq!(routes["complete"], false, "{output}");
+    assert!(
+        routes["incompleteReason"]
+            .to_string()
+            .contains("no data list"),
+        "{routes}"
     );
 }
