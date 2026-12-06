@@ -1785,14 +1785,15 @@ async fn a_delete_preview_says_which_dependent_searches_are_incomplete() {
     assert!(warnings.contains("origin is unknown"), "{warnings}");
 }
 
-/// The record on its first read, then no row, as the controller answers for
-/// a deleted record.
+/// The record on the two reads before a confirmed delete (the scope check and
+/// the re-check after the origin lookup), then no row, as the controller
+/// answers for a deleted record.
 async fn mount_deleted(server: &MockServer, record: &Value) {
     let id = record["_id"].as_str().expect("id");
     Mock::given(method("GET"))
         .and(path(format!("{LEGACY}/rest/networkconf/{id}")))
         .respond_with(ResponseTemplate::new(200).set_body_json(ok_envelope(&json!([record]))))
-        .up_to_n_times(1)
+        .up_to_n_times(2)
         .mount(server)
         .await;
     Mock::given(method("GET"))
@@ -2086,7 +2087,7 @@ async fn a_session_expiry_on_the_delete_readback_does_not_confirm_the_deletion()
     Mock::given(method("GET"))
         .and(path(format!("{LEGACY}/rest/networkconf/{id}")))
         .respond_with(ResponseTemplate::new(200).set_body_json(ok_envelope(&json!([record]))))
-        .up_to_n_times(1)
+        .up_to_n_times(2)
         .mount(&server)
         .await;
     Mock::given(method("GET"))
@@ -2250,5 +2251,127 @@ async fn a_public_key_without_a_private_key_is_sent_as_named_with_a_warning() {
             .to_string()
             .contains("may refuse a WireGuard server without a private key"),
         "{output}"
+    );
+}
+
+#[tokio::test]
+async fn a_route_through_the_vpn_interface_is_a_dependent() {
+    let server = MockServer::start().await;
+    logged_in(&server).await;
+    // This tunnel's interface is vti64; the route names only the interface.
+    let record = fixture("older_generic_ipsec");
+    let id = record["_id"].as_str().expect("id");
+    assert_eq!(record["ifname"], "vti64");
+    mount_record(&server, &record, &record).await;
+    mount_traffic_routes(
+        &server,
+        &json!([
+            {"_id": "6750a1b2c3d4e5f600000b03", "description": "Via tunnel", "interface": "vti64"},
+            {"_id": "6750a1b2c3d4e5f600000b04", "description": "Via WAN", "interface": "eth8"}
+        ]),
+    )
+    .await;
+
+    let output = call(&server, &json!({"operation": "delete", "id": id})).await;
+
+    let routes = &output["dependents"]["trafficRoutes"];
+    assert_eq!(routes["matchCount"], 1, "{output}");
+    assert_eq!(routes["matches"][0]["name"], "Via tunnel");
+}
+
+#[tokio::test]
+async fn a_peer_list_with_a_value_that_is_not_a_record_is_incomplete() {
+    let server = MockServer::start().await;
+    logged_in(&server).await;
+    let record = fixture("wireguard_server");
+    let id = record["_id"].as_str().expect("id");
+    mount_record(&server, &record, &record).await;
+    Mock::given(method("GET"))
+        .and(path(format!(
+            "/proxy/network/v2/api/site/default/wireguard/{id}/users"
+        )))
+        .respond_with(ResponseTemplate::new(200).set_body_json(json!([
+            {"_id": "6750a1b2c3d4e5f600000a01", "name": "anne-phone"}, null
+        ])))
+        .mount(&server)
+        .await;
+
+    let output = call(&server, &json!({"operation": "delete", "id": id})).await;
+
+    let peers = &output["dependents"]["wireguardPeers"];
+    assert_eq!(peers["complete"], false, "{output}");
+    assert_eq!(peers["matchCount"], 1);
+    assert!(
+        peers["incompleteReason"]
+            .to_string()
+            .contains("not a record")
+    );
+}
+
+#[tokio::test]
+async fn a_404_on_the_delete_readback_does_not_confirm_the_deletion() {
+    let server = MockServer::start().await;
+    logged_in(&server).await;
+    let record = fixture("ipsec_with_profile");
+    let id = record["_id"].as_str().expect("id");
+    Mock::given(method("GET"))
+        .and(path(format!("{LEGACY}/rest/networkconf/{id}")))
+        .respond_with(ResponseTemplate::new(200).set_body_json(ok_envelope(&json!([record]))))
+        .up_to_n_times(2)
+        .mount(&server)
+        .await;
+    Mock::given(method("GET"))
+        .and(path(format!("{LEGACY}/rest/networkconf/{id}")))
+        .respond_with(ResponseTemplate::new(404).set_body_string("Not Found"))
+        .mount(&server)
+        .await;
+    mount_official(&server, "site-to-site-tunnels", &json!([])).await;
+    Mock::given(method("DELETE"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(ok_envelope(&json!([]))))
+        .expect(1)
+        .mount(&server)
+        .await;
+
+    let output = call(
+        &server,
+        &json!({"operation": "delete", "id": id, "confirm": true}),
+    )
+    .await;
+
+    assert_eq!(output["applied"], true, "{output}");
+    assert!(output.get("verifiedAbsent").is_none(), "{output}");
+    assert!(
+        output["readbackError"].to_string().contains("404"),
+        "{output}"
+    );
+}
+
+#[tokio::test]
+async fn a_record_that_stops_being_a_vpn_during_the_origin_lookup_is_not_deleted() {
+    let server = MockServer::start().await;
+    logged_in(&server).await;
+    let record = fixture("ipsec_with_profile");
+    let id = record["_id"].as_str().expect("id");
+    let mut lan = record.clone();
+    lan["purpose"] = json!("corporate");
+    mount_record(&server, &record, &lan).await;
+    mount_official(&server, "site-to-site-tunnels", &json!([])).await;
+    Mock::given(method("DELETE"))
+        .respond_with(ResponseTemplate::new(500))
+        .expect(0)
+        .mount(&server)
+        .await;
+
+    let error = handler_for(&server, Duration::from_secs(5))
+        .call(
+            &configure(&json!({"operation": "delete", "id": id, "confirm": true})),
+            None,
+        )
+        .await
+        .expect_err("purpose changed before the delete");
+    assert!(
+        error.message.contains("purpose corporate"),
+        "{}",
+        error.message
     );
 }

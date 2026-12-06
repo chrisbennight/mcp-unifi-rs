@@ -255,10 +255,11 @@ traffic routes itself. The controller may also refuse a deletion while other
 records refer to the VPN; the tool returns its complete error.
 
 Create and delete are covered by loopback tests built from synthetic records;
-whether the controller accepts each create body and confirms a deletion with an
-empty detail response or HTTP 404 has not been checked against a live
-controller. The readback reports what the controller stored or whether the
-record is gone, whichever it does.
+whether the controller accepts each create body, and whether it answers the
+read of a deleted record with an empty detail response, has not been checked
+against a live controller. The readback reports what the controller stored. A
+deletion counts as confirmed only on an empty detail response; any other
+answer, including HTTP 404, is reported without a verdict.
 
 Each update sends a partial `PUT rest/networkconf/{id}` body containing only the
 fields the caller named. Whether the controller accepts a partial body for VPN

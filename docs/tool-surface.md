@@ -1144,7 +1144,8 @@ Each kind of dependent reports `complete`, `matchCount`, up to 50 `matches`
 every record:
 
 - `wireguardPeers`: the peers of a WireGuard server, read from
-  `/v2/api/site/{site}/wireguard/{id}/users`. Absent for other kinds of VPN.
+  `/v2/api/site/{site}/wireguard/{id}/users`. Absent for other kinds of VPN. A
+  list holding a value that is not a record is reported as incomplete.
 - `firewallZones` and `firewallPolicies`: official zone-based firewall records
   that name the VPN's official id (its `external_id`) anywhere in the record
   other than an `id`, `name`, or `description` property,
@@ -1153,7 +1154,8 @@ every record:
   record, stops the search as incomplete. A record without `external_id`, such
   as a VPN client, cannot be matched, and a console on the classic firewall
   answers the read with an error; both are reported as incomplete.
-- `trafficRoutes`: legacy traffic routes whose `network_id` is the record's id.
+- `trafficRoutes`: legacy traffic routes whose `network_id` is the record's id
+  or whose `interface` is the record's `ifname`.
   A reply without a `data` list is reported as incomplete, not as no routes.
 
 The dependent search runs alongside the origin lookup and has at most three
@@ -1171,15 +1173,16 @@ record can be deleted, with the same warning as an update. None of these
 warnings blocks the deletion.
 
 A confirmed delete looks up the record's origin first, because the official
-record that shows it goes away with the VPN, then sends one
-`DELETE rest/networkconf/{id}`, never retried
+record that shows it goes away with the VPN, then reads the record again and
+re-checks its `purpose`, and sends one `DELETE rest/networkconf/{id}`, never retried
 after an ambiguous transport result; the error then says to read the record
 before trying again. A refusal returns the controller's complete error. After
 an accepted delete, the record is read back: `verifiedAbsent` is true when the
-controller returns no record (an empty `data` list or HTTP 404) and false when
-the record is still there. A session expiry, whatever its status, proves
-nothing and is reported in `readbackError`. A reply with no `data` list proves nothing and is
-reported in `readbackError`.
+controller answers with an empty `data` list and false when the record is
+still there. Any other answer proves nothing and is reported in
+`readbackError`: a reply with no `data` list, a session expiry, or an error
+status, including HTTP 404, which can come from session setup rather than the
+record read.
 
 #### Secrets and large results
 

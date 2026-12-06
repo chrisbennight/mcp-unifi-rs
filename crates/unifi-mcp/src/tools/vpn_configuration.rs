@@ -1664,8 +1664,12 @@ impl UnifiMcp {
         }
 
         // The official record that shows whether the controller generated
-        // this VPN disappears with it, so its origin is looked up first.
+        // this VPN disappears with it, so its origin is looked up first. That
+        // lookup can take seconds, so the record is read and its purpose
+        // checked again immediately before the deletion.
         self.attach_origin(&mut output, &record, &[], started).await;
+        let (record, _) = self.vpn_record(&id).await?;
+        output.describe(&record);
         let (status, body) = self
             .legacy()
             .delete_vpn_network(self.legacy_site(), &id)
@@ -1691,19 +1695,10 @@ impl UnifiMcp {
             )
             .await
             {
+                // Only an explicit empty record list proves the deletion. An
+                // error status, including a 404 that can come from session
+                // setup rather than the record read, is reported as is.
                 Ok(Ok(found)) => output.verified_absent = Some(found.is_none()),
-                // A controller that reports a missing record with HTTP 404
-                // confirms the deletion; the response is kept. A session
-                // expiry with that status says nothing about the record.
-                Ok(Err(
-                    error @ (ApiError::Status { status: 404, .. }
-                    | ApiError::Rejected {
-                        status: Some(404), ..
-                    }),
-                )) if !error.is_session_expiry() => {
-                    output.verified_absent = Some(true);
-                    output.readback_error = Some(error.to_string());
-                }
                 Ok(Err(error)) => output.readback_error = Some(error.to_string()),
                 Err(_) => output.readback_error = Some("VPN readback timed out".to_owned()),
             }
@@ -1742,7 +1737,7 @@ impl UnifiMcp {
                 "firewall policy",
                 deadline,
             ),
-            bounded_scan(budget, self.traffic_route_scan(&record.id)),
+            bounded_scan(budget, self.traffic_route_scan(record)),
         );
         VpnDependents {
             wireguard_peers: peers,
@@ -1758,7 +1753,17 @@ impl UnifiMcp {
             .wireguard_users(self.legacy_site(), server_id)
             .await
         {
-            Ok(peers) => DependentScan::found(peers.iter().map(dependent_record).collect()),
+            Ok(peers) if peers.iter().all(Value::is_object) => {
+                DependentScan::found(peers.iter().map(dependent_record).collect())
+            }
+            Ok(peers) => DependentScan::incomplete(
+                peers
+                    .iter()
+                    .filter(|peer| peer.is_object())
+                    .map(dependent_record)
+                    .collect(),
+                "the WireGuard peer list holds a value that is not a record",
+            ),
             Err(error) => DependentScan::incomplete(
                 Vec::new(),
                 format!("the WireGuard peer read failed: {error}"),
@@ -1766,7 +1771,15 @@ impl UnifiMcp {
         }
     }
 
-    async fn traffic_route_scan(&self, network_id: &str) -> DependentScan {
+    /// Traffic routes that send traffic through the VPN, named either by its
+    /// record id or by its interface (`ifname`).
+    async fn traffic_route_scan(&self, record: &VpnNetworkRecord) -> DependentScan {
+        let network_id = record.id.as_str();
+        let interface = record
+            .fields
+            .get("ifname")
+            .and_then(Value::as_str)
+            .filter(|name| !name.is_empty());
         match self
             .legacy()
             .traffic_route_inventory(self.legacy_site())
@@ -1775,7 +1788,11 @@ impl UnifiMcp {
             Ok(routes) => DependentScan::found(
                 routes
                     .into_iter()
-                    .filter(|route| route.network_id.as_deref() == Some(network_id))
+                    .filter(|route| {
+                        route.network_id.as_deref() == Some(network_id)
+                            || interface
+                                .is_some_and(|name| route.interface.as_deref() == Some(name))
+                    })
                     .map(|route| DependentRecord {
                         name: route.description.filter(|text| text.len() <= 256),
                         id: Some(route.id).filter(|id| id.len() <= 256),
