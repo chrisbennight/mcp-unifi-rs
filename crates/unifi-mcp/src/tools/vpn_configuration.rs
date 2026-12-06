@@ -1813,8 +1813,14 @@ impl UnifiMcp {
             .traffic_route_inventory(self.legacy_site())
             .await
         {
-            Ok(routes) => DependentScan::found(
-                routes
+            Ok(routes) => {
+                // Without the VPN's interface name, a route that names only
+                // an interface cannot be tied to this VPN or ruled out.
+                let undecidable = interface.is_none()
+                    && routes
+                        .iter()
+                        .any(|route| route.network_id.is_none() && route.interface.is_some());
+                let matches = routes
                     .into_iter()
                     .filter(|route| {
                         route.network_id.as_deref() == Some(network_id)
@@ -1825,8 +1831,17 @@ impl UnifiMcp {
                         name: route.description.as_deref().map(dependent_label),
                         id: Some(dependent_label(&route.id)),
                     })
-                    .collect(),
-            ),
+                    .collect();
+                if undecidable {
+                    DependentScan::incomplete(
+                        matches,
+                        "the record has no ifname, so routes that name only an interface \
+                         cannot be matched to it",
+                    )
+                } else {
+                    DependentScan::found(matches)
+                }
+            }
             Err(error) => DependentScan::incomplete(
                 Vec::new(),
                 format!("the traffic route read failed: {error}"),

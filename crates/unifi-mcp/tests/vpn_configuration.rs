@@ -2399,3 +2399,32 @@ async fn a_server_without_a_readable_vpn_type_reports_the_peer_search_as_incompl
         "{output}"
     );
 }
+
+#[tokio::test]
+async fn an_interface_only_route_without_the_vpn_interface_name_leaves_the_search_incomplete() {
+    let server = MockServer::start().await;
+    logged_in(&server).await;
+    // The WireGuard client fixture carries no ifname.
+    let record = fixture("wireguard_client");
+    let id = record["_id"].as_str().expect("id");
+    assert!(record.get("ifname").is_none());
+    mount_record(&server, &record, &record).await;
+    mount_traffic_routes(
+        &server,
+        &json!([
+            {"_id": "6750a1b2c3d4e5f600000b05", "description": "By id", "network_id": id},
+            {"_id": "6750a1b2c3d4e5f600000b06", "description": "By interface", "interface": "wgclt1"}
+        ]),
+    )
+    .await;
+
+    let output = call(&server, &json!({"operation": "delete", "id": id})).await;
+
+    let routes = &output["dependents"]["trafficRoutes"];
+    assert_eq!(routes["complete"], false, "{output}");
+    assert_eq!(routes["matchCount"], 1);
+    assert!(
+        routes["incompleteReason"].to_string().contains("no ifname"),
+        "{routes}"
+    );
+}
