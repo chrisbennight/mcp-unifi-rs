@@ -1124,8 +1124,8 @@ left out). When the accepted response names no single new id, or the
 readback fails, `readbackError` says so. If the write fails after a key was
 generated, the result is still returned, marked as an error, with
 `generatedKey`, `writeError`, and `writeOutcomeUnknown`: true when the reply was
-lost, unreadable, any server error status such as a proxy's 504 (even with a
-controller rejection body), or did not
+lost, unreadable, a session expiry, any server error status such as a proxy's
+504 (even with a controller rejection body), or did not
 arrive before the call's own deadline, so the record may exist; false when the
 controller refused the create. The create is given only the time the call has
 left, so a slow controller cannot outlast the call and lose the key. A failed create without a generated key returns the error; when its
@@ -1146,7 +1146,8 @@ every record:
   `/v2/api/site/{site}/wireguard/{id}/users`. Absent for other kinds of VPN.
 - `firewallZones` and `firewallPolicies`: official zone-based firewall records
   that name the VPN's official id (its `external_id`) anywhere in the record,
-  searching at most 1000 records of each. A record without `external_id`, such
+  searching at most 1000 records of each. A page whose reported counts
+  disagree with the records it carries stops the search as incomplete. A record without `external_id`, such
   as a VPN client, cannot be matched, and a console on the classic firewall
   answers the read with an error; both are reported as incomplete.
 - `trafficRoutes`: legacy traffic routes whose `network_id` is the record's id.
@@ -1171,7 +1172,8 @@ after an ambiguous transport result; the error then says to read the record
 before trying again. A refusal returns the controller's complete error. After
 an accepted delete, the record is read back: `verifiedAbsent` is true when the
 controller returns no record (an empty `data` list or HTTP 404) and false when
-the record is still there. A reply with no `data` list proves nothing and is
+the record is still there. A session expiry, whatever its status, proves
+nothing and is reported in `readbackError`. A reply with no `data` list proves nothing and is
 reported in `readbackError`.
 
 #### Secrets and large results

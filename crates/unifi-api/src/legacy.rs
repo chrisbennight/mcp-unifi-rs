@@ -2265,6 +2265,16 @@ fn header_value(response: &Response, name: &str) -> Option<String> {
         .map(str::to_owned)
 }
 
+impl ApiError {
+    /// Whether the controller reported an expired or missing session. On a
+    /// write this proves nothing about whether the write took effect, and on
+    /// a read it proves nothing about the record.
+    #[must_use]
+    pub fn is_session_expiry(&self) -> bool {
+        is_login_required(self)
+    }
+}
+
 fn is_login_required(error: &ApiError) -> bool {
     matches!(error, ApiError::Rejected { code, .. } if code.as_str() == LOGIN_REQUIRED_CODE)
         || matches!(error, ApiError::Status { status: 401, .. })

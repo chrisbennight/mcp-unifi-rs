@@ -2076,3 +2076,80 @@ async fn a_route_reply_without_an_inventory_leaves_the_route_search_incomplete()
         "{routes}"
     );
 }
+
+#[tokio::test]
+async fn a_session_expiry_on_the_delete_readback_does_not_confirm_the_deletion() {
+    let server = MockServer::start().await;
+    logged_in(&server).await;
+    let record = fixture("ipsec_with_profile");
+    let id = record["_id"].as_str().expect("id");
+    Mock::given(method("GET"))
+        .and(path(format!("{LEGACY}/rest/networkconf/{id}")))
+        .respond_with(ResponseTemplate::new(200).set_body_json(ok_envelope(&json!([record]))))
+        .up_to_n_times(1)
+        .mount(&server)
+        .await;
+    Mock::given(method("GET"))
+        .and(path(format!("{LEGACY}/rest/networkconf/{id}")))
+        .respond_with(ResponseTemplate::new(404).set_body_json(json!({
+            "meta": {"rc": "error", "msg": "api.err.LoginRequired"}, "data": []
+        })))
+        .mount(&server)
+        .await;
+    mount_official(&server, "site-to-site-tunnels", &json!([])).await;
+    Mock::given(method("DELETE"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(ok_envelope(&json!([]))))
+        .expect(1)
+        .mount(&server)
+        .await;
+
+    let output = call(
+        &server,
+        &json!({"operation": "delete", "id": id, "confirm": true}),
+    )
+    .await;
+
+    assert_eq!(output["applied"], true, "{output}");
+    assert!(output.get("verifiedAbsent").is_none(), "{output}");
+    assert!(
+        output["readbackError"]
+            .to_string()
+            .contains("LoginRequired"),
+        "{output}"
+    );
+}
+
+#[tokio::test]
+async fn a_firewall_page_whose_counts_disagree_leaves_the_search_incomplete() {
+    let server = MockServer::start().await;
+    logged_in(&server).await;
+    let record = fixture("ipsec_with_profile");
+    let id = record["_id"].as_str().expect("id");
+    mount_record(&server, &record, &record).await;
+    mount_official(&server, "site-to-site-tunnels", &json!([])).await;
+    Mock::given(method("GET"))
+        .and(path(format!("{PREFIX}/sites/{SITE_ID}/firewall/zones")))
+        .respond_with(ResponseTemplate::new(200).set_body_json(json!({
+            "offset": 0, "limit": 200, "count": 3, "totalCount": 0, "data": []
+        })))
+        .mount(&server)
+        .await;
+    mount_firewall(&server, "policies", &json!([])).await;
+    mount_traffic_routes(&server, &json!([])).await;
+
+    let output = call(&server, &json!({"operation": "delete", "id": id})).await;
+
+    let zones = &output["dependents"]["firewallZones"];
+    assert_eq!(zones["complete"], false, "{output}");
+    assert!(
+        zones["incompleteReason"].to_string().contains("carries 0"),
+        "{zones}"
+    );
+    assert_eq!(output["dependents"]["firewallPolicies"]["complete"], true);
+    assert!(
+        output["warnings"]
+            .to_string()
+            .contains("may leave them behind after the deletion, so check them"),
+        "{output}"
+    );
+}

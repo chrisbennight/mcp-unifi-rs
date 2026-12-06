@@ -86,6 +86,9 @@ const DEPENDENT_DISPLAY_LIMIT: usize = 50;
 /// reported incomplete.
 const DEPENDENT_LOOKUP_BUDGET: std::time::Duration = std::time::Duration::from_secs(3);
 
+/// Length of a base64-encoded 32-byte `WireGuard` key.
+const GENERATED_KEY_LENGTH: usize = 44;
+
 /// `vpn_type` values whose records hold a `WireGuard` key pair of their own.
 const WIREGUARD_TYPES: &[&str] = &["wireguard-server", "wireguard-client"];
 
@@ -782,6 +785,23 @@ fn requested_fields(configuration: &VpnConfiguration) -> Result<Map<String, Valu
     Ok(requested)
 }
 
+/// Refuse a create whose body, with any key fields it will still gain, would
+/// exceed the bound, so a body that previews within it is also sent within
+/// it.
+fn check_create_size(body: &Map<String, Value>, plan: KeyPlan) -> Result<(), McpError> {
+    if plan != KeyPlan::Generate {
+        return check_request_size(body);
+    }
+    let mut sized = body.clone();
+    for field in ["x_wireguard_private_key", "wireguard_public_key"] {
+        sized.insert(
+            field.to_owned(),
+            Value::String("A".repeat(GENERATED_KEY_LENGTH)),
+        );
+    }
+    check_request_size(&sized)
+}
+
 /// Refuse a request body larger than the 1 MiB bound. A create checks again
 /// after adding key fields, so the body actually sent stays within it.
 fn check_request_size(body: &Map<String, Value>) -> Result<(), McpError> {
@@ -1014,10 +1034,14 @@ fn public_key_for(private_key: &str) -> Option<String> {
 /// Whether a failed write may still have taken effect. A client error
 /// status, a rate limit, a local check, or a controller rejection without a
 /// server error status means the controller did not apply it. A lost or
-/// unreadable reply, or any server error status such as a proxy's 504 that
-/// can follow a write that took effect, leaves the outcome unknown, even when
-/// its body is a rejection envelope.
+/// unreadable reply, a session expiry, or any server error status such as a
+/// proxy's 504 that can follow a write that took effect, leaves the outcome
+/// unknown, even when its body is a rejection envelope.
 fn outcome_unknown(error: &ApiError) -> bool {
+    // A session expiry is never replayed and says nothing about the write.
+    if error.is_session_expiry() {
+        return true;
+    }
     match error {
         ApiError::Status { status, .. }
         | ApiError::Rejected {
@@ -1095,7 +1119,8 @@ fn delete_warnings(record: &VpnNetworkRecord, dependents: Option<&VpnDependents>
     if !incomplete.is_empty() {
         warnings.push(format!(
             "the search for records that reference this VPN is incomplete for {}; more may \
-             exist than are listed",
+             exist than are listed, and the controller may leave them behind after the \
+             deletion, so check them before deleting",
             incomplete.join(", ")
         ));
     }
@@ -1318,7 +1343,7 @@ impl UnifiMcp {
                     .to_owned(),
             );
         }
-        check_request_size(&body)?;
+        check_create_size(&body, plan)?;
         if !confirm {
             output.changes = Some(mutation::plan(&body, &Value::Object(Map::new())));
             return vpn_result(output, false);
@@ -1611,13 +1636,14 @@ impl UnifiMcp {
             {
                 Ok(Ok(found)) => output.verified_absent = Some(found.is_none()),
                 // A controller that reports a missing record with HTTP 404
-                // confirms the deletion; the response is kept.
+                // confirms the deletion; the response is kept. A session
+                // expiry with that status says nothing about the record.
                 Ok(Err(
                     error @ (ApiError::Status { status: 404, .. }
                     | ApiError::Rejected {
                         status: Some(404), ..
                     }),
-                )) => {
+                )) if !error.is_session_expiry() => {
                     output.verified_absent = Some(true);
                     output.readback_error = Some(error.to_string());
                 }
@@ -1779,6 +1805,19 @@ impl UnifiMcp {
                         "the official {label} list answered a request at offset {offset} with \
                          offset {}; the search stopped after {offset} records",
                         page.offset
+                    ),
+                );
+            }
+            // A page whose own counts disagree with what it carries cannot
+            // show the search covered every record.
+            let carried = page.data.len() as u64;
+            if page.count != carried || offset.saturating_add(carried) > page.total_count {
+                return DependentScan::incomplete(
+                    matches,
+                    format!(
+                        "the official {label} list sent a page at offset {offset} that reports \
+                         {} records of {} but carries {carried}; the search stopped there",
+                        page.count, page.total_count
                     ),
                 );
             }
@@ -1948,8 +1987,8 @@ mod tests {
     use serde_json::{Map, Value, json};
 
     use super::{
-        KeyPlan, VpnConfigureInput, check_request_size, generate_key_pair, key_plan,
-        outcome_unknown, public_key_for, references,
+        KeyPlan, VpnConfigureInput, check_create_size, check_request_size, generate_key_pair,
+        key_plan, outcome_unknown, public_key_for, references,
     };
     use base64::{Engine as _, engine::general_purpose::STANDARD};
 
@@ -2062,6 +2101,13 @@ mod tests {
         assert!(outcome_unknown(&ApiError::Transport(BoundedMessage::new(
             "reset"
         ))));
+        // A session expiry on a write proves nothing, whatever its status.
+        assert!(outcome_unknown(&ApiError::Rejected {
+            status: Some(200),
+            code: BoundedMessage::new("api.err.LoginRequired"),
+            message: BoundedMessage::new("{}"),
+        }));
+        assert!(outcome_unknown(&status(401)));
         // A server error status stays unknown even with a rejection body.
         assert!(outcome_unknown(&ApiError::Rejected {
             status: Some(502),
@@ -2083,6 +2129,9 @@ mod tests {
             Value::String("c".repeat(super::MAXIMUM_POLICY_REQUEST_BYTES - 64)),
         );
         assert!(check_request_size(&body).is_ok());
+        // A preview counts the key fields a confirmed create will add.
+        assert!(check_create_size(&body, KeyPlan::None).is_ok());
+        assert!(check_create_size(&body, KeyPlan::Generate).is_err());
         // Key fields added after the caller's configuration push it over.
         let pair = generate_key_pair();
         body.insert(
@@ -2094,6 +2143,10 @@ mod tests {
             Value::String(pair.public_key),
         );
         assert!(check_request_size(&body).is_err());
+        assert_eq!(
+            generate_key_pair().private_key.len(),
+            super::GENERATED_KEY_LENGTH
+        );
     }
 
     #[test]
