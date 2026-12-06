@@ -34,3 +34,12 @@ issue 91. That published record holds the generic encryption and hash fields
 with no IKE or ESP encryption or hash, but it does hold `ipsec_ike_dh_group`
 and `ipsec_esp_dh_group`, so the fixture keeps them. Tests that need a record
 with only generic IPsec fields remove every IKE and ESP field from it.
+
+The `wireguard_client` record is a WireGuard VPN client with every address
+and key replaced. Its fields follow two public sources: the
+[published create request](https://gist.github.com/gtrabanco/69413fbcd04d8c952f6ffb3d83fa747c)
+for a WireGuard client in `manual` mode, and the controller's own field
+definitions as published in
+[go-unifi](https://github.com/ubiquiti-community/go-unifi/blob/main/unifi/network.generated.go).
+It has no `external_id`, matching the official API, which lists no VPN
+clients. No fixture depends on a record captured from a live controller.

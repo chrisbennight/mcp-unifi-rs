@@ -70,9 +70,11 @@ with complete accepted responses and bounded observation.
 including security, private keys, RADIUS, filtering, schedules, and radio
 settings. It retains accepted responses and bounded controller observation.
 
-`vpn.configure` updates one existing VPN record in `rest/networkconf` by
-sending only the named fields. It previews by default, refuses records that are
-not VPN records, and reads the record back to report each field.
+`vpn.configure` creates, updates, and deletes VPN records in
+`rest/networkconf`, sending only the named fields plus any WireGuard key it
+generates. It previews by default, refuses records that are not VPN records,
+shows the records that reference a VPN before it is deleted, and reads the
+record back to report each field or confirm the deletion.
 
 Mutations preview by default and execute when the caller confirms. Typed
 lifecycle tools group creation, update and deletion of related resources.

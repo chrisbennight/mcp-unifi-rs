@@ -15408,9 +15408,9 @@ mod tests {
         // carries a passphrase and the result reports configuration.
         ("wlans.update", true, true, true),
         ("wlans.configure", false, true, true),
-        // Applying the same VPN settings twice leaves the same state; the
-        // input can carry keys and the result returns the stored ones.
-        ("vpn.configure", true, true, true),
+        // Creating a VPN twice creates two records; the input can carry keys
+        // and the result returns the stored ones and any generated key.
+        ("vpn.configure", false, true, true),
         ("networks.configure", false, true, true),
         ("wifi.broadcasts.configure", false, true, true),
         // Disconnecting twice disconnects twice; no secret is involved.

@@ -2715,3 +2715,21 @@ async fn a_vpn_update_refuses_empty_and_identity_fields_without_a_request() {
             .is_empty()
     );
 }
+
+/// A reply without a record list must never be read as "the VPN was deleted".
+#[tokio::test]
+async fn a_vpn_lookup_without_a_data_list_is_not_an_absence() {
+    let server = MockServer::start().await;
+    mount_login(&server).await;
+    Mock::given(method("GET"))
+        .and(path("/proxy/network/api/s/default/rest/networkconf/vpn-1"))
+        .respond_with(
+            ResponseTemplate::new(200).set_body_json(serde_json::json!({"meta": {"rc": "ok"}})),
+        )
+        .mount(&server)
+        .await;
+    client_for(&server)
+        .vpn_network_lookup("default", "vpn-1")
+        .await
+        .expect_err("no evidence the record is gone");
+}
