@@ -227,14 +227,14 @@ impl UnifiMcp {
                 .collect();
             return Err(McpError::invalid_params(
                 format!(
-                    "devices.ports supports switches and gateways; this device reports type \"{shown}\""
+                    "devices_ports supports switches and gateways; this device reports type \"{shown}\""
                 ),
                 None,
             ));
         }
         if report.port_table.is_empty() {
             return Err(McpError::invalid_params(
-                "the device reports no port table; devices.ports supports switches and gateways",
+                "the device reports no port table; devices_ports supports switches and gateways",
                 None,
             ));
         }
@@ -485,7 +485,7 @@ mod tests {
     fn results_validate_against_the_published_output_schema() {
         let tool = TOOL_REGISTRY
             .iter()
-            .find(|spec| spec.name == "devices.ports")
+            .find(|spec| spec.name == "devices_ports")
             .expect("device ports tool is registered")
             .catalog_tool();
         let schema = Value::Object((*tool.output_schema.expect("output schema")).clone());

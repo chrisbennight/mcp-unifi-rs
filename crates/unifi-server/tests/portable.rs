@@ -414,14 +414,14 @@ async fn http_enforces_current_protocol_headers_versions_methods_and_body_limits
     let router = router(&settings, handler(&server, false));
     let call = message(
         "tools/call",
-        json!({"name":"clients.search", "arguments":{}}),
+        json!({"name":"clients_search", "arguments":{}}),
     );
     for (header, value) in [
         ("mcp-method", None),
         ("mcp-name", None),
         ("mcp-protocol-version", None),
         ("mcp-method", Some("tools/list")),
-        ("mcp-name", Some("devices.search")),
+        ("mcp-name", Some("devices_search")),
         ("mcp-protocol-version", Some("2025-11-25")),
     ] {
         let mut req = request(&call);
@@ -454,7 +454,7 @@ async fn http_enforces_current_protocol_headers_versions_methods_and_body_limits
     }
     let req = request(&message(
         "tools/call",
-        json!({"name":"clients.search", "arguments":{"query":"x".repeat(2000)}}),
+        json!({"name":"clients_search", "arguments":{"query":"x".repeat(2000)}}),
     ));
     assert_eq!(
         router.oneshot(req).await.unwrap().status(),

@@ -44,7 +44,7 @@ fn handler_for(server: &MockServer) -> UnifiMcp {
 
 fn control(arguments: &serde_json::Value) -> CallToolRequestParams {
     let mut params = CallToolRequestParams::default();
-    params.name = "clients.control".to_owned().into();
+    params.name = "clients_control".to_owned().into();
     params.arguments = Some(arguments.as_object().expect("object").clone());
     params
 }

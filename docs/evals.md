@@ -113,8 +113,8 @@ is not visible enough.
 **"What's plugged into the switch in the office?"**
 Expected: find the switch, inspect its port status and complete device record,
 and read complete client records for controller-reported switch and port
-references. `network.source.read` exposes original active-client fields;
-`network.inventory.list/detail` exposes official client and device records.
+references. `network_source_read` exposes original active-client fields;
+`network_inventory_list` and `network_inventory_detail` expose official client and device records.
 Follow every page needed to establish the mapping.
 Watches for: whether the agent distinguishes a reported attachment from a
 guess based on port speed or client name. Missing attachment fields leave the

@@ -176,7 +176,7 @@ async fn over_ceiling_port_and_radio_tables_are_reported_truncated() {
     let result = handler
         .call(
             &call(
-                "devices.status",
+                "devices_status",
                 &serde_json::json!({"device": "device-big"}),
             ),
             None,
@@ -279,7 +279,7 @@ async fn overview_counts_use_totals_beyond_the_page_size() {
     let handler = handler_for(&server);
 
     let mut params = CallToolRequestParams::default();
-    params.name = "network.overview".into();
+    params.name = "network_overview".into();
     let result = handler.call(&params, None).await.expect("overview");
     let output = result.structured_content.expect("structured");
     assert_eq!(output["recentEvents"]["total"], 5000);
@@ -316,7 +316,7 @@ async fn additional_system_log_pages_mark_client_context_as_truncated() {
 
     let result = handler
         .call(
-            &call("clients.context", &serde_json::json!({"client": "laptop"})),
+            &call("clients_context", &serde_json::json!({"client": "laptop"})),
             None,
         )
         .await
@@ -365,7 +365,7 @@ async fn client_context_marks_omitted_matches_even_when_the_scan_is_complete() {
         .await;
     let result = handler_for(&server)
         .call(
-            &call("clients.context", &serde_json::json!({"client": "laptop"})),
+            &call("clients_context", &serde_json::json!({"client": "laptop"})),
             None,
         )
         .await
@@ -421,7 +421,7 @@ async fn a_truncated_inventory_marks_the_ap_name_join() {
     let handler = handler_for(&server);
 
     let result = handler
-        .call(&call("clients.search", &serde_json::json!({})), None)
+        .call(&call("clients_search", &serde_json::json!({})), None)
         .await
         .expect("search");
     let output = result.structured_content.expect("structured");
@@ -438,7 +438,7 @@ async fn a_truncated_inventory_marks_the_ap_name_join() {
         .await;
     let result = handler
         .call(
-            &call("clients.context", &serde_json::json!({"client": "laptop"})),
+            &call("clients_context", &serde_json::json!({"client": "laptop"})),
             None,
         )
         .await

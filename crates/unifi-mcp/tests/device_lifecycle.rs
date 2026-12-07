@@ -81,7 +81,7 @@ async fn pending_devices_page_preserves_fields_and_continuation() {
         let result = handler
             .call(
                 &call(
-                    "devices.pending.list",
+                    "devices_pending_list",
                     json!({"offset": offset, "limit": 1, "filter": "state.eq('PENDING')"}),
                 ),
                 None,
@@ -113,7 +113,7 @@ async fn unavailable_pending_route_keeps_the_upstream_error() {
         .mount(&server)
         .await;
     let error = handler_for(&server, Duration::from_secs(5))
-        .call(&call("devices.pending.list", json!({})), None)
+        .call(&call("devices_pending_list", json!({})), None)
         .await
         .expect_err("unsupported route");
     assert!(error.message.contains("pending route unavailable"));
@@ -148,7 +148,7 @@ async fn adoption_previews_then_returns_complete_accepted_and_observed_records()
     let preview = handler
         .call(
             &call(
-                "devices.adopt",
+                "devices_adopt",
                 json!({"macAddress": MAC, "ignoreDeviceLimit": true}),
             ),
             None,
@@ -161,7 +161,7 @@ async fn adoption_previews_then_returns_complete_accepted_and_observed_records()
     let result = handler
         .call(
             &call(
-                "devices.adopt",
+                "devices_adopt",
                 json!({"macAddress": MAC, "ignoreDeviceLimit": true, "confirm": true}),
             ),
             None,
@@ -191,7 +191,7 @@ async fn adoption_rejection_and_ambiguous_transport_are_returned_without_retry()
     let error = handler_for(&rejected, Duration::from_secs(5))
         .call(
             &call(
-                "devices.adopt",
+                "devices_adopt",
                 json!({"macAddress": MAC, "ignoreDeviceLimit": false, "confirm": true}),
             ),
             None,
@@ -219,7 +219,7 @@ async fn adoption_rejection_and_ambiguous_transport_are_returned_without_retry()
     let error = handler_for(&slow, Duration::from_millis(100))
         .call(
             &call(
-                "devices.adopt",
+                "devices_adopt",
                 json!({"macAddress": MAC, "ignoreDeviceLimit": false, "confirm": true}),
             ),
             None,
@@ -252,7 +252,7 @@ async fn large_adoption_response_and_failed_readback_keep_controller_values() {
     let result = handler_for(&server, Duration::from_secs(5))
         .call(
             &call(
-                "devices.adopt",
+                "devices_adopt",
                 json!({"macAddress": MAC, "ignoreDeviceLimit": false, "confirm": true}),
             ),
             None,
@@ -302,7 +302,7 @@ async fn removal_returns_upstream_body_and_observed_absence() {
     let handler = handler_for(&server, Duration::from_secs(5));
     let preview = handler
         .call(
-            &call("devices.remove", json!({"deviceId": DEVICE_ID})),
+            &call("devices_remove", json!({"deviceId": DEVICE_ID})),
             None,
         )
         .await
@@ -319,7 +319,7 @@ async fn removal_returns_upstream_body_and_observed_absence() {
     let result = handler
         .call(
             &call(
-                "devices.remove",
+                "devices_remove",
                 json!({"deviceId": DEVICE_ID, "confirm": true}),
             ),
             None,
@@ -368,7 +368,7 @@ async fn removal_keeps_accepted_response_when_readback_fails() {
     let result = handler_for(&server, Duration::from_secs(5))
         .call(
             &call(
-                "devices.remove",
+                "devices_remove",
                 json!({"deviceId": DEVICE_ID, "confirm": true}),
             ),
             None,
@@ -404,7 +404,7 @@ async fn removal_rejection_and_ambiguous_transport_are_returned_without_retry() 
     let error = handler_for(&rejected, Duration::from_secs(5))
         .call(
             &call(
-                "devices.remove",
+                "devices_remove",
                 json!({"deviceId": DEVICE_ID, "confirm": true}),
             ),
             None,
@@ -434,7 +434,7 @@ async fn removal_rejection_and_ambiguous_transport_are_returned_without_retry() 
     let error = handler_for(&slow, Duration::from_millis(100))
         .call(
             &call(
-                "devices.remove",
+                "devices_remove",
                 json!({"deviceId": DEVICE_ID, "confirm": true}),
             ),
             None,

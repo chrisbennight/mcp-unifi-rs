@@ -114,7 +114,7 @@ accounting. No controller configuration was changed during discovery.
 
 ## Switch port diagnostics
 
-`devices.ports` reads one device's record from the legacy `stat/device/{mac}`
+`devices_ports` reads one device's record from the legacy `stat/device/{mac}`
 route. The official Integration API reports only each port's index, state,
 connector, and speed, so it cannot supply error counters, PoE power, or optical
 module readings. The field names (`port_table[].poe_power`,
@@ -161,7 +161,7 @@ forwarding. See the [tool reference](tool-surface.md) for the available actions.
 ## Network 10.6 system logs
 
 Network 10.6.106 returned HTTP 404 with `api.err.NotFound` for both
-`stat/alarm` and `stat/event` during the live checks. `network.overview` failed
+`stat/alarm` and `stat/event` during the live checks. `network_overview` failed
 at its alarm read even though version, login, health, and client reads worked.
 `list/alarm` was also rejected and is not a fallback.
 
@@ -179,11 +179,11 @@ other events remain visible without `clientMac`.
 provided the initial route and field reference; the installed controller's
 bounded responses were the compatibility evidence.
 
-This changes the tool contract: `network.overview` replaces `activeAlarms`
+This changes the tool contract: `network_overview` replaces `activeAlarms`
 and `activeAlarmsSaturated` with `recentEvents`, containing 24-hour totals
 and the counting window. High-severity history is not an outstanding alarm
 count. `events.search` replaces `kind` with optional `severity`; rows expose
-`category` and `severity` instead of `kind` and `subsystem`. `clients.context`
+`category` and `severity` instead of `kind` and `subsystem`. `clients_context`
 uses system logs for recent events. Retired routes are not retried.
 
 System-log failures identify the operation in the tool error. The API logger

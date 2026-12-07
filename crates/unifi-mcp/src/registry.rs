@@ -464,14 +464,14 @@ const fn read_spec(kind: ToolKind, name: &'static str, description: &'static str
 pub const TOOL_REGISTRY: &[ToolSpec] = &[
     read_spec(
         ToolKind::NetworkOverview,
-        "network.overview",
+        "network_overview",
         "One bounded controller snapshot: application version, per-subsystem \
          health, 24-hour system-log totals, and device and client totals. Cheap enough \
          for monitoring loops; never returns raw controller records.",
     ),
     read_spec(
         ToolKind::ClientsSearch,
-        "clients.search",
+        "clients_search",
         "Find currently connected clients by name, hostname, MAC, IP, SSID, \
          VLAN, or wired/wireless, with pagination and a concise or full \
          detail level. Returns semantic fields such as hostnames and access \
@@ -479,29 +479,29 @@ pub const TOOL_REGISTRY: &[ToolSpec] = &[
     ),
     read_spec(
         ToolKind::ClientsContext,
-        "clients.context",
+        "clients_context",
         "One connected client end to end: identity, connection and access \
          point, signal, addressing including fixed-IP, usage, and its recent \
          controller events, selected by MAC, name, or hostname.",
     ),
     read_spec(
         ToolKind::DevicesSearch,
-        "devices.search",
+        "devices_search",
         "Find adopted devices by name, model, MAC, or IP, optionally filtered \
          by state, with pagination. Returns the bounded inventory row per \
          device, never the raw controller record.",
     ),
     read_spec(
         ToolKind::DevicesStatus,
-        "devices.status",
+        "devices_status",
         "One device's bounded status: identity, state, firmware, uptime, CPU \
          and memory utilization, uplink rates, and summarized port and radio \
          tables, selected by id, MAC, or name. Per-port counters, PoE power, \
-         and optical module readings come from devices.ports.",
+         and optical module readings come from devices_ports.",
     ),
     read_spec(
         ToolKind::DevicesPorts,
-        "devices.ports",
+        "devices_ports",
         "One switch or gateway's per-port diagnostics, selected by id, MAC, or \
          name: link state and speed, error and drop counters, PoE watts, volts \
          and amps with the device's PoE budget and draw, and optical module \
@@ -513,7 +513,7 @@ pub const TOOL_REGISTRY: &[ToolSpec] = &[
     ),
     sensitive_read_spec(
         ToolKind::PendingDevicesList,
-        "devices.pending.list",
+        "devices_pending_list",
         "Page through complete controller records for devices pending adoption, with the documented filter query and a continuation offset.",
     ),
     sensitive_read_spec(
@@ -799,22 +799,22 @@ pub const TOOL_REGISTRY: &[ToolSpec] = &[
     ),
     sensitive_read_spec(
         ToolKind::NetworkSourceRead,
-        "network.source.read",
+        "network_source_read",
         "Page through complete legacy active clients, site health, network configuration, neighboring access points, or DPI counters with source, offset and limit. Returns every selected controller field and complete envelope metadata. Paging is local; each call fetches a new response. Large fields remain in labeled MCP content.",
     ),
     sensitive_read_spec(
         ToolKind::NetworkInventoryList,
-        "network.inventory.list",
+        "network_inventory_list",
         "Page through sites, connected clients, adopted devices, countries, DPI applications/categories, device tags, LAGs, MC-LAG domains, switch stacks, WAN interfaces, VPN servers, or site-to-site VPN tunnels. Returns complete controller records and original page metadata with a continuation offset. Supports documented list filters.",
     ),
     sensitive_read_spec(
         ToolKind::NetworkInventoryDetail,
-        "network.inventory.detail",
+        "network_inventory_detail",
         "Read complete Network application information with kind applicationInfo, or a connected client, adopted device, or latest device statistics record with kind client, device, or deviceStatistics and its official id. Returns all controller fields, including interfaces and unknown extensions; large records remain available in MCP content.",
     ),
     sensitive_read_spec(
         ToolKind::NetworkSwitchingDetail,
-        "network.switching.detail",
+        "network_switching_detail",
         "Read one complete LAG, MC-LAG domain, or switch stack record by its official id.",
     ),
     sensitive_read_spec(
@@ -973,7 +973,7 @@ pub const TOOL_REGISTRY: &[ToolSpec] = &[
     ),
     write_spec(
         ToolKind::ClientsControl,
-        "clients.control",
+        "clients_control",
         "Block, unblock, or disconnect one client by MAC address. Previews \
          the action and its consequences unless confirm is true; a confirmed \
          action returns the accepted controller response and reports whether \
@@ -984,7 +984,7 @@ pub const TOOL_REGISTRY: &[ToolSpec] = &[
     ),
     write_spec(
         ToolKind::DevicesControl,
-        "devices.control",
+        "devices_control",
         "Restart one adopted device, flash or stop its locate LED, or \
          power-cycle one of its switch ports. Previews the action and its \
          consequences unless confirm is true; a confirmed action returns the \
@@ -994,7 +994,7 @@ pub const TOOL_REGISTRY: &[ToolSpec] = &[
     ),
     write_spec(
         ToolKind::DevicesAdopt,
-        "devices.adopt",
+        "devices_adopt",
         "Preview or adopt a pending device by its MAC address, with the documented ignoreDeviceLimit choice. Return the complete accepted controller record and observable readback.",
         ToolBehavior::write(false)
             .input_sensitive()
@@ -1002,7 +1002,7 @@ pub const TOOL_REGISTRY: &[ToolSpec] = &[
     ),
     write_spec(
         ToolKind::DevicesRemove,
-        "devices.remove",
+        "devices_remove",
         "Preview or remove an adopted device by id. An online device is factory-reset. Return the accepted HTTP status and complete controller body, then report observed absence or readback failure.",
         ToolBehavior::write(false).result_sensitive(),
     ),

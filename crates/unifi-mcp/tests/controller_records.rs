@@ -61,7 +61,7 @@ fn cases() -> [(bool, &'static str, &'static str, Value); 3] {
         (
             false,
             "/proxy/network/integration/v1/info",
-            "network.inventory.detail",
+            "network_inventory_detail",
             json!({"kind":"applicationInfo"}),
         ),
         (
@@ -190,7 +190,7 @@ async fn inventory_detail_ids_match_the_selected_record_kind() {
         json!({"kind":"applicationInfo","id":"unexpected-id"}),
     ] {
         let error = client
-            .call(&call("network.inventory.detail", arguments), None)
+            .call(&call("network_inventory_detail", arguments), None)
             .await
             .expect_err("invalid record selector");
         assert_eq!(error.code, rmcp::model::ErrorCode::INVALID_PARAMS);

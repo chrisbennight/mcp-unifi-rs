@@ -1,4 +1,4 @@
-//! End-to-end fixture test for `network.overview`: real HTTP against one
+//! End-to-end fixture test for `network_overview`: real HTTP against one
 //! loopback fake serving both the Integration API and the legacy API, the
 //! way a `UniFi OS` console does.
 
@@ -167,7 +167,7 @@ fn handler_for(server: &MockServer) -> UnifiMcp {
 
 fn overview_params() -> CallToolRequestParams {
     let mut params = CallToolRequestParams::default();
-    params.name = "network.overview".into();
+    params.name = "network_overview".into();
     params
 }
 

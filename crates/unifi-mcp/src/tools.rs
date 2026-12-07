@@ -3658,7 +3658,7 @@ struct PortForwardsUpdateOutput {
 #[derive(Debug, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields, rename_all = "camelCase")]
 struct GuestsAuthorizeInput {
-    /// MAC address of the client, as `clients.search` reports it. This workflow
+    /// MAC address of the client, as `clients_search` reports it. This workflow
     /// resolves the corresponding Integration API client id before authorizing.
     client: String,
     time_limit_minutes: Option<u64>,
@@ -4209,7 +4209,7 @@ struct VouchersCreateOutput {
     warnings: Vec<String>,
 }
 
-/// What `devices.control` can do to one adopted device.
+/// What `devices_control` can do to one adopted device.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize, JsonSchema)]
 #[serde(rename_all = "camelCase")]
 enum DeviceControl {
@@ -4237,7 +4237,7 @@ impl DeviceControl {
 #[derive(Debug, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields, rename_all = "camelCase")]
 struct DevicesControlInput {
-    /// Device id, as `devices.search` reports it.
+    /// Device id, as `devices_search` reports it.
     device: String,
     action: DeviceControl,
     /// Switch port to power-cycle. Required by `portCycle` and rejected by
@@ -4282,7 +4282,7 @@ struct DevicesControlOutput {
     warnings: Vec<String>,
 }
 
-/// What `clients.control` can do to one client.
+/// What `clients_control` can do to one client.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize, JsonSchema)]
 #[serde(rename_all = "camelCase")]
 enum ClientControl {
@@ -4307,7 +4307,7 @@ impl ClientControl {
 #[derive(Debug, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields, rename_all = "camelCase")]
 struct ClientsControlInput {
-    /// MAC address of the client, as `clients.search` reports it. A name is
+    /// MAC address of the client, as `clients_search` reports it. A name is
     /// not accepted: a blocked client is absent from the connected list, so
     /// only the address identifies it in every state this tool handles.
     client: String,
@@ -5265,7 +5265,7 @@ impl UnifiMcp {
         let client = match matches.len() {
             0 => {
                 return Err(McpError::invalid_params(
-                    "no connected client matches the selector; use clients.search to \
+                    "no connected client matches the selector; use clients_search to \
                      list connected clients and select by MAC",
                     None,
                 ));
@@ -5624,9 +5624,9 @@ impl UnifiMcp {
                 return Err(McpError::invalid_params(
                     if inventory_truncated {
                         "no adopted device matches the selector within the scanned \
-                         inventory ceiling; use devices.search and select by id or MAC"
+                         inventory ceiling; use devices_search and select by id or MAC"
                     } else {
-                        "no adopted device matches the selector; use devices.search \
+                        "no adopted device matches the selector; use devices_search \
                          and select by id or MAC"
                     },
                     None,
@@ -9176,7 +9176,7 @@ impl UnifiMcp {
                          beyond it; nothing was authorized"
                     } else {
                         "no client with that address is known to the \
-                         controller; clients.search lists them"
+                         controller; clients_search lists them"
                     },
                     None,
                 )
@@ -9301,7 +9301,7 @@ impl UnifiMcp {
         if !is_client_address(&client) {
             return Err(McpError::invalid_params(
                 "client must be the unicast MAC address of one client, such \
-                 as aa:bb:cc:dd:ee:ff, as clients.search reports it; a group \
+                 as aa:bb:cc:dd:ee:ff, as clients_search reports it; a group \
                  or broadcast address names no client",
                 None,
             ));
@@ -12030,7 +12030,7 @@ fn validated_port(action: DeviceControl, port: Option<u32>) -> Result<Option<u32
     match (action, port) {
         (DeviceControl::PortCycle, Some(port)) => Ok(Some(port)),
         (DeviceControl::PortCycle, None) => Err(McpError::invalid_params(
-            "portCycle requires the port to cycle; devices.status lists a \
+            "portCycle requires the port to cycle; devices_status lists a \
              device's ports",
             None,
         )),
@@ -12108,7 +12108,7 @@ fn guest_client_address(raw: &str) -> Result<String, McpError> {
     let client = normalize_mac(raw);
     if !is_client_address(&client) {
         return Err(McpError::invalid_params(
-            "client must be the unicast MAC address of one client, such as aa:bb:cc:dd:ee:ff, as clients.search reports it",
+            "client must be the unicast MAC address of one client, such as aa:bb:cc:dd:ee:ff, as clients_search reports it",
             None,
         ));
     }
@@ -15181,7 +15181,7 @@ mod tests {
     #[test]
     fn unknown_argument_fields_are_rejected() {
         let mut params = CallToolRequestParams::default();
-        params.name = "network.overview".into();
+        params.name = "network_overview".into();
         params.arguments = Some(
             json!({"unexpected": true})
                 .as_object()
@@ -15190,7 +15190,7 @@ mod tests {
         );
         assert!(parse::<super::EmptyInput>(&params).is_err());
         let mut empty = CallToolRequestParams::default();
-        empty.name = "network.overview".into();
+        empty.name = "network_overview".into();
         assert!(parse::<super::EmptyInput>(&empty).is_ok());
     }
 
@@ -15414,11 +15414,11 @@ mod tests {
         ("networks.configure", false, true, true),
         ("wifi.broadcasts.configure", false, true, true),
         // Disconnecting twice disconnects twice; no secret is involved.
-        ("clients.control", false, false, true),
+        ("clients_control", false, false, true),
         // Each restart restarts; no secret is involved.
-        ("devices.control", false, false, true),
-        ("devices.adopt", false, true, true),
-        ("devices.remove", false, false, true),
+        ("devices_control", false, false, true),
+        ("devices_adopt", false, true, true),
+        ("devices_remove", false, false, true),
         ("acl.rules.configure", false, true, true),
         ("acl.rules.ordering.configure", true, true, true),
         ("firewall.policies.ordering.configure", true, true, true),
@@ -15484,7 +15484,7 @@ mod tests {
     fn a_catalog_description_names_the_selector_its_schema_accepts() {
         for (name, selector) in [
             ("guests.authorize", "MAC address"),
-            ("clients.control", "MAC address"),
+            ("clients_control", "MAC address"),
             ("wlans.update", "id"),
         ] {
             let spec = TOOL_REGISTRY

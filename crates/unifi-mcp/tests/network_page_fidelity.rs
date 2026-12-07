@@ -66,7 +66,7 @@ fn cases() -> [(String, &'static str, &'static str, Value); 3] {
     [
         (
             "pending-devices".to_owned(),
-            "devices.pending.list",
+            "devices_pending_list",
             "devices",
             json!({}),
         ),
