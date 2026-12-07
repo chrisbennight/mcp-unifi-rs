@@ -108,7 +108,7 @@ async fn native_inventory_pages_report_requested_and_effective_counts() {
                 input["limit"] = json!(limit);
             }
             let page = handler
-                .call(&call("network.inventory.list", input), None)
+                .call(&call("network_inventory_list", input), None)
                 .await
                 .unwrap()
                 .structured_content
@@ -127,7 +127,7 @@ async fn native_inventory_pages_report_requested_and_effective_counts() {
         assert!(
             handler
                 .call(
-                    &call("network.inventory.list", json!({"kind":kind,"limit":0})),
+                    &call("network_inventory_list", json!({"kind":kind,"limit":0})),
                     None
                 )
                 .await
@@ -187,7 +187,7 @@ async fn every_documented_inventory_route_returns_full_rows_and_a_continuation()
             args["filter"] = json!("name.eq('office')");
         }
         let result = handler
-            .call(&call("network.inventory.list", args), None)
+            .call(&call("network_inventory_list", args), None)
             .await
             .expect("inventory page")
             .structured_content
@@ -222,7 +222,7 @@ async fn filtered_dpi_catalogs_stop_on_empty_rows_despite_unfiltered_totals() {
         let output = handler_for(&server)
             .call(
                 &call(
-                    "network.inventory.list",
+                    "network_inventory_list",
                     json!({"kind":kind,"offset":1,"limit":1,"filter":"id.eq(42)"}),
                 ),
                 None,
@@ -275,7 +275,7 @@ async fn switching_details_preserve_controller_fields_and_upstream_errors() {
         let result = handler
             .call(
                 &call(
-                    "network.switching.detail",
+                    "network_switching_detail",
                     json!({"kind": kind, "id": format!("{kind}-1")}),
                 ),
                 None,
@@ -289,7 +289,7 @@ async fn switching_details_preserve_controller_fields_and_upstream_errors() {
     let error = handler
         .call(
             &call(
-                "network.switching.detail",
+                "network_switching_detail",
                 json!({"kind": "lag", "id": "missing"}),
             ),
             None,
@@ -324,7 +324,7 @@ async fn complete_client_device_and_statistics_details_use_fixed_routes() {
         };
         let output = handler_for(&server)
             .call(
-                &call("network.inventory.detail", json!({"kind":kind,"id":id})),
+                &call("network_inventory_detail", json!({"kind":kind,"id":id})),
                 None,
             )
             .await
@@ -354,7 +354,7 @@ async fn large_inventory_metadata_remains_complete_in_content() {
     let result = handler_for(&server)
         .call(
             &call(
-                "network.inventory.list",
+                "network_inventory_list",
                 json!({"kind":"clients","limit":1}),
             ),
             None,
@@ -386,7 +386,7 @@ async fn inventory_paging_accepts_an_empty_page_after_the_collection() {
     let output = handler_for(&server)
         .call(
             &call(
-                "network.inventory.list",
+                "network_inventory_list",
                 json!({"kind":"devices","offset":500_000}),
             ),
             None,
@@ -414,7 +414,7 @@ async fn inventory_detail_errors_and_large_records_remain_complete() {
     let result = handler_for(&server)
         .call(
             &call(
-                "network.inventory.detail",
+                "network_inventory_detail",
                 json!({"kind":"client","id":"client-1"}),
             ),
             None,
@@ -444,7 +444,7 @@ async fn inventory_detail_errors_and_large_records_remain_complete() {
     let error = handler_for(&server)
         .call(
             &call(
-                "network.inventory.detail",
+                "network_inventory_detail",
                 json!({"kind":"deviceStatistics","id":"device-1"}),
             ),
             None,
@@ -470,7 +470,7 @@ async fn contradictory_inventory_page_reports_the_complete_controller_response()
     let error = handler_for(&server)
         .call(
             &call(
-                "network.inventory.list",
+                "network_inventory_list",
                 json!({"kind": "countries", "limit": 1}),
             ),
             None,
@@ -492,7 +492,7 @@ async fn unsupported_inventory_is_an_upstream_error_not_an_empty_page() {
         .await;
     let error = handler_for(&server)
         .call(
-            &call("network.inventory.list", json!({"kind": "countries"})),
+            &call("network_inventory_list", json!({"kind": "countries"})),
             None,
         )
         .await
@@ -518,7 +518,7 @@ async fn large_switching_detail_retains_the_entire_record_in_content() {
     let result = handler_for(&server)
         .call(
             &call(
-                "network.switching.detail",
+                "network_switching_detail",
                 json!({"kind": "lag", "id": "large"}),
             ),
             None,

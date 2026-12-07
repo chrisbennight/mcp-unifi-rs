@@ -33,7 +33,7 @@ classified `low` risk. `cameras_streams_list`, `vouchers.search`, and
 credentials. Configuration, source and Protect records also carry sensitivity
 metadata in the executable registry. The gateway decides caller access.
 
-### `network.overview`
+### `network_overview`
 
 No parameters. One controller snapshot: application version, per-subsystem
 health, device and client totals, and `recentEvents` for the last 24 hours.
@@ -42,7 +42,7 @@ That summary gives `windowStart` and `windowEnd` in epoch milliseconds,
 system-log queries and their controller-reported totals. They describe recent
 history, not outstanding alarms; the queries are not an atomic snapshot.
 
-### `clients.search`
+### `clients_search`
 
 `query`, `ssid`, `vlan`, `connection`, `offset`, `limit`, `detail`.
 
@@ -59,7 +59,7 @@ stay missing: fields from different counter families are never combined.
 and `unavailable` means neither was supplied. These are connection counters,
 not verified WAN-only usage, rates, or totals over a shared time window.
 
-### `clients.context`
+### `clients_context`
 
 `client` — MAC, exact name, or exact hostname.
 
@@ -75,14 +75,14 @@ Recent events cover the last 24 hours: scan up to 200 site-wide system logs,
 then return up to 20 matching client events. `recentEventsTruncated` signals
 additional upstream rows or matching events beyond the output limit.
 
-### `devices.search`
+### `devices_search`
 
 `query`, `state`, `offset`, `limit`.
 
 Adopted devices by name, model, MAC, or IP, optionally filtered by state.
 Reports `inventoryTruncated` when the underlying scan hit its ceiling.
 
-### `devices.status`
+### `devices_status`
 
 `device` — id, MAC, or exact name.
 
@@ -91,9 +91,9 @@ rates, and summarized port and radio tables. If the optional statistics read
 fails, `statisticsError` carries the controller response while identity and
 interface state remain available.
 Per-port counters, PoE power, and optical module readings are not part of
-this view; use `devices.ports`.
+this view; use `devices_ports`.
 
-### `devices.ports`
+### `devices_ports`
 
 `device` — id, MAC, or exact name of one switch or gateway. Optional
 `onlyProblems` and `sfpOnly`.
@@ -141,7 +141,7 @@ withholds the record, which holds fields beyond the diagnostic schema. A reply
 too malformed to read as the controller's envelope is returned as the shared
 transport preserves failed responses.
 
-### `devices.pending.list`
+### `devices_pending_list`
 
 `offset`, `limit` (positive, default 50), and the official `filter` query page
 devices pending adoption across the controller. Each row retains every field
@@ -222,7 +222,7 @@ marked by `profilesInContent` and `pageMetadataInContent`.
 Contradictory page metadata returns the complete
 accepted controller response with a separate validation diagnostic.
 
-### `network.source.read`
+### `network_source_read`
 
 `source`, `offset`, `limit` (positive, default 50).
 
@@ -242,10 +242,10 @@ through them. Each call fetches a new response, so changing rows can affect
 later pages. Deep offsets return an empty page. The transport body bound fails
 explicitly instead of returning a partial response.
 
-### `network.inventory.list/detail` and `network.switching.detail`
+### `network_inventory_list`, `network_inventory_detail` and `network_switching_detail`
 
 These tools use the [official Network Integration API](https://developer.ui.com/network/v10.4.57/openapi.json).
-`network.inventory.list` accepts a `kind` of `countries`, `sites`, `clients`,
+`network_inventory_list` accepts a `kind` of `countries`, `sites`, `clients`,
 `devices`, `dpiApplications`, `dpiCategories`, `deviceTags`,
 `lags`, `mcLagDomains`, `switchStacks`, `wanInterfaces`, `vpnServers`, or
 `siteToSiteVpnTunnels`, plus `offset` and `limit` (positive, default 50).
@@ -262,12 +262,12 @@ Filtered DPI dictionaries continue according to returned rows and mark
 unfiltered catalog. A full final page can require one additional empty page;
 its absence of `nextOffset` ends the scan. Original totals remain available.
 
-`network.switching.detail` accepts `kind` (`lag`, `mcLagDomain`, or
+`network_switching_detail` accepts `kind` (`lag`, `mcLagDomain`, or
 `switchStack`) and the official `id`, returning the complete controller
 record. A large record is carried in MCP content and marked by
 `recordInContent`.
 
-`network.inventory.detail` accepts `kind` (`client`, `device`, or
+`network_inventory_detail` accepts `kind` (`client`, `device`, or
 `deviceStatistics`) and the official record `id`. It returns the complete
 connected client, adopted device, or latest device statistics record,
 including unknown fields and interface details. Large records remain in
@@ -320,7 +320,7 @@ request exposes actions, source and destination zones, traffic filters, protocol
 scope, connection states, IPsec matching, logging, and all four schedule modes.
 Protocol names use the documented lowercase values such as `tcp`, `icmp`, and
 `ipv6-frag`; the protocol preset is `TCP_UDP`. Region filters use country codes
-from `network.inventory.list` with `kind: "countries"`. Cross-field validation
+from `network_inventory_list` with `kind: "countries"`. Cross-field validation
 belongs to the controller.
 Complete accepted records and readback errors use the shared policy response
 contract. Read full records with `network.policy.list/detail` and
@@ -447,7 +447,7 @@ remain errors with their complete bodies. The gateway owns disclosure.
   controller response. Name enrichment covers the first 50 ranked rows in two
   bounded catalog requests. A larger ranking preserves those names and reports
   `namesStatus: "partial"` when additional names are missing; the complete DPI
-  dictionaries remain available through `network.inventory.list`.
+  dictionaries remain available through `network_inventory_list`.
 - `wanHourly` returns site WAN counters without client attribution. Missing
   counters remain unknown. Returned timestamps are restricted to the requested
   window; the bucket at `endMs` is excluded.
@@ -899,10 +899,10 @@ it.
 | `wlans.update` | yes | yes | yes |
 | `wlans.configure` | no | yes | yes |
 | `vpn.configure` | no | yes | yes |
-| `clients.control` | no | no | yes |
-| `devices.control` | no | no | yes |
-| `devices.adopt` | no | yes | yes |
-| `devices.remove` | no | no | yes |
+| `clients_control` | no | no | yes |
+| `devices_control` | no | no | yes |
+| `devices_adopt` | no | yes | yes |
+| `devices_remove` | no | no | yes |
 | `acl.rules.configure` | no | yes | yes |
 | `acl.rules.ordering.configure` | yes | yes | yes |
 | `firewall.policies.ordering.configure` | yes | yes | yes |
@@ -1299,24 +1299,24 @@ Two consequences a caller should know, and which the preview states:
 Use `firewall.policies.configure` to create or replace the full source,
 destination, protocol scope, actions, logging, and schedule.
 
-### Actions: `clients.control`, `devices.control`, `guests.authorize`, `guests.unauthorize`
+### Actions: `clients_control`, `devices_control`, `guests.authorize`, `guests.unauthorize`
 
-`clients.control` and `devices.control` read the controller afterwards and
+`clients_control` and `devices_control` read the controller afterwards and
 report what it showed, along with what that observation is worth.
 Guest actions read the Integration API client detail afterwards and report
 whether the observed access matches the action response. A detail response
 that fails identity or guest-state validation remains available in the error
 or `readbackError`, including fields outside the typed client view.
 
-- `clients.control` — `client` (MAC), `action: block | unblock | reconnect`
-- `devices.control` — `device`, `action: restart | locate | endLocate | portCycle`, `port`
+- `clients_control` — `client` (MAC), `action: block | unblock | reconnect`
+- `devices_control` — `device`, `action: restart | locate | endLocate | portCycle`, `port`
 - `guests.authorize` — `client` (MAC), optional time, data, and rate limits
 - `guests.unauthorize` — `client` (MAC)
 
 `guests.status` reads the current guest authorization, expiration, limits, and
 traffic usage for a connected client.
 
-`clients.control` takes a MAC rather than a name because a blocked client is
+`clients_control` takes a MAC rather than a name because a blocked client is
 absent from the connected list, so only the address identifies it in every state
 the tool handles. It reports whether the client was in the connected list before
 and after; a client that rejoins between the write and the check reads as
@@ -1325,7 +1325,7 @@ the accepted HTTP status and complete legacy controller envelope. A failed or
 stalled readback is reported alongside that acceptance. Large controller bodies
 and readback errors move to labeled MCP content with structured markers.
 
-`devices.control` requires `port` for `portCycle` and rejects it for every other
+`devices_control` requires `port` for `portCycle` and rejects it for every other
 action, so a port can never be sent with an action that would ignore it. A
 restart takes longer than the read, so the state afterwards usually still shows
 the prior value — it records what the controller showed, not that the action
@@ -1335,17 +1335,17 @@ Readback failures are reported
 alongside the accepted action, and long readbacks are bounded so they cannot
 erase it. Large bodies move to MCP content with explicit markers.
 
-### `devices.adopt` and `devices.remove`
+### `devices_adopt` and `devices_remove`
 
 These tools use the [official Network device API](https://developer.ui.com/network/v10.4.57/openapi.json).
-`devices.adopt` accepts a `macAddress` from `devices.pending.list` and an
+`devices_adopt` accepts a `macAddress` from `devices_pending_list` and an
 explicit `ignoreDeviceLimit` boolean. It previews by default. A confirmed
 call makes one adoption request and returns the complete accepted device
 record. When that record has an id, it reads the device back and reports the
 complete observed record and whether the id matches. An upstream rejection
 or ambiguous transport failure is returned without retry.
 
-`devices.remove` accepts an adopted `deviceId` and previews by default. The
+`devices_remove` accepts an adopted `deviceId` and previews by default. The
 preview states that removing an online device resets it to factory defaults.
 A confirmed call makes one DELETE, returns the controller's accepted HTTP
 status and complete body, then reads the device id back. `verifiedAbsent`

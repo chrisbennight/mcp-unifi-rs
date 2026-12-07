@@ -80,7 +80,7 @@ async fn client_search_continues_through_large_inventories() {
         let output = handler
             .call(
                 &call(
-                    "clients.search",
+                    "clients_search",
                     &serde_json::json!({"offset":offset,"limit":2}),
                 ),
                 None,
@@ -95,7 +95,7 @@ async fn client_search_continues_through_large_inventories() {
         let continued = handler
             .call(
                 &call(
-                    "clients.search",
+                    "clients_search",
                     &serde_json::json!({"offset":output["nextOffset"],"limit":2}),
                 ),
                 None,
@@ -112,7 +112,7 @@ async fn client_search_continues_through_large_inventories() {
     let output = handler
         .call(
             &call(
-                "clients.search",
+                "clients_search",
                 &serde_json::json!({"offset":100_000,"limit":2}),
             ),
             None,
@@ -264,7 +264,7 @@ async fn clients_search_filters_paginates_and_resolves_ap_names() {
     // SSID filter with concise detail: identity plus the resolved AP name.
     let result = handler
         .call(
-            &call("clients.search", &serde_json::json!({"ssid": "homenet"})),
+            &call("clients_search", &serde_json::json!({"ssid": "homenet"})),
             None,
         )
         .await
@@ -280,7 +280,7 @@ async fn clients_search_filters_paginates_and_resolves_ap_names() {
     let result = handler
         .call(
             &call(
-                "clients.search",
+                "clients_search",
                 &serde_json::json!({"connection": "wired"}),
             ),
             None,
@@ -295,7 +295,7 @@ async fn clients_search_filters_paginates_and_resolves_ap_names() {
     let result = handler
         .call(
             &call(
-                "clients.search",
+                "clients_search",
                 &serde_json::json!({"connection": "wireless"}),
             ),
             None,
@@ -309,7 +309,7 @@ async fn clients_search_filters_paginates_and_resolves_ap_names() {
     // fabricated one.
     let result = handler
         .call(
-            &call("clients.search", &serde_json::json!({"query": "mystery"})),
+            &call("clients_search", &serde_json::json!({"query": "mystery"})),
             None,
         )
         .await
@@ -322,7 +322,7 @@ async fn clients_search_filters_paginates_and_resolves_ap_names() {
     let result = handler
         .call(
             &call(
-                "clients.search",
+                "clients_search",
                 &serde_json::json!({"detail": "full", "limit": 1}),
             ),
             None,
@@ -344,7 +344,7 @@ async fn clients_context_returns_one_client_with_its_events() {
 
     let result = handler
         .call(
-            &call("clients.context", &serde_json::json!({"client": "laptop"})),
+            &call("clients_context", &serde_json::json!({"client": "laptop"})),
             None,
         )
         .await
@@ -364,7 +364,7 @@ async fn clients_context_returns_one_client_with_its_events() {
     // An ambiguous or unknown selector is a caller error.
     let error = handler
         .call(
-            &call("clients.context", &serde_json::json!({"client": "nope"})),
+            &call("clients_context", &serde_json::json!({"client": "nope"})),
             None,
         )
         .await
@@ -413,7 +413,7 @@ async fn devices_search_and_status_summarize_the_inventory() {
 
     let result = handler
         .call(
-            &call("devices.search", &serde_json::json!({"query": "switch"})),
+            &call("devices_search", &serde_json::json!({"query": "switch"})),
             None,
         )
         .await
@@ -426,7 +426,7 @@ async fn devices_search_and_status_summarize_the_inventory() {
     let result = handler
         .call(
             &call(
-                "devices.status",
+                "devices_status",
                 &serde_json::json!({"device": "Core Switch"}),
             ),
             None,
@@ -479,7 +479,7 @@ async fn an_identifier_selector_is_never_shadowed_by_a_colliding_name() {
     let result = handler
         .call(
             &call(
-                "clients.context",
+                "clients_context",
                 &serde_json::json!({"client": "aa:bb:cc:dd:ee:10"}),
             ),
             None,
@@ -518,7 +518,7 @@ async fn rows_without_an_access_point_never_trigger_the_inventory_read() {
     let handler = handler_for(&server);
 
     let result = handler
-        .call(&call("clients.search", &serde_json::json!({})), None)
+        .call(&call("clients_search", &serde_json::json!({})), None)
         .await
         .expect("legacy-only search");
     let output = result.structured_content.expect("structured");
@@ -572,7 +572,7 @@ async fn a_truncated_inventory_scan_is_reported_not_presented_as_complete() {
     let handler = handler_for(&server);
 
     let result = handler
-        .call(&call("devices.search", &serde_json::json!({})), None)
+        .call(&call("devices_search", &serde_json::json!({})), None)
         .await
         .expect("truncated search");
     let output = result.structured_content.expect("structured");
@@ -582,7 +582,7 @@ async fn a_truncated_inventory_scan_is_reported_not_presented_as_complete() {
     let error = handler
         .call(
             &call(
-                "devices.status",
+                "devices_status",
                 &serde_json::json!({"device": "beyond-the-ceiling"}),
             ),
             None,
@@ -594,7 +594,7 @@ async fn a_truncated_inventory_scan_is_reported_not_presented_as_complete() {
     // A name match inside the truncated prefix cannot be proven unique.
     let error = handler
         .call(
-            &call("devices.status", &serde_json::json!({"device": "Device 5"})),
+            &call("devices_status", &serde_json::json!({"device": "Device 5"})),
             None,
         )
         .await
@@ -622,7 +622,7 @@ async fn a_truncated_inventory_scan_is_reported_not_presented_as_complete() {
         .await;
     let result = handler
         .call(
-            &call("devices.status", &serde_json::json!({"device": "device-5"})),
+            &call("devices_status", &serde_json::json!({"device": "device-5"})),
             None,
         )
         .await
@@ -644,7 +644,7 @@ async fn search_page_limits_and_nonnegative_offsets_are_enforced() {
         serde_json::json!({"query": ""}),
     ] {
         let error = handler
-            .call(&call("clients.search", &arguments), None)
+            .call(&call("clients_search", &arguments), None)
             .await
             .expect_err("rejected page");
         assert_eq!(
@@ -678,7 +678,7 @@ async fn wired_counter_selection_preserves_missing_values_and_pagination() {
     let output = handler
         .call(
             &call(
-                "clients.search",
+                "clients_search",
                 &serde_json::json!({"detail":"full","limit":2}),
             ),
             None,
@@ -707,7 +707,7 @@ async fn wired_counter_selection_preserves_missing_values_and_pagination() {
     let second = handler
         .call(
             &call(
-                "clients.search",
+                "clients_search",
                 &serde_json::json!({"detail":"full","offset":2}),
             ),
             None,
@@ -727,7 +727,7 @@ async fn wired_counter_selection_preserves_missing_values_and_pagination() {
     assert_eq!(second["clients"][2]["txBytes"], 70);
     let context = handler
         .call(
-            &call("clients.context", &serde_json::json!({"client":LAPTOP_MAC})),
+            &call("clients_context", &serde_json::json!({"client":LAPTOP_MAC})),
             None,
         )
         .await
@@ -742,7 +742,7 @@ async fn wired_counter_selection_preserves_missing_values_and_pagination() {
     );
     assert_eq!(context["counterSemantics"], output["counterSemantics"]);
     let compact = handler
-        .call(&call("clients.search", &serde_json::json!({})), None)
+        .call(&call("clients_search", &serde_json::json!({})), None)
         .await
         .expect("compact")
         .structured_content
@@ -766,7 +766,7 @@ async fn observed_network_traffic_fields_preserve_large_wired_and_wireless_count
         .await;
     let output = handler_for(&server)
         .call(
-            &call("clients.search", &serde_json::json!({"detail":"full"})),
+            &call("clients_search", &serde_json::json!({"detail":"full"})),
             None,
         )
         .await

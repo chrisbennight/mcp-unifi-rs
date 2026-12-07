@@ -21,10 +21,10 @@ changes preview before you confirm them.
 
 - **Find a device and understand its connection.** Search connected clients by
   name, address, SSID, or VLAN, then inspect one client's access point, signal,
-  and recent events with `clients.context`.
+  and recent events with `clients_context`.
 - **Investigate slow Wi-Fi.** Use `wifi.diagnose` to inspect radio load and
   weak-signal clients, then check a device or recent controller events.
-- **Check a switch port.** Use `devices.ports` to read a switch's per-port link
+- **Check a switch port.** Use `devices_ports` to read a switch's per-port link
   state, error and drop counters, PoE power against the switch's budget, and
   the light levels and temperature of an installed fiber module, where the
   module reports them.
@@ -106,7 +106,7 @@ The client must pass the controller environment to its child process. Desktop
 clients may need an absolute binary path and their own protected environment
 configuration. Do not put credentials in a configuration file you share.
 
-List the tools, then call **`clients.search` with `{}`** for Network, or
+List the tools, then call **`clients_search` with `{}`** for Network, or
 **`cameras_search` with `{}`** for Protect. Expect a bounded inventory result.
 An empty list means no matches; unsupported APIs and failed requests return
 explicit errors. Neither call changes your controller.

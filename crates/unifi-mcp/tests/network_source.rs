@@ -48,7 +48,7 @@ fn handler_for(server: &MockServer) -> UnifiMcp {
 
 fn call(arguments: Value) -> CallToolRequestParams {
     let mut params = CallToolRequestParams::default();
-    params.name = "network.source.read".into();
+    params.name = "network_source_read".into();
     params.arguments = Some(match arguments {
         Value::Object(map) => map,
         _ => panic!("object arguments"),

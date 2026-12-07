@@ -1,4 +1,4 @@
-//! End-to-end fixture tests for `devices.ports` against one loopback fake
+//! End-to-end fixture tests for `devices_ports` against one loopback fake
 //! serving both controller APIs the way a `UniFi OS` console does.
 
 use std::{sync::Arc, time::Duration};
@@ -44,7 +44,7 @@ fn handler_for(server: &MockServer) -> UnifiMcp {
 
 fn call(arguments: &Value) -> CallToolRequestParams {
     let mut params = CallToolRequestParams::default();
-    params.name = "devices.ports".to_owned().into();
+    params.name = "devices_ports".to_owned().into();
     params.arguments = Some(arguments.as_object().expect("object").clone());
     params
 }
