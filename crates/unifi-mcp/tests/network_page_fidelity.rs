@@ -72,13 +72,13 @@ fn cases() -> [(String, &'static str, &'static str, Value); 3] {
         ),
         (
             format!("sites/{SITE}/radius/profiles"),
-            "radius_profiles.list",
+            "radius_profiles_list",
             "profiles",
             json!({}),
         ),
         (
             format!("sites/{SITE}/firewall/policies"),
-            "network.policy.list",
+            "network_policy_list",
             "records",
             json!({"kind":"firewallPolicies"}),
         ),
@@ -203,7 +203,7 @@ async fn inconsistent_radius_total_retains_the_original_page() {
         .mount(&server)
         .await;
     let error = handler(&server)
-        .call(&call("radius_profiles.list", json!({})), None)
+        .call(&call("radius_profiles_list", json!({})), None)
         .await
         .expect_err("contradictory total");
     assert!(error.message.contains(body), "{}", error.message);

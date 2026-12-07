@@ -75,7 +75,7 @@ async fn previews_cover_all_documented_dns_and_traffic_variants_without_writing(
         let result = handler
             .call(
                 &call(
-                    "dns.policies.configure",
+                    "dns_policies_configure",
                     json!({"operation":"create","policy":policy}),
                 ),
                 None,
@@ -96,7 +96,7 @@ async fn previews_cover_all_documented_dns_and_traffic_variants_without_writing(
         let result = handler
             .call(
                 &call(
-                    "traffic.matching_lists.configure",
+                    "traffic_matching_lists_configure",
                     json!({"operation":"create","list":list}),
                 ),
                 None,
@@ -149,7 +149,7 @@ async fn create_and_update_return_accepted_record_and_observed_record() {
         let result = handler
             .call(
                 &call(
-                    "dns.policies.configure",
+                    "dns_policies_configure",
                     json!({"operation":operation,"id":id,"policy":policy,"confirm":true}),
                 ),
                 None,
@@ -185,7 +185,7 @@ async fn delete_preserves_upstream_body_and_checks_absence() {
     let result = handler_for(&server)
         .call(
             &call(
-                "traffic.matching_lists.configure",
+                "traffic_matching_lists_configure",
                 json!({"operation":"delete","id":POLICY_ID,"confirm":true}),
             ),
             None,
@@ -225,7 +225,7 @@ async fn upstream_rejection_is_returned_without_retry_or_generic_replacement() {
     let error = handler_for(&server)
         .call(
             &call(
-                "traffic.matching_lists.configure",
+                "traffic_matching_lists_configure",
                 json!({"operation":"create","list":list,"confirm":true}),
             ),
             None,
@@ -243,7 +243,7 @@ async fn upstream_rejection_is_returned_without_retry_or_generic_replacement() {
 async fn invalid_request_does_not_contact_controller() {
     let server = MockServer::start().await;
     let result = handler_for(&server)
-        .call(&call("traffic.matching_lists.configure", json!({"operation":"create","list":{"type":"PORTS","name":"ports","items":[{"type":"PORT_NUMBER","value":0}]},"confirm":true})), None)
+        .call(&call("traffic_matching_lists_configure", json!({"operation":"create","list":{"type":"PORTS","name":"ports","items":[{"type":"PORT_NUMBER","value":0}]},"confirm":true})), None)
         .await;
     assert!(
         result
@@ -283,7 +283,7 @@ async fn large_accepted_record_remains_available_in_content() {
     let result = handler_for(&server)
         .call(
             &call(
-                "traffic.matching_lists.configure",
+                "traffic_matching_lists_configure",
                 json!({"operation":"create","list":list,"confirm":true}),
             ),
             None,
@@ -314,7 +314,7 @@ async fn acl_rule_previews_cover_ip_and_mac_filter_variants() {
         let result = handler
             .call(
                 &call(
-                    "acl.rules.configure",
+                    "acl_rules_configure",
                     json!({"operation":"create","rule":rule}),
                 ),
                 None,
@@ -380,7 +380,7 @@ async fn acl_rule_create_update_and_delete_keep_controller_responses() {
         let output = handler
             .call(
                 &call(
-                    "acl.rules.configure",
+                    "acl_rules_configure",
                     json!({"operation":operation,"id":id,"rule":rule,"confirm":true}),
                 ),
                 None,
@@ -397,7 +397,7 @@ async fn acl_rule_create_update_and_delete_keep_controller_responses() {
     let deleted = handler
         .call(
             &call(
-                "acl.rules.configure",
+                "acl_rules_configure",
                 json!({"operation":"delete","id":POLICY_ID,"confirm":true}),
             ),
             None,
@@ -434,7 +434,7 @@ async fn invalid_acl_filter_fails_before_contacting_the_controller() {
         let error = handler
             .call(
                 &call(
-                    "acl.rules.configure",
+                    "acl_rules_configure",
                     json!({"operation":"create","rule":rule,"confirm":true}),
                 ),
                 None,
@@ -465,7 +465,7 @@ async fn acl_ordering_read_returns_the_complete_controller_record() {
         .mount(&server)
         .await;
     let result = handler_for(&server)
-        .call(&call("acl.rules.ordering.read", json!({})), None)
+        .call(&call("acl_rules_ordering_read", json!({})), None)
         .await
         .expect("ordering read")
         .structured_content
@@ -481,7 +481,7 @@ async fn acl_ordering_previews_and_preserves_accepted_update() {
     let preview = handler
         .call(
             &call(
-                "acl.rules.ordering.configure",
+                "acl_rules_ordering_configure",
                 json!({"orderedAclRuleIds":ids}),
             ),
             None,
@@ -519,7 +519,7 @@ async fn acl_ordering_previews_and_preserves_accepted_update() {
     let result = handler
         .call(
             &call(
-                "acl.rules.ordering.configure",
+                "acl_rules_ordering_configure",
                 json!({"orderedAclRuleIds":ids,"confirm":true}),
             ),
             None,
@@ -548,7 +548,7 @@ async fn acl_ordering_rejection_returns_the_upstream_explanation() {
     let error = handler_for(&server)
         .call(
             &call(
-                "acl.rules.ordering.configure",
+                "acl_rules_ordering_configure",
                 json!({"orderedAclRuleIds":[POLICY_ID],"confirm":true}),
             ),
             None,
@@ -580,7 +580,7 @@ async fn acl_ordering_does_not_verify_when_acceptance_disagrees_with_request() {
     let output = handler_for(&server)
         .call(
             &call(
-                "acl.rules.ordering.configure",
+                "acl_rules_ordering_configure",
                 json!({"orderedAclRuleIds":[POLICY_ID],"confirm":true}),
             ),
             None,
@@ -606,7 +606,7 @@ async fn firewall_zone_lifecycle_preserves_membership_and_controller_records() {
     let preview = handler
         .call(
             &call(
-                "firewall.zones.configure",
+                "firewall_zones_configure",
                 json!({
                     "operation":"create","zone":zone
                 }),
@@ -654,7 +654,7 @@ async fn firewall_zone_lifecycle_preserves_membership_and_controller_records() {
             args["id"] = json!(id);
         }
         let result = handler
-            .call(&call("firewall.zones.configure", args), None)
+            .call(&call("firewall_zones_configure", args), None)
             .await
             .expect("accepted")
             .structured_content
@@ -668,7 +668,7 @@ async fn firewall_zone_lifecycle_preserves_membership_and_controller_records() {
     let detail = handler
         .call(
             &call(
-                "network.policy.detail",
+                "network_policy_detail",
                 json!({"kind":"firewallZones","id":POLICY_ID}),
             ),
             None,
@@ -693,7 +693,7 @@ async fn firewall_zone_lifecycle_preserves_membership_and_controller_records() {
     let deleted = handler
         .call(
             &call(
-                "firewall.zones.configure",
+                "firewall_zones_configure",
                 json!({"operation":"delete","id":POLICY_ID,"confirm":true}),
             ),
             None,
@@ -735,7 +735,7 @@ async fn firewall_zone_keeps_accepted_record_when_readback_fails() {
     let result = handler_for(&server)
         .call(
             &call(
-                "firewall.zones.configure",
+                "firewall_zones_configure",
                 json!({
                     "operation":"create","zone":{"name":"Empty zone","networkIds":[]},"confirm":true
                 }),
@@ -774,7 +774,7 @@ async fn firewall_zone_rejection_remains_the_controllers_decision() {
         .expect(1)
         .mount(&server)
         .await;
-    let error = handler_for(&server).call(&call("firewall.zones.configure", json!({
+    let error = handler_for(&server).call(&call("firewall_zones_configure", json!({
         "operation":"update","id":POLICY_ID,"zone":{"name":"Zone","networkIds":[]},"confirm":true
     })), None).await.expect_err("upstream rejection");
     assert!(
@@ -792,7 +792,7 @@ async fn firewall_ordering_reads_previews_and_replaces_both_priority_groups() {
     let preview = handler
         .call(
             &call(
-                "firewall.policies.ordering.configure",
+                "firewall_policies_ordering_configure",
                 json!({
                     "orderedFirewallPolicyIds":ids
                 }),
@@ -833,7 +833,7 @@ async fn firewall_ordering_reads_previews_and_replaces_both_priority_groups() {
         .mount(&server)
         .await;
     let read = handler
-        .call(&call("firewall.policies.ordering.read", json!({})), None)
+        .call(&call("firewall_policies_ordering_read", json!({})), None)
         .await
         .expect("read")
         .structured_content
@@ -842,7 +842,7 @@ async fn firewall_ordering_reads_previews_and_replaces_both_priority_groups() {
     let updated = handler
         .call(
             &call(
-                "firewall.policies.ordering.configure",
+                "firewall_policies_ordering_configure",
                 json!({
                     "orderedFirewallPolicyIds":ids,"confirm":true
                 }),
@@ -886,7 +886,7 @@ async fn firewall_ordering_keeps_large_acceptance_when_readback_fails() {
     let result = handler_for(&server)
         .call(
             &call(
-                "firewall.policies.ordering.configure",
+                "firewall_policies_ordering_configure",
                 json!({
                     "orderedFirewallPolicyIds":ids,"confirm":true
                 }),
@@ -921,7 +921,7 @@ async fn firewall_ordering_rejections_preserve_upstream_explanations() {
         .expect(1)
         .mount(&server)
         .await;
-    let error = handler_for(&server).call(&call("firewall.policies.ordering.configure", json!({
+    let error = handler_for(&server).call(&call("firewall_policies_ordering_configure", json!({
         "orderedFirewallPolicyIds":{"beforeSystemDefined":[POLICY_ID],"afterSystemDefined":[]},"confirm":true
     })), None).await.expect_err("upstream rejection");
     assert!(
@@ -934,7 +934,7 @@ async fn firewall_ordering_rejections_preserve_upstream_explanations() {
 #[tokio::test]
 async fn firewall_ordering_unknown_fields_are_rejected_before_upstream_calls() {
     let server = MockServer::start().await;
-    let error = handler_for(&server).call(&call("firewall.policies.ordering.configure", json!({
+    let error = handler_for(&server).call(&call("firewall_policies_ordering_configure", json!({
         "orderedFirewallPolicyIds":{"beforeSystemDefined":[],"afterSystemDefined":[],"unsupportedField":true},"confirm":true
     })), None).await.expect_err("typed request");
     assert!(error.message.contains("unsupportedField"));
