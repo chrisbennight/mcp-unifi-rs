@@ -528,7 +528,7 @@ pub const TOOL_REGISTRY: &[ToolSpec] = &[
     ),
     sensitive_read_spec(
         ToolKind::CamerasSearch,
-        "cameras.search",
+        "cameras_search",
         "Cameras on the Protect console by id, name, reported state, hardware \
          model, or functional class. Public inventory is enriched with bounded \
          local device, connection, recording, audio, and feature state when a \
@@ -538,13 +538,13 @@ pub const TOOL_REGISTRY: &[ToolSpec] = &[
     ),
     sensitive_read_spec(
         ToolKind::CamerasStatus,
-        "cameras.status",
+        "cameras_status",
         "One camera on the Protect console, selected by id or exact reported \
          display name. Public identity and state remain authoritative; bounded \
          local enrichment supplies hardware, connection, firmware, recording, \
          audio, and feature facts. Request includeDetails for the complete local
          camera record or detailFields for selected original fields. Use
-         cameras.snapshot to fetch an image.",
+         cameras_snapshot to fetch an image.",
     ),
     sensitive_read_spec(
         ToolKind::ProtectDevicesList,
@@ -605,7 +605,7 @@ pub const TOOL_REGISTRY: &[ToolSpec] = &[
     ),
     write_spec(
         ToolKind::CamerasPosTransaction,
-        "cameras.pos.transaction",
+        "cameras_pos_transaction",
         "Preview or submit one documented Protect point-of-sale transaction for a camera id. Returns the complete accepted event result, including created and eventId when reported.",
         ToolBehavior::write(false)
             .input_sensitive()
@@ -649,29 +649,29 @@ pub const TOOL_REGISTRY: &[ToolSpec] = &[
     ),
     sensitive_read_spec(
         ToolKind::CamerasSettingsRead,
-        "cameras.settings.read",
+        "cameras_settings_read",
         "Read one complete Protect camera record, including LCD message and settings, by id or exact name. Large records move to labeled content.",
     ),
     write_spec(
         ToolKind::CamerasSettingsUpdate,
-        "cameras.settings.update",
+        "cameras_settings_update",
         "Preview or patch one Protect camera's documented settings, including typed doorbell LCD messages, by id or exact name. Returns complete accepted and read-back records.",
         ToolBehavior::write(true).result_sensitive(),
     ),
     sensitive_read_spec(
         ToolKind::CamerasSnapshot,
-        "cameras.snapshot",
+        "cameras_snapshot",
         "Fetch one bounded JPEG snapshot from a Protect camera, selected by id or exact reported name. Choose the main or package camera channel and optional high quality. Returns the image as MCP image content with concise metadata.",
     ),
     write_spec(
         ToolKind::CamerasPtzControl,
-        "cameras.ptz.control",
+        "cameras_ptz_control",
         "Preview or run a Protect PTZ action for one camera: go to a preset (including home), start a patrol slot, or stop the patrol. Confirmed patrol actions read the active slot back; preset movement reports acceptance because the API exposes no position readback.",
         ToolBehavior::write(false).result_sensitive(),
     ),
     write_spec(
         ToolKind::CamerasMicrophoneDisable,
-        "cameras.microphone.disable",
+        "cameras_microphone_disable",
         "Preview or permanently disable one Protect camera microphone by id or exact name. A confirmed call returns the full accepted controller body and complete camera readback. The microphone can be restored only by resetting the camera.",
         ToolBehavior::write(true).result_sensitive(),
     ),
@@ -690,18 +690,18 @@ pub const TOOL_REGISTRY: &[ToolSpec] = &[
     ),
     credential_read_spec(
         ToolKind::CamerasStreamsList,
-        "cameras.streams.list",
+        "cameras_streams_list",
         "List the existing RTSPS stream URLs for one Protect camera. URLs grant access to the camera feed and are sensitive results.",
     ),
     write_spec(
         ToolKind::CamerasStreamsUpdate,
-        "cameras.streams.update",
+        "cameras_streams_update",
         "Preview or create/remove selected RTSPS stream qualities for one Protect camera. A confirmed create returns the stream URLs; readback reports whether the requested qualities persisted.",
         ToolBehavior::write(false).result_sensitive(),
     ),
     write_spec(
         ToolKind::CamerasTalkbackStart,
-        "cameras.talkback.start",
+        "cameras_talkback_start",
         "Preview or create one Protect camera talkback session. A confirmed call returns the RTP handle and audio configuration for the caller to use.",
         ToolBehavior::write(false).result_sensitive(),
     ),
@@ -1418,8 +1418,8 @@ mod tests {
         assert_eq!(
             protect,
             [
-                "cameras.search",
-                "cameras.status",
+                "cameras_search",
+                "cameras_status",
                 "protect.devices.list",
                 "protect.devices.status",
                 "protect.devices.action",
@@ -1429,23 +1429,23 @@ mod tests {
                 "protect.alarms.action",
                 "protect.users.list",
                 "protect.users.status",
-                "cameras.pos.transaction",
+                "cameras_pos_transaction",
                 "protect.viewers.list",
                 "protect.viewers.status",
                 "protect.viewers.settings.update",
                 "protect.liveviews.list",
                 "protect.liveviews.status",
                 "protect.liveviews.configure",
-                "cameras.settings.read",
-                "cameras.settings.update",
-                "cameras.snapshot",
-                "cameras.ptz.control",
-                "cameras.microphone.disable",
+                "cameras_settings_read",
+                "cameras_settings_update",
+                "cameras_snapshot",
+                "cameras_ptz_control",
+                "cameras_microphone_disable",
                 "protect.assets.list",
                 "protect.assets.upload",
-                "cameras.streams.list",
-                "cameras.streams.update",
-                "cameras.talkback.start",
+                "cameras_streams_list",
+                "cameras_streams_update",
+                "cameras_talkback_start",
                 "protect.overview",
                 "protect.events",
                 "protect.event.thumbnail",

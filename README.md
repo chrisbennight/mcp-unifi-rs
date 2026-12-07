@@ -29,7 +29,7 @@ changes preview before you confirm them.
   the light levels and temperature of an installed fiber module, where the
   module reports them.
 - **Check Protect inventory and images.** Find cameras, inspect their reported state,
-  fetch a camera JPEG with `cameras.snapshot`, control PTZ presets and patrols,
+  fetch a camera JPEG with `cameras_snapshot`, control PTZ presets and patrols,
   manage RTSPS stream handles, and start talkback sessions.
   An optional local account adds recording details, recorder health, and
   historical detections. Event search can include additional controller fields on request;
@@ -107,7 +107,7 @@ clients may need an absolute binary path and their own protected environment
 configuration. Do not put credentials in a configuration file you share.
 
 List the tools, then call **`clients.search` with `{}`** for Network, or
-**`cameras.search` with `{}`** for Protect. Expect a bounded inventory result.
+**`cameras_search` with `{}`** for Protect. Expect a bounded inventory result.
 An empty list means no matches; unsupported APIs and failed requests return
 explicit errors. Neither call changes your controller.
 

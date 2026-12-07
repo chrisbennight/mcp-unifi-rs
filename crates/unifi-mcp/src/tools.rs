@@ -585,14 +585,14 @@ struct CamerasSearchInput {
 #[derive(Debug, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields, rename_all = "camelCase")]
 struct CameraSelectorInput {
-    /// Camera id, exact reported name, or display name from `cameras.search`.
+    /// Camera id, exact reported name, or display name from `cameras_search`.
     camera: String,
 }
 
 #[derive(Debug, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields, rename_all = "camelCase")]
 struct CameraStatusInput {
-    /// Camera id, exact reported name, or display name from `cameras.search`.
+    /// Camera id, exact reported name, or display name from `cameras_search`.
     camera: String,
     /// Include the complete local bootstrap camera record.
     #[serde(default)]
@@ -1751,7 +1751,7 @@ impl From<ProtectCamera> for CameraSettingsState {
 #[derive(Debug, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields, rename_all = "camelCase")]
 struct CameraSnapshotInput {
-    /// Camera id or exact reported name from `cameras.search`.
+    /// Camera id or exact reported name from `cameras_search`.
     camera: String,
     /// Use `package` for a doorbell's package camera.
     #[serde(default)]
@@ -1813,7 +1813,7 @@ enum CameraPtzAction {
 #[derive(Debug, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields, rename_all = "camelCase")]
 struct CameraPtzInput {
-    /// Camera id or exact reported name from `cameras.search`.
+    /// Camera id or exact reported name from `cameras_search`.
     camera: String,
     action: CameraPtzAction,
     /// Preset slot (-1 for home, or a nonnegative slot) or patrol slot (0-4).
@@ -1856,7 +1856,7 @@ struct CameraPtzOutput {
 #[derive(Debug, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields, rename_all = "camelCase")]
 struct CameraDisableMicInput {
-    /// Camera id or exact reported name from `cameras.search`.
+    /// Camera id or exact reported name from `cameras_search`.
     camera: String,
     /// Run the irreversible action. Absent or false previews the request.
     #[serde(default)]
@@ -1927,7 +1927,7 @@ struct CameraStreamHandle {
 #[derive(Debug, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields, rename_all = "camelCase")]
 struct CameraStreamsListInput {
-    /// Camera id or exact reported name from `cameras.search`.
+    /// Camera id or exact reported name from `cameras_search`.
     camera: String,
 }
 
@@ -2018,7 +2018,7 @@ struct CameraTalkbackOutput {
 
 /// One camera as this surface reports it.
 ///
-/// Camera images are available through `cameras.snapshot`.
+/// Camera images are available through `cameras_snapshot`.
 #[derive(Debug, Clone, Serialize, JsonSchema, PartialEq)]
 #[serde(rename_all = "camelCase")]
 struct CameraView {
@@ -2419,7 +2419,7 @@ struct ProtectEventsInput {
     start: Option<u64>,
     /// Explicit window end in epoch milliseconds. Supply with `start`.
     end: Option<u64>,
-    /// Camera id, exact reported name, or display name from `cameras.search`.
+    /// Camera id, exact reported name, or display name from `cameras_search`.
     camera: Option<String>,
     /// Exact event type or smart-detection label, case-insensitive.
     detection: Option<String>,
@@ -15440,7 +15440,7 @@ mod tests {
         ("firewall.policies.delete", true, false, true),
         // The upstream idempotency window is short and resets on restart;
         // transaction details and event results can contain sensitive data.
-        ("cameras.pos.transaction", false, true, true),
+        ("cameras_pos_transaction", false, true, true),
         // Siren, relay, speaker, and alarm-hub actions can have another effect
         // when repeated; device identities and responses can be sensitive.
         ("protect.devices.action", false, true, true),
@@ -15454,11 +15454,11 @@ mod tests {
         // repeated, and trigger identities and responses may be sensitive.
         ("protect.alarms.action", false, true, true),
         // Repeating a movement or patrol command may trigger another action.
-        ("cameras.ptz.control", false, false, true),
-        ("cameras.microphone.disable", true, false, true),
+        ("cameras_ptz_control", false, false, true),
+        ("cameras_microphone_disable", true, false, true),
         ("protect.assets.upload", false, true, true),
         // Applying the same named settings leaves the same configuration.
-        ("cameras.settings.update", true, false, true),
+        ("cameras_settings_update", true, false, true),
         // A viewer assignment is stable when repeated; device names and
         // returned configuration may be sensitive.
         ("protect.viewers.settings.update", true, true, true),
@@ -15467,8 +15467,8 @@ mod tests {
         ("protect.liveviews.configure", false, true, true),
         // Repeating a stream creation or removal, or opening another audio
         // session, can have another upstream effect.
-        ("cameras.streams.update", false, false, true),
-        ("cameras.talkback.start", false, false, true),
+        ("cameras_streams_update", false, false, true),
+        ("cameras_talkback_start", false, false, true),
         // Each call mints another batch; the result carries the credentials.
         ("vouchers.create", false, false, true),
         // Revoking the same voucher again leaves it absent.

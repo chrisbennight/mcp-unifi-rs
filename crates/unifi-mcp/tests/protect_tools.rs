@@ -152,7 +152,7 @@ async fn stream_list_returns_handles_on_independent_transport() {
         .mount(&server)
         .await;
     let request = call(
-        "cameras.streams.list",
+        "cameras_streams_list",
         &serde_json::json!({"camera": "Front Door"}),
     );
     let output = handler_for(&server)
@@ -192,7 +192,7 @@ async fn stream_creation_keeps_its_handle_and_complete_large_readback_error() {
     let result = handler_for(&server)
         .call(
             &call(
-                "cameras.streams.update",
+                "cameras_streams_update",
                 &serde_json::json!({
                     "camera": "cam-front", "action": "create",
                     "qualities": ["high"], "confirm": true
@@ -253,7 +253,7 @@ async fn stream_update_previews_creates_and_reports_readback() {
     let preview = handler
         .call(
             &call(
-                "cameras.streams.update",
+                "cameras_streams_update",
                 &serde_json::json!({
                     "camera": "cam-front", "action": "create",
                     "qualities": ["high", "medium"]
@@ -270,7 +270,7 @@ async fn stream_update_previews_creates_and_reports_readback() {
     let output = handler
         .call(
             &call(
-                "cameras.streams.update",
+                "cameras_streams_update",
                 &serde_json::json!({
                     "camera": "cam-front", "action": "create",
                     "qualities": ["high", "medium"], "confirm": true
@@ -290,7 +290,7 @@ async fn stream_update_previews_creates_and_reports_readback() {
             handler
                 .call(
                     &call(
-                        "cameras.streams.update",
+                        "cameras_streams_update",
                         &serde_json::json!({
                             "camera": "cam-front", "action": "create",
                             "qualities": qualities, "confirm": true
@@ -333,7 +333,7 @@ async fn stream_creation_returns_handles_before_a_slow_readback_exhausts_the_dea
         Duration::from_secs(2),
         handler.call(
             &call(
-                "cameras.streams.update",
+                "cameras_streams_update",
                 &serde_json::json!({
                     "camera": "cam-front", "action": "create",
                     "qualities": ["high"], "confirm": true
@@ -387,7 +387,7 @@ async fn stream_removal_and_talkback_session_keep_their_observed_outcomes() {
     let removed = handler
         .call(
             &call(
-                "cameras.streams.update",
+                "cameras_streams_update",
                 &serde_json::json!({
                     "camera": "cam-front", "action": "remove",
                     "qualities": ["high"], "confirm": true
@@ -406,7 +406,7 @@ async fn stream_removal_and_talkback_session_keep_their_observed_outcomes() {
     let preview = handler
         .call(
             &call(
-                "cameras.talkback.start",
+                "cameras_talkback_start",
                 &serde_json::json!({"camera": "cam-front"}),
             ),
             None,
@@ -419,7 +419,7 @@ async fn stream_removal_and_talkback_session_keep_their_observed_outcomes() {
     let started = handler
         .call(
             &call(
-                "cameras.talkback.start",
+                "cameras_talkback_start",
                 &serde_json::json!({"camera": "cam-front", "confirm": true}),
             ),
             None,
@@ -476,7 +476,7 @@ async fn camera_microphone_disable_previews_and_returns_full_controller_results(
     let preview = handler
         .call(
             &call(
-                "cameras.microphone.disable",
+                "cameras_microphone_disable",
                 &serde_json::json!({"camera":"Front Door"}),
             ),
             None,
@@ -490,7 +490,7 @@ async fn camera_microphone_disable_previews_and_returns_full_controller_results(
     let confirmed = handler
         .call(
             &call(
-                "cameras.microphone.disable",
+                "cameras_microphone_disable",
                 &serde_json::json!({"camera":"Front Door","confirm":true}),
             ),
             None,
@@ -537,7 +537,7 @@ async fn camera_microphone_disable_preserves_controller_rejection() {
     let error = handler_for(&server)
         .call(
             &call(
-                "cameras.microphone.disable",
+                "cameras_microphone_disable",
                 &serde_json::json!({"camera":"cam-front","confirm":true}),
             ),
             None,
@@ -582,7 +582,7 @@ async fn camera_microphone_disable_keeps_large_accepted_body_and_readback_failur
     let result = handler_for(&server)
         .call(
             &call(
-                "cameras.microphone.disable",
+                "cameras_microphone_disable",
                 &serde_json::json!({"camera":"cam-front","confirm":true}),
             ),
             None,
@@ -627,7 +627,7 @@ async fn ptz_action_returns_controller_readback_error() {
     let output = handler_for(&server)
         .call(
             &call(
-                "cameras.ptz.control",
+                "cameras_ptz_control",
                 &serde_json::json!({
                     "camera": "cam-front", "action": "startPatrol", "slot": 2,
                     "confirm": true
@@ -670,7 +670,7 @@ async fn ptz_accepted_body_survives_a_stalled_readback() {
         Duration::from_secs(2),
         handler.call(
             &call(
-                "cameras.ptz.control",
+                "cameras_ptz_control",
                 &serde_json::json!({
                     "camera": "cam-front", "action": "startPatrol", "slot": 2,
                     "confirm": true
@@ -704,7 +704,7 @@ async fn large_ptz_accepted_body_remains_in_content() {
     let result = handler_for(&server)
         .call(
             &call(
-                "cameras.ptz.control",
+                "cameras_ptz_control",
                 &serde_json::json!({
                     "camera": "cam-front", "action": "gotoPreset", "slot": -1,
                     "confirm": true
@@ -752,7 +752,7 @@ async fn ptz_previews_and_verifies_a_confirmed_patrol() {
         "camera": "Front Door", "action": "startPatrol", "slot": 2,
     });
     let preview = handler
-        .call(&call("cameras.ptz.control", &request), None)
+        .call(&call("cameras_ptz_control", &request), None)
         .await
         .expect("preview")
         .structured_content
@@ -763,7 +763,7 @@ async fn ptz_previews_and_verifies_a_confirmed_patrol() {
     let confirmed = handler
         .call(
             &call(
-                "cameras.ptz.control",
+                "cameras_ptz_control",
                 &serde_json::json!({
                     "camera": "Front Door", "action": "startPatrol", "slot": 2,
                     "confirm": true,
@@ -793,7 +793,7 @@ async fn camera_status_reports_a_public_active_patrol_slot() {
     .await;
     let status = handler_for(&server)
         .call(
-            &call("cameras.status", &serde_json::json!({"camera": "cam-ptz"})),
+            &call("cameras_status", &serde_json::json!({"camera": "cam-ptz"})),
             None,
         )
         .await
@@ -841,7 +841,7 @@ async fn camera_settings_update_returns_controller_readback_error() {
     let result = handler_for(&server)
         .call(
             &call(
-                "cameras.settings.update",
+                "cameras_settings_update",
                 &serde_json::json!({
                     "camera": "cam-front", "changes": {"micVolume": 70},
                     "confirm": true
@@ -890,7 +890,7 @@ async fn camera_settings_update_returns_invalid_action_response() {
     let error = handler_for(&server)
         .call(
             &call(
-                "cameras.settings.update",
+                "cameras_settings_update",
                 &serde_json::json!({
                     "camera": "cam-front", "changes": {"micVolume": 70}, "confirm": true
                 }),
@@ -942,7 +942,7 @@ async fn camera_settings_update_sends_named_fields_and_verifies_readback() {
         .mount(&server)
         .await;
     let request = call(
-        "cameras.settings.update",
+        "cameras_settings_update",
         &serde_json::json!({
             "camera": "cam-front",
             "changes": {"videoMode": "highFps", "osdSettings": {"isDateEnabled": false}},
@@ -961,7 +961,7 @@ async fn camera_settings_update_sends_named_fields_and_verifies_readback() {
     let status = handler_for(&server)
         .call(
             &call(
-                "cameras.settings.read",
+                "cameras_settings_read",
                 &serde_json::json!({"camera": "cam-front"}),
             ),
             None,
@@ -979,7 +979,7 @@ async fn camera_settings_invalid_value_is_rejected_before_controller_io() {
     let error = handler_for(&server)
         .call(
             &call(
-                "cameras.settings.update",
+                "cameras_settings_update",
                 &serde_json::json!({
                     "camera": "cam-front", "changes": {"videoMode": "turbo"}, "confirm": true
                 }),
@@ -998,7 +998,7 @@ async fn camera_settings_preview_does_not_patch() {
     let output = handler_for(&server)
         .call(
             &call(
-                "cameras.settings.update",
+                "cameras_settings_update",
                 &serde_json::json!({
                     "camera": "cam-front", "changes": {"micVolume": 70}
                 }),
@@ -1045,7 +1045,7 @@ async fn camera_lcd_message_keeps_null_timeout_and_complete_controller_records()
         .mount(&server)
         .await;
     let output = handler_for(&server)
-        .call(&call("cameras.settings.update", &serde_json::json!({
+        .call(&call("cameras_settings_update", &serde_json::json!({
             "camera":"cam-front", "changes":{"lcdMessage":{"type":"CUSTOM_MESSAGE","text":"Welcome","resetAt":null}}, "confirm":true
         })), None)
         .await
@@ -1091,7 +1091,7 @@ async fn camera_lcd_verifies_when_previous_message_is_absent_and_default_expiry_
         .mount(&server)
         .await;
     let output = handler_for(&server)
-        .call(&call("cameras.settings.update", &serde_json::json!({
+        .call(&call("cameras_settings_update", &serde_json::json!({
             "camera":"cam-front", "changes":{"lcdMessage":{"type":"CUSTOM_MESSAGE","text":"Welcome"}}, "confirm":true
         })), None)
         .await
@@ -1132,7 +1132,7 @@ async fn camera_lcd_verifies_equivalent_integer_and_decimal_reset_times() {
         .mount(&server)
         .await;
     let output = handler_for(&server)
-        .call(&call("cameras.settings.update", &serde_json::json!({
+        .call(&call("cameras_settings_update", &serde_json::json!({
             "camera":"cam-front", "changes":{"lcdMessage":{"type":"CUSTOM_MESSAGE","text":"Welcome","resetAt":123_456.0}}, "confirm":true
         })), None)
         .await
@@ -1160,7 +1160,7 @@ async fn camera_settings_read_moves_large_complete_record_to_content() {
     let result = handler_for(&server)
         .call(
             &call(
-                "cameras.settings.read",
+                "cameras_settings_read",
                 &serde_json::json!({"camera":"cam-front"}),
             ),
             None,
@@ -1183,7 +1183,7 @@ async fn camera_lcd_message_requires_text_for_custom_and_image_types() {
         handler
             .call(
                 &call(
-                    "cameras.settings.update",
+                    "cameras_settings_update",
                     &serde_json::json!({
                         "camera":"cam-front", "changes":{"lcdMessage":{"type":kind}}, "confirm":true
                     }),
@@ -1237,7 +1237,7 @@ async fn camera_settings_detects_a_newly_reported_nested_field() {
     let output = handler_for(&server)
         .call(
             &call(
-                "cameras.settings.update",
+                "cameras_settings_update",
                 &serde_json::json!({
                     "camera": "cam-front", "changes": {"osdSettings": {"isNameEnabled": false}}, "confirm": true
                 }),
@@ -1271,7 +1271,7 @@ async fn ptz_preset_reports_acceptance_without_claiming_position_verification() 
     let output = handler_for(&server)
         .call(
             &call(
-                "cameras.ptz.control",
+                "cameras_ptz_control",
                 &serde_json::json!({
                     "camera": "cam-front", "action": "gotoPreset", "slot": -1,
                     "confirm": true,
@@ -1314,7 +1314,7 @@ async fn ptz_stop_verifies_the_reported_idle_state() {
     let output = handler_for(&server)
         .call(
             &call(
-                "cameras.ptz.control",
+                "cameras_ptz_control",
                 &serde_json::json!({
                     "camera": "cam-front", "action": "stopPatrol", "confirm": true,
                 }),
@@ -1343,7 +1343,7 @@ async fn ptz_rejects_invalid_action_shape() {
     ] {
         assert!(
             handler
-                .call(&call("cameras.ptz.control", &arguments), None)
+                .call(&call("cameras_ptz_control", &arguments), None)
                 .await
                 .is_err()
         );
@@ -1488,7 +1488,7 @@ async fn cameras_search_reports_public_inventory_without_inventing_local_state()
     let handler = handler_for(&server);
 
     let result = handler
-        .call(&call("cameras.search", &serde_json::json!({})), None)
+        .call(&call("cameras_search", &serde_json::json!({})), None)
         .await
         .expect("cameras search");
     let output = result.structured_content.expect("structured");
@@ -1529,7 +1529,7 @@ async fn local_bootstrap_restores_camera_filters_and_operational_state() {
     let result = handler
         .call(
             &call(
-                "cameras.search",
+                "cameras_search",
                 &serde_json::json!({"model": "doorbell", "class": "doorbell"}),
             ),
             None,
@@ -1602,7 +1602,7 @@ async fn local_bootstrap_fields_can_be_requested_without_losing_their_values() {
     let camera = handler
         .call(
             &call(
-                "cameras.status",
+                "cameras_status",
                 &serde_json::json!({
                     "camera": "cam-front", "detailFields": ["channels", "wifiConnectionState"]
                 }),
@@ -1625,7 +1625,7 @@ async fn local_bootstrap_fields_can_be_requested_without_losing_their_values() {
     let full_camera = handler
         .call(
             &call(
-                "cameras.status",
+                "cameras_status",
                 &serde_json::json!({
                     "camera": "cam-front", "includeDetails": true
                 }),
@@ -1677,7 +1677,7 @@ async fn cameras_search_filters_by_query_and_state() {
 
     let by_name = handler
         .call(
-            &call("cameras.search", &serde_json::json!({"query": "garden"})),
+            &call("cameras_search", &serde_json::json!({"query": "garden"})),
             None,
         )
         .await
@@ -1688,7 +1688,7 @@ async fn cameras_search_filters_by_query_and_state() {
 
     let by_state = handler
         .call(
-            &call("cameras.search", &serde_json::json!({"state": "connected"})),
+            &call("cameras_search", &serde_json::json!({"state": "connected"})),
             None,
         )
         .await
@@ -1706,7 +1706,7 @@ async fn a_bounded_page_names_its_continuation() {
 
     let result = handler
         .call(
-            &call("cameras.search", &serde_json::json!({"limit": 2})),
+            &call("cameras_search", &serde_json::json!({"limit": 2})),
             None,
         )
         .await
@@ -1721,7 +1721,7 @@ async fn a_bounded_page_names_its_continuation() {
     let last = handler
         .call(
             &call(
-                "cameras.search",
+                "cameras_search",
                 &serde_json::json!({"limit": 2, "offset": 2}),
             ),
             None,
@@ -1743,7 +1743,7 @@ async fn cameras_status_selects_by_id_or_exact_name() {
 
     let by_id = handler
         .call(
-            &call("cameras.status", &serde_json::json!({"camera": "cam-shed"})),
+            &call("cameras_status", &serde_json::json!({"camera": "cam-shed"})),
             None,
         )
         .await
@@ -1755,7 +1755,7 @@ async fn cameras_status_selects_by_id_or_exact_name() {
 
     let by_name = handler
         .call(
-            &call("cameras.status", &serde_json::json!({"camera": "étage"})),
+            &call("cameras_status", &serde_json::json!({"camera": "étage"})),
             None,
         )
         .await
@@ -1783,7 +1783,7 @@ async fn camera_snapshot_returns_image_content_and_small_metadata() {
     let result = handler_for(&server)
         .call(
             &call(
-                "cameras.snapshot",
+                "cameras_snapshot",
                 &serde_json::json!({"camera": "front door", "channel": "package", "highQuality": true}),
             ),
             None,
@@ -1823,7 +1823,7 @@ async fn camera_snapshot_returns_original_jpeg_typed_body_as_image_content() {
     let result = handler_for(&server)
         .call(
             &call(
-                "cameras.snapshot",
+                "cameras_snapshot",
                 &serde_json::json!({"camera": "cam-front"}),
             ),
             None,
@@ -1915,7 +1915,7 @@ async fn camera_snapshot_accepts_a_display_name_from_local_inventory() {
     let result = handler_with_events(&server)
         .call(
             &call(
-                "cameras.snapshot",
+                "cameras_snapshot",
                 &serde_json::json!({"camera": "Local Front Door"}),
             ),
             None,
@@ -1949,7 +1949,7 @@ async fn camera_snapshot_refuses_name_when_local_inventory_is_partial() {
 
     let error = handler
         .call(
-            &call("cameras.snapshot", &serde_json::json!({"camera": "Side"})),
+            &call("cameras_snapshot", &serde_json::json!({"camera": "Side"})),
             None,
         )
         .await
@@ -1969,7 +1969,7 @@ async fn camera_snapshot_refuses_name_when_local_inventory_is_partial() {
     let by_id = handler
         .call(
             &call(
-                "cameras.snapshot",
+                "cameras_snapshot",
                 &serde_json::json!({"camera": "cam-front"}),
             ),
             None,
@@ -2003,7 +2003,7 @@ async fn a_blank_public_name_keeps_a_separate_usable_local_display_name() {
     let output = handler
         .call(
             &call(
-                "cameras.status",
+                "cameras_status",
                 &serde_json::json!({"camera": "Local Front Door"}),
             ),
             None,
@@ -2035,7 +2035,7 @@ async fn a_returned_256_character_camera_name_remains_selectable() {
 
     let result = handler
         .call(
-            &call("cameras.status", &serde_json::json!({"camera": name})),
+            &call("cameras_status", &serde_json::json!({"camera": name})),
             None,
         )
         .await
@@ -2061,7 +2061,7 @@ async fn an_ambiguous_camera_name_is_refused_rather_than_resolved_by_position() 
 
     let error = handler
         .call(
-            &call("cameras.status", &serde_json::json!({"camera": "Side"})),
+            &call("cameras_status", &serde_json::json!({"camera": "Side"})),
             None,
         )
         .await
@@ -2085,7 +2085,7 @@ async fn duplicate_public_camera_ids_fail_instead_of_merging_records() {
     let handler = handler_for(&server);
 
     let error = handler
-        .call(&call("cameras.search", &serde_json::json!({})), None)
+        .call(&call("cameras_search", &serde_json::json!({})), None)
         .await
         .expect_err("duplicate ids");
     assert!(error.message.contains("duplicate id"));
@@ -2105,7 +2105,7 @@ async fn public_cameras_may_share_a_physical_hardware_identity() {
     .await;
 
     let result = handler_for(&server)
-        .call(&call("cameras.search", &serde_json::json!({})), None)
+        .call(&call("cameras_search", &serde_json::json!({})), None)
         .await
         .expect("shared physical identity");
     assert_eq!(result.structured_content.expect("structured")["total"], 2);
@@ -2218,7 +2218,7 @@ async fn duplicate_local_camera_ids_keep_the_bootstrap_response() {
     let handler = handler_with_events(&server);
 
     let inventory = handler
-        .call(&call("cameras.search", &serde_json::json!({})), None)
+        .call(&call("cameras_search", &serde_json::json!({})), None)
         .await
         .expect("public inventory remains available")
         .structured_content
@@ -2232,7 +2232,7 @@ async fn duplicate_local_camera_ids_keep_the_bootstrap_response() {
     let error = handler
         .call(
             &call(
-                "cameras.status",
+                "cameras_status",
                 &serde_json::json!({"camera": "cam-front", "includeDetails": true}),
             ),
             None,
@@ -2255,7 +2255,7 @@ async fn logical_cameras_may_share_hardware_identity_across_sources() {
     local_console_with(&server, bootstrap).await;
 
     let result = handler_with_events(&server)
-        .call(&call("cameras.search", &serde_json::json!({})), None)
+        .call(&call("cameras_search", &serde_json::json!({})), None)
         .await
         .expect("shared hardware identity");
     let output = result.structured_content.expect("structured");
@@ -2276,7 +2276,7 @@ async fn the_same_camera_id_with_conflicting_hardware_identity_fails_loudly() {
     local_console_with(&server, bootstrap.clone()).await;
 
     let error = handler_with_events(&server)
-        .call(&call("cameras.search", &serde_json::json!({})), None)
+        .call(&call("cameras_search", &serde_json::json!({})), None)
         .await
         .expect_err("conflicting camera identity");
     assert!(error.message.contains("camera identities conflict"));
@@ -2294,7 +2294,7 @@ async fn a_conflicting_local_recorder_cannot_supply_camera_global_state() {
     local_console_with(&server, bootstrap.clone()).await;
 
     let error = handler_with_events(&server)
-        .call(&call("cameras.search", &serde_json::json!({})), None)
+        .call(&call("cameras_search", &serde_json::json!({})), None)
         .await
         .expect_err("conflicting recorder identity");
     assert!(error.message.contains("recorder identities conflict"));
@@ -2315,7 +2315,7 @@ async fn partial_local_inventory_never_turns_model_filter_into_a_false_empty_res
 
     let error = handler
         .call(
-            &call("cameras.search", &serde_json::json!({"model": "G5"})),
+            &call("cameras_search", &serde_json::json!({"model": "G5"})),
             None,
         )
         .await
@@ -2323,7 +2323,7 @@ async fn partial_local_inventory_never_turns_model_filter_into_a_false_empty_res
     assert!(error.message.contains("model filtering is unavailable"));
 
     let output = handler
-        .call(&call("cameras.search", &serde_json::json!({})), None)
+        .call(&call("cameras_search", &serde_json::json!({})), None)
         .await
         .expect("public inventory still works")
         .structured_content
@@ -2345,7 +2345,7 @@ async fn a_blank_local_market_name_is_not_complete_model_data() {
 
     let error = handler
         .call(
-            &call("cameras.search", &serde_json::json!({"model": "G5"})),
+            &call("cameras_search", &serde_json::json!({"model": "G5"})),
             None,
         )
         .await
@@ -2354,7 +2354,7 @@ async fn a_blank_local_market_name_is_not_complete_model_data() {
 
     let camera = handler
         .call(
-            &call("cameras.status", &serde_json::json!({"camera": "Shed"})),
+            &call("cameras_status", &serde_json::json!({"camera": "Shed"})),
             None,
         )
         .await
@@ -2750,8 +2750,8 @@ async fn camera_name_selection_refuses_an_extra_local_camera_namespace() {
         .await;
     let handler = handler_with_events(&server);
 
-    for tool in ["cameras.status", "protect.events"] {
-        let arguments = if tool == "cameras.status" {
+    for tool in ["cameras_status", "protect.events"] {
+        let arguments = if tool == "cameras_status" {
             serde_json::json!({"camera": "Front Door"})
         } else {
             serde_json::json!({"start": 1000, "end": 2000, "camera": "Front Door"})
@@ -2930,7 +2930,7 @@ async fn configured_local_session_reports_unavailable_when_bootstrap_cannot_be_r
     let handler = handler_with_events(&server);
 
     let output = handler
-        .call(&call("cameras.search", &serde_json::json!({})), None)
+        .call(&call("cameras_search", &serde_json::json!({})), None)
         .await
         .expect("public inventory")
         .structured_content
@@ -2945,7 +2945,7 @@ async fn configured_local_session_reports_unavailable_when_bootstrap_cannot_be_r
     let status = handler
         .call(
             &call(
-                "cameras.status",
+                "cameras_status",
                 &serde_json::json!({"camera": "cam-front"}),
             ),
             None,
@@ -2985,7 +2985,7 @@ async fn configured_local_session_reports_unavailable_when_bootstrap_cannot_be_r
     let details_error = handler
         .call(
             &call(
-                "cameras.status",
+                "cameras_status",
                 &serde_json::json!({"camera": "cam-front", "includeDetails": true}),
             ),
             None,
@@ -2996,7 +2996,7 @@ async fn configured_local_session_reports_unavailable_when_bootstrap_cannot_be_r
 
     let filter_error = handler
         .call(
-            &call("cameras.search", &serde_json::json!({"model": "G5"})),
+            &call("cameras_search", &serde_json::json!({"model": "G5"})),
             None,
         )
         .await
@@ -3033,7 +3033,7 @@ async fn malformed_local_bootstrap_reaches_camera_results_and_errors() {
     let handler = handler_with_events(&server);
 
     let output = handler
-        .call(&call("cameras.search", &serde_json::json!({})), None)
+        .call(&call("cameras_search", &serde_json::json!({})), None)
         .await
         .expect("public camera inventory")
         .structured_content
@@ -3049,7 +3049,7 @@ async fn malformed_local_bootstrap_reaches_camera_results_and_errors() {
     let error = handler
         .call(
             &call(
-                "cameras.status",
+                "cameras_status",
                 &serde_json::json!({"camera": "cam-front", "includeDetails": true}),
             ),
             None,
@@ -3073,8 +3073,8 @@ async fn a_console_without_the_integration_api_is_refused_by_every_camera_tool()
     let handler = handler_for(&server);
 
     for (tool, arguments) in [
-        ("cameras.search", serde_json::json!({})),
-        ("cameras.status", serde_json::json!({"camera": "cam-a"})),
+        ("cameras_search", serde_json::json!({})),
+        ("cameras_status", serde_json::json!({"camera": "cam-a"})),
         ("protect.overview", serde_json::json!({})),
         (
             "protect.events",
@@ -3097,7 +3097,7 @@ async fn an_available_console_with_no_cameras_returns_an_empty_inventory() {
     let server = MockServer::start().await;
     console_with(&server, serde_json::json!([])).await;
     let output = handler_for(&server)
-        .call(&call("cameras.search", &serde_json::json!({})), None)
+        .call(&call("cameras_search", &serde_json::json!({})), None)
         .await
         .expect("available empty inventory")
         .structured_content
@@ -3113,8 +3113,8 @@ async fn a_network_runtime_rejects_every_protect_tool_as_outside_its_catalog() {
     let handler = handler_without_protect(&server);
 
     for (tool, arguments) in [
-        ("cameras.search", serde_json::json!({})),
-        ("cameras.status", serde_json::json!({"camera": "cam-a"})),
+        ("cameras_search", serde_json::json!({})),
+        ("cameras_status", serde_json::json!({"camera": "cam-a"})),
         ("protect.overview", serde_json::json!({})),
         (
             "protect.events",
@@ -3150,7 +3150,7 @@ async fn unavailable_model_and_class_filters_fail_explicitly() {
     let handler = handler_for(&server);
 
     let inventory = handler
-        .call(&call("cameras.search", &serde_json::json!({})), None)
+        .call(&call("cameras_search", &serde_json::json!({})), None)
         .await
         .expect("public inventory without a name")
         .structured_content
@@ -3160,7 +3160,7 @@ async fn unavailable_model_and_class_filters_fail_explicitly() {
 
     let model_error = handler
         .call(
-            &call("cameras.search", &serde_json::json!({"model": "G5"})),
+            &call("cameras_search", &serde_json::json!({"model": "G5"})),
             None,
         )
         .await
@@ -3173,7 +3173,7 @@ async fn unavailable_model_and_class_filters_fail_explicitly() {
 
     let class_error = handler
         .call(
-            &call("cameras.search", &serde_json::json!({"class": "doorbell"})),
+            &call("cameras_search", &serde_json::json!({"class": "doorbell"})),
             None,
         )
         .await

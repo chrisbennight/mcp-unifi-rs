@@ -354,13 +354,13 @@ async fn http_lists_tools_and_reads_without_gateway_identity_or_sessions() {
             .as_array()
             .unwrap()
             .iter()
-            .any(|tool| tool["name"] == "cameras.search")
+            .any(|tool| tool["name"] == "cameras_search")
     );
     let (status, body) = json_response(
         router,
         request(&message(
             "tools/call",
-            json!({"name":"cameras.search","arguments":{}}),
+            json!({"name":"cameras_search","arguments":{}}),
         )),
     )
     .await;
@@ -481,7 +481,7 @@ async fn stdio_accepts_fragmented_current_messages_lists_and_reads_with_no_http_
         message("tools/list", json!({})),
         message(
             "tools/call",
-            json!({"name":"cameras.search","arguments":{}}),
+            json!({"name":"cameras_search","arguments":{}}),
         ),
     ] {
         let bytes = format!("{body}\n");

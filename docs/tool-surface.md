@@ -28,7 +28,7 @@ OpenAPI specification, including the `/v1/sites/{siteId}/hotspot/vouchers` page.
 ## Reads
 
 Reads are annotated read-only, idempotent, and non-destructive. Most are
-classified `low` risk. `cameras.streams.list`, `vouchers.search`, and
+classified `low` risk. `cameras_streams_list`, `vouchers.search`, and
 `vouchers.status` carry `high` risk metadata because they return usable access
 credentials. Configuration, source and Protect records also carry sensitivity
 metadata in the executable registry. The gateway decides caller access.
@@ -537,16 +537,16 @@ endpoint returns one object rather than an array. The server accepts optional
 product type, GUID, MAC, and microphone fields when a release supplies them,
 but never requires those extensions.
 
-`cameras.search` always pages and filters on camera id, name, and the console's
+`cameras_search` always pages and filters on camera id, name, and the console's
 reported state. Hardware-model and class filters fail explicitly while the
 local facts needed to answer them are unavailable, rather than returning a
-misleading empty result. `cameras.status` takes an id or an exact
+misleading empty result. `cameras_status` takes an id or an exact
 reported name or display name and refuses an ambiguous name rather than
 resolving it by position. `protect.overview` groups cameras by the state words
 the console itself used and wraps the official single NVR object in its
 recorder list.
 
-`cameras.status` can include the complete original local camera record with
+`cameras_status` can include the complete original local camera record with
 `includeDetails: true`, or selected top-level fields with `detailFields`.
 `protect.overview` accepts `detailFields` to return selected top-level fields
 from the original local bootstrap, including recorder, account, and user
@@ -559,9 +559,9 @@ use only the Integration API key and require no local session or camera
 inventory reads. All fields remain available as `record`; large records move
 to labeled content with `recordInContent`. `detailFields` applies to the
 default `summary` view.
-If the optional local inventory read fails, `cameras.search` and
+If the optional local inventory read fails, `cameras_search` and
 `protect.overview` include the controller error in
-`capabilities.localUnavailableReason`, and `cameras.status` includes it in
+`capabilities.localUnavailableReason`, and `cameras_status` includes it in
 `localError`. Requests that need the missing local data return that error.
 If the local bootstrap fails camera or recorder validation, that error includes
 the complete accepted bootstrap body and the field that failed validation.
@@ -573,7 +573,7 @@ returns that error directly. If public and local camera or recorder identities
 conflict, the error includes both accepted source responses so the discrepancy
 can be inspected without a second request.
 
-`cameras.snapshot` fetches a JPEG from the official Protect API by camera id
+`cameras_snapshot` fetches a JPEG from the official Protect API by camera id
 or exact reported name. It returns MCP image content plus small structured
 metadata, so an agent can inspect a frame without receiving a base64 string
 as text. The `channel` input chooses `main` (default) or `package`; the latter
@@ -678,7 +678,7 @@ while an empty inventory has `totalCount: 0`. The upstream endpoints return
 complete arrays; this server pages the bounded response locally. Large pages
 and complete detail records remain available.
 
-### `cameras.pos.transaction`
+### `cameras_pos_transaction`
 
 This tool previews and, when `confirm` is true, submits one point-of-sale
 transaction for an exact Protect camera id through the API documented in
@@ -769,8 +769,8 @@ reported without claiming verification. Controller failures retain their full
 bodies, and large accepted records move to labeled content blocks with
 corresponding flags.
 
-`cameras.settings.read` returns the complete camera record, including the
-controller's LCD message and other reported fields. `cameras.settings.update`
+`cameras_settings_read` returns the complete camera record, including the
+controller's LCD message and other reported fields. `cameras_settings_update`
 patches only named settings. It accepts the documented doorbell LCD message
 types `DO_NOT_DISTURB`, `LEAVE_PACKAGE_AT_DOOR`, `CUSTOM_MESSAGE`, and `IMAGE`.
 Custom text and image asset names use the `text` field; an explicit `null`
@@ -788,18 +788,18 @@ If an accepted patch response names another camera or reports a different
 resource type, the error includes the complete controller body and the field
 that did not match.
 
-`cameras.ptz.control` previews or runs a preset move, patrol start, or patrol
+`cameras_ptz_control` previews or runs a preset move, patrol start, or patrol
 stop for one camera. A preset slot of `-1` means home; patrol slots are `0` to
 `4`. Confirmed patrol actions read the reported active slot back and state
 whether it matches. The official API does not report position after a preset
 move, so that action reports controller acceptance without claiming position
-verification. `cameras.status` includes `activePatrolSlot` when reported by the
+verification. `cameras_status` includes `activePatrolSlot` when reported by the
 console; null means no patrol is running. A failed patrol read-back returns the
 controller response in `readbackError`. Every confirmed PTZ action returns its
 accepted HTTP status and complete controller body, even when a later readback
 fails or times out. Large bodies and readback errors move to labeled content.
 
-`cameras.microphone.disable` previews the complete camera record by default.
+`cameras_microphone_disable` previews the complete camera record by default.
 With `confirm: true`, it sends the official permanent microphone-disable POST
 once, returns the accepted status and complete controller body, then reads the
 complete camera record again. `verified` is true only when the camera reports
@@ -823,10 +823,10 @@ default, adjustable to 4 MiB). Uploads above that default require a higher
 configured ingress limit or stdio. Large accepted records move to labeled
 content blocks.
 
-`cameras.streams.list` returns the existing RTSPS stream URLs for a camera.
+`cameras_streams_list` returns the existing RTSPS stream URLs for a camera.
 These URLs grant access to the camera feed, so the result is classified high
 risk and sensitive. The gateway decides caller access in gateway mode.
-`cameras.streams.update` previews by default;
+`cameras_streams_update` previews by default;
 with `confirm`, it creates or removes one or more distinct qualities: `high`,
 `medium`, `low`, or `package`. A created URL is returned even if the follow-up
 readback fails or times out. Creation and removal return their accepted HTTP
@@ -837,7 +837,7 @@ a labeled text content block with a corresponding `InContent` marker, so an
 accepted action result remains available.
 `package` requires a camera with a package camera.
 
-`cameras.talkback.start` previews or creates a talkback session. A confirmed
+`cameras_talkback_start` previews or creates a talkback session. A confirmed
 call returns its RTP URL, codec, sampling rate, bit depth, and accepted HTTP
 status and complete controller body. Large bodies move to labeled MCP content
 with an explicit marker. The API does not
@@ -921,12 +921,12 @@ it.
 | `vouchers.create` | **no** | no | yes |
 | `vouchers.revoke` | yes | no | yes |
 | `vouchers.revoke_matching` | no | yes | yes |
-| `cameras.ptz.control` | **no** | no | yes |
-| `cameras.microphone.disable` | yes | no | yes |
+| `cameras_ptz_control` | **no** | no | yes |
+| `cameras_microphone_disable` | yes | no | yes |
 | `protect.assets.upload` | **no** | yes | yes |
-| `cameras.settings.update` | yes | no | yes |
-| `cameras.streams.update` | **no** | no | yes |
-| `cameras.talkback.start` | **no** | no | yes |
+| `cameras_settings_update` | yes | no | yes |
+| `cameras_streams_update` | **no** | no | yes |
+| `cameras_talkback_start` | **no** | no | yes |
 
 ### Bulk voucher revocation
 
