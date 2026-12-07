@@ -44,14 +44,14 @@ async fn viewer_and_liveview_lists_page_complete_records_and_read_details() {
     for (route, tool, field, id_field, id) in [
         (
             "viewers",
-            "protect.viewers",
+            "protect_viewers",
             "viewers",
             "viewerId",
             "viewer-2",
         ),
         (
             "liveviews",
-            "protect.liveviews",
+            "protect_liveviews",
             "liveviews",
             "liveviewId",
             "liveview-2",
@@ -83,7 +83,7 @@ async fn viewer_and_liveview_lists_page_complete_records_and_read_details() {
 
         let first_page = handler
             .call(
-                &call(&format!("{tool}.list"), &serde_json::json!({"limit": 1})),
+                &call(&format!("{tool}_list"), &serde_json::json!({"limit": 1})),
                 None,
             )
             .await
@@ -102,7 +102,7 @@ async fn viewer_and_liveview_lists_page_complete_records_and_read_details() {
         let second_page = handler
             .call(
                 &call(
-                    &format!("{tool}.list"),
+                    &format!("{tool}_list"),
                     &serde_json::json!({"offset": 1, "limit": 1}),
                 ),
                 None,
@@ -117,7 +117,7 @@ async fn viewer_and_liveview_lists_page_complete_records_and_read_details() {
         let detail = handler
             .call(
                 &call(
-                    &format!("{tool}.status"),
+                    &format!("{tool}_status"),
                     &serde_json::json!({(id_field): id}),
                 ),
                 None,
@@ -138,8 +138,8 @@ async fn viewer_and_liveview_lists_page_complete_records_and_read_details() {
 #[tokio::test]
 async fn wrong_view_identity_keeps_the_complete_controller_response() {
     for (route, tool, id_field) in [
-        ("viewers", "protect.viewers.status", "viewerId"),
-        ("liveviews", "protect.liveviews.status", "liveviewId"),
+        ("viewers", "protect_viewers_status", "viewerId"),
+        ("liveviews", "protect_liveviews_status", "liveviewId"),
     ] {
         let server = MockServer::start().await;
         let response = serde_json::json!({
@@ -172,7 +172,7 @@ async fn empty_viewer_inventory_is_distinct_from_an_absent_route() {
         .mount(&server)
         .await;
     let empty = handler_for(&server)
-        .call(&call("protect.viewers.list", &serde_json::json!({})), None)
+        .call(&call("protect_viewers_list", &serde_json::json!({})), None)
         .await
         .expect("empty inventory")
         .structured_content
@@ -188,7 +188,7 @@ async fn empty_viewer_inventory_is_distinct_from_an_absent_route() {
         .mount(&server)
         .await;
     let error = handler_for(&server)
-        .call(&call("protect.viewers.list", &serde_json::json!({})), None)
+        .call(&call("protect_viewers_list", &serde_json::json!({})), None)
         .await
         .expect_err("missing route");
     assert!(error.message.contains("HTTP 404: viewer route absent"));
@@ -207,7 +207,7 @@ async fn viewer_settings_preview_preserves_an_explicit_null_without_patching() {
     let result = handler_for(&server)
         .call(
             &call(
-                "protect.viewers.settings.update",
+                "protect_viewers_settings_update",
                 &serde_json::json!({
                     "viewerId":"viewer-1", "changes":{"liveview":null}
                 }),
@@ -257,7 +257,7 @@ async fn viewer_settings_patch_returns_complete_response_and_readback() {
     let result = handler_for(&server)
         .call(
             &call(
-                "protect.viewers.settings.update",
+                "protect_viewers_settings_update",
                 &serde_json::json!({
                     "viewerId":"viewer-1", "changes":{"name":"New","liveview":null}, "confirm":true
                 }),
@@ -308,7 +308,7 @@ async fn viewer_patch_with_a_different_response_id_remains_applied() {
     let result = handler_for(&server)
         .call(
             &call(
-                "protect.viewers.settings.update",
+                "protect_viewers_settings_update",
                 &serde_json::json!({
                     "viewerId":"viewer-1", "changes":{"name":"New"}, "confirm":true
                 }),
@@ -355,7 +355,7 @@ async fn large_accepted_viewer_patch_response_remains_available() {
     let result = handler_for(&server)
         .call(
             &call(
-                "protect.viewers.settings.update",
+                "protect_viewers_settings_update",
                 &serde_json::json!({
                     "viewerId":"viewer-1", "changes":{"name":"New"}, "confirm":true
                 }),
@@ -404,7 +404,7 @@ async fn viewer_patch_readback_error_keeps_the_controller_failure() {
     let result = handler_for(&server)
         .call(
             &call(
-                "protect.viewers.settings.update",
+                "protect_viewers_settings_update",
                 &serde_json::json!({
                     "viewerId":"viewer-1", "changes":{"name":"New"}, "confirm":true
                 }),
@@ -434,7 +434,7 @@ async fn exact_liveview_layout_outside_the_documented_range_sends_no_request() {
             r#"{{"operation":"create","changes":{{"name":"Lobby","layout":{layout}}},"confirm":true}}"#
         )).expect("exact layout");
         let error = handler_for(&server)
-            .call(&call("protect.liveviews.configure", &arguments), None)
+            .call(&call("protect_liveviews_configure", &arguments), None)
             .await
             .expect_err("outside documented layout range");
         assert!(error.message.contains("layout must be between 1 and 26"));
@@ -458,7 +458,7 @@ async fn liveview_create_previews_a_typed_layout_without_an_upstream_call() {
     let result = handler_for(&server)
         .call(
             &call(
-                "protect.liveviews.configure",
+                "protect_liveviews_configure",
                 &serde_json::json!({
                     "operation":"create", "changes":changes
                 }),
@@ -503,7 +503,7 @@ async fn liveview_create_returns_the_complete_response_and_verifies_readback() {
     let result = handler_for(&server)
         .call(
             &call(
-                "protect.liveviews.configure",
+                "protect_liveviews_configure",
                 &serde_json::json!({
                     "operation":"create", "changes":changes, "confirm":true
                 }),
@@ -558,7 +558,7 @@ async fn liveview_update_patches_only_named_fields_and_reads_back() {
     let result = handler_for(&server)
         .call(
             &call(
-                "protect.liveviews.configure",
+                "protect_liveviews_configure",
                 &serde_json::json!({
                     "operation":"update", "liveviewId":"view-1", "changes":changes, "confirm":true
                 }),
@@ -604,7 +604,7 @@ async fn liveview_patch_without_an_id_returns_the_accepted_response_and_readback
         .mount(&server)
         .await;
     let result = handler_for(&server)
-        .call(&call("protect.liveviews.configure", &serde_json::json!({
+        .call(&call("protect_liveviews_configure", &serde_json::json!({
             "operation":"update", "liveviewId":"view-1", "changes":{"name":"New"}, "confirm":true
         })), None)
         .await
@@ -631,7 +631,7 @@ async fn rejected_liveview_create_keeps_the_complete_controller_error() {
     let error = handler_for(&server)
         .call(
             &call(
-                "protect.liveviews.configure",
+                "protect_liveviews_configure",
                 &serde_json::json!({
                     "operation":"create", "changes":{"name":"Lobby"}, "confirm":true
                 }),
@@ -657,7 +657,7 @@ async fn accepted_liveview_create_without_an_id_keeps_its_result() {
     let result = handler_for(&server)
         .call(
             &call(
-                "protect.liveviews.configure",
+                "protect_liveviews_configure",
                 &serde_json::json!({
                     "operation":"create", "changes":{"name":"Lobby"}, "confirm":true
                 }),
@@ -704,7 +704,7 @@ async fn large_liveview_create_response_remains_available_in_content() {
     let result = handler_for(&server)
         .call(
             &call(
-                "protect.liveviews.configure",
+                "protect_liveviews_configure",
                 &serde_json::json!({
                     "operation":"create", "changes":{"name":"Lobby"}, "confirm":true
                 }),

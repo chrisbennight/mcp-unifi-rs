@@ -33,7 +33,7 @@ changes preview before you confirm them.
   manage RTSPS stream handles, and start talkback sessions.
   An optional local account adds recording details, recorder health, and
   historical detections. Event search can include additional controller fields on request;
-  `protect.event.thumbnail` returns a selected event's JPEG.
+  `protect_event_thumbnail` returns a selected event's JPEG.
 - **Review a network change before applying it.** Preview a wireless-network
   update or a selected device action. The gateway decides who may invoke a
   write; confirmation is explicit, and previews do not change the controller.

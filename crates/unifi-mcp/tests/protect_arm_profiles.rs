@@ -52,7 +52,7 @@ async fn arm_profile_list_pages_full_controller_records() {
         .await;
     let result = handler_for(&server)
         .call(
-            &call("protect.arm_profiles.list", json!({"offset":1,"limit":1})),
+            &call("protect_arm_profiles_list", json!({"offset":1,"limit":1})),
             None,
         )
         .await
@@ -79,7 +79,7 @@ async fn a_single_large_arm_profile_remains_retrievable() {
         .mount(&server)
         .await;
     let result = handler_for(&server)
-        .call(&call("protect.arm_profiles.list", json!({"limit":1})), None)
+        .call(&call("protect_arm_profiles_list", json!({"limit":1})), None)
         .await
         .expect("complete large profile");
     let structured = result.structured_content.expect("structured result");
@@ -150,7 +150,7 @@ async fn arm_profile_operations_use_documented_routes_and_preserve_accepted_body
         }
         input["confirm"] = json!(true);
         let result = handler_for(&server)
-            .call(&call("protect.arm_profiles.configure", input), None)
+            .call(&call("protect_arm_profiles_configure", input), None)
             .await
             .expect("accepted arm-profile operation")
             .structured_content
@@ -200,7 +200,7 @@ async fn alarm_actions_use_documented_routes_and_no_request_body() {
             .await;
         input["confirm"] = json!(true);
         let result = handler_for(&server)
-            .call(&call("protect.alarms.action", input), None)
+            .call(&call("protect_alarms_action", input), None)
             .await
             .expect("accepted alarm action")
             .structured_content
@@ -222,7 +222,7 @@ async fn preview_and_invalid_arm_profile_send_no_write() {
     let preview = handler
         .call(
             &call(
-                "protect.arm_profiles.configure",
+                "protect_arm_profiles_configure",
                 json!({"operation":"select","profileId":"profile-1"}),
             ),
             None,
@@ -236,7 +236,7 @@ async fn preview_and_invalid_arm_profile_send_no_write() {
     let error = handler
         .call(
             &call(
-                "protect.arm_profiles.configure",
+                "protect_arm_profiles_configure",
                 json!({"operation":"create","changes":{"name":"Away"},"confirm":true}),
             ),
             None,
@@ -266,7 +266,7 @@ async fn alarm_rejection_keeps_the_full_controller_error() {
     let error = handler_for(&server)
         .call(
             &call(
-                "protect.alarms.action",
+                "protect_alarms_action",
                 json!({"action":"enable","confirm":true}),
             ),
             None,
@@ -296,7 +296,7 @@ async fn arm_profile_write_keeps_large_accepted_body_and_readback_error() {
         .await;
     let result = handler_for(&server)
         .call(
-            &call("protect.arm_profiles.configure", json!({"operation":"update","profileId":"profile-1","changes":{"name":"Home"},"confirm":true})),
+            &call("protect_arm_profiles_configure", json!({"operation":"update","profileId":"profile-1","changes":{"name":"Home"},"confirm":true})),
             None,
         )
         .await

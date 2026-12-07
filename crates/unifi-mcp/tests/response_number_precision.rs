@@ -142,7 +142,7 @@ async fn protect_record_numbers_survive_mcp_serialization() {
     let handler = UnifiMcp::new_protect("fixture", Arc::new(protect), None);
     let result = output(
         &handler,
-        "protect.devices.status",
+        "protect_devices_status",
         json!({"kind":"sensor","deviceId":"sensor-1"}),
     )
     .await;

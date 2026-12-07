@@ -1644,7 +1644,7 @@ async fn local_bootstrap_fields_can_be_requested_without_losing_their_values() {
     let overview = handler
         .call(
             &call(
-                "protect.overview",
+                "protect_overview",
                 &serde_json::json!({
                     "detailFields": ["authUser", "nvr", "users"]
                 }),
@@ -1866,7 +1866,7 @@ async fn protect_event_thumbnail_returns_image_content_for_the_event_id() {
     let result = handler_with_events(&server)
         .call(
             &call(
-                "protect.event.thumbnail",
+                "protect_event_thumbnail",
                 &serde_json::json!({"event": "event-1"}),
             ),
             None,
@@ -2125,7 +2125,7 @@ async fn protect_overview_groups_by_the_consoles_own_state_words() {
     let handler = handler_for(&server);
 
     let result = handler
-        .call(&call("protect.overview", &serde_json::json!({})), None)
+        .call(&call("protect_overview", &serde_json::json!({})), None)
         .await
         .expect("overview");
     let output = result.structured_content.expect("structured");
@@ -2164,7 +2164,7 @@ async fn protect_overview_reports_enriched_recorder_storage_and_recording_state(
     let handler = handler_with_events(&server);
 
     let output = handler
-        .call(&call("protect.overview", &serde_json::json!({})), None)
+        .call(&call("protect_overview", &serde_json::json!({})), None)
         .await
         .expect("enriched overview")
         .structured_content
@@ -2379,7 +2379,7 @@ async fn an_unknown_recording_flag_suppresses_the_mixed_overview_summary() {
     let handler = handler_with_events(&server);
 
     let result = handler
-        .call(&call("protect.overview", &serde_json::json!({})), None)
+        .call(&call("protect_overview", &serde_json::json!({})), None)
         .await
         .expect("overview");
     let output = result.structured_content.expect("structured");
@@ -2468,7 +2468,7 @@ async fn protect_events_filters_and_continues_without_a_hidden_scan_ceiling() {
     let first = handler
         .call(
             &call(
-                "protect.events",
+                "protect_events",
                 &serde_json::json!({
                     "start": 1000,
                     "end": 2_592_000_000_u64,
@@ -2501,7 +2501,7 @@ async fn protect_events_filters_and_continues_without_a_hidden_scan_ceiling() {
     let second = handler
         .call(
             &call(
-                "protect.events",
+                "protect_events",
                 &serde_json::json!({"cursor": cursor.clone(), "limit": 2, "includeDetails": true}),
             ),
             None,
@@ -2527,7 +2527,7 @@ async fn protect_events_filters_and_continues_without_a_hidden_scan_ceiling() {
     let selected = handler
         .call(
             &call(
-                "protect.events",
+                "protect_events",
                 &serde_json::json!({"cursor": cursor, "limit": 2, "detailFields": ["metadata"]}),
             ),
             None,
@@ -2565,7 +2565,7 @@ async fn protect_events_serialize_an_empty_detection_label_list() {
     let output = handler_with_events(&server)
         .call(
             &call(
-                "protect.events",
+                "protect_events",
                 &serde_json::json!({"start": 1000, "end": 2000}),
             ),
             None,
@@ -2606,7 +2606,7 @@ async fn protect_event_counts_keep_defaults_and_report_the_existing_read_budget(
             arguments["limit"] = serde_json::json!(requested);
         }
         let output = handler
-            .call(&call("protect.events", &arguments), None)
+            .call(&call("protect_events", &arguments), None)
             .await
             .expect("positive event page")
             .structured_content
@@ -2624,7 +2624,7 @@ async fn protect_event_counts_keep_defaults_and_report_the_existing_read_budget(
     handler
         .call(
             &call(
-                "protect.events",
+                "protect_events",
                 &serde_json::json!({"start": 1000, "end": 6000, "limit": 0}),
             ),
             None,
@@ -2673,7 +2673,7 @@ async fn protect_events_accepts_the_local_display_name_reported_by_search() {
     let output = handler
         .call(
             &call(
-                "protect.events",
+                "protect_events",
                 &serde_json::json!({"start": 1000, "end": 2000, "camera": " étage "}),
             ),
             None,
@@ -2687,7 +2687,7 @@ async fn protect_events_accepts_the_local_display_name_reported_by_search() {
     let error = handler
         .call(
             &call(
-                "protect.events",
+                "protect_events",
                 &serde_json::json!({"start": 1000, "end": 2000, "camera": "Public Front"}),
             ),
             None,
@@ -2714,7 +2714,7 @@ async fn protect_events_refuses_name_selection_from_partial_local_inventory() {
     let error = handler_with_events(&server)
         .call(
             &call(
-                "protect.events",
+                "protect_events",
                 &serde_json::json!({"start": 1000, "end": 2000, "camera": "Front Door"}),
             ),
             None,
@@ -2750,7 +2750,7 @@ async fn camera_name_selection_refuses_an_extra_local_camera_namespace() {
         .await;
     let handler = handler_with_events(&server);
 
-    for tool in ["cameras_status", "protect.events"] {
+    for tool in ["cameras_status", "protect_events"] {
         let arguments = if tool == "cameras_status" {
             serde_json::json!({"camera": "Front Door"})
         } else {
@@ -2799,7 +2799,7 @@ async fn protect_events_refuses_name_selection_when_local_inventory_is_unavailab
     let error = handler_with_events(&server)
         .call(
             &call(
-                "protect.events",
+                "protect_events",
                 &serde_json::json!({"start": 1000, "end": 2000, "camera": "Front Door"}),
             ),
             None,
@@ -2850,7 +2850,7 @@ async fn protect_events_equal_timestamp_boundary_names_the_recovery_path() {
     let error = handler
         .call(
             &call(
-                "protect.events",
+                "protect_events",
                 &serde_json::json!({"start": 1000, "end": 2000, "limit": 2}),
             ),
             None,
@@ -2878,11 +2878,11 @@ async fn protect_events_names_missing_local_session_credentials() {
     let handler = handler_for(&server);
     for (tool, arguments) in [
         (
-            "protect.events",
+            "protect_events",
             serde_json::json!({"start": 1000, "end": 2000}),
         ),
         (
-            "protect.event.thumbnail",
+            "protect_event_thumbnail",
             serde_json::json!({"event": "event-1"}),
         ),
     ] {
@@ -2968,7 +2968,7 @@ async fn configured_local_session_reports_unavailable_when_bootstrap_cannot_be_r
         .mount(&server)
         .await;
     let overview = handler
-        .call(&call("protect.overview", &serde_json::json!({})), None)
+        .call(&call("protect_overview", &serde_json::json!({})), None)
         .await
         .expect("public overview with complete optional error")
         .structured_content
@@ -3006,7 +3006,7 @@ async fn configured_local_session_reports_unavailable_when_bootstrap_cannot_be_r
     let event_error = handler
         .call(
             &call(
-                "protect.events",
+                "protect_events",
                 &serde_json::json!({
                     "camera": "Front Door",
                     "start": 1000,
@@ -3075,9 +3075,9 @@ async fn a_console_without_the_integration_api_is_refused_by_every_camera_tool()
     for (tool, arguments) in [
         ("cameras_search", serde_json::json!({})),
         ("cameras_status", serde_json::json!({"camera": "cam-a"})),
-        ("protect.overview", serde_json::json!({})),
+        ("protect_overview", serde_json::json!({})),
         (
-            "protect.events",
+            "protect_events",
             serde_json::json!({"start": 1000, "end": 2000}),
         ),
     ] {
@@ -3115,13 +3115,13 @@ async fn a_network_runtime_rejects_every_protect_tool_as_outside_its_catalog() {
     for (tool, arguments) in [
         ("cameras_search", serde_json::json!({})),
         ("cameras_status", serde_json::json!({"camera": "cam-a"})),
-        ("protect.overview", serde_json::json!({})),
+        ("protect_overview", serde_json::json!({})),
         (
-            "protect.events",
+            "protect_events",
             serde_json::json!({"start": 1000, "end": 2000}),
         ),
         (
-            "protect.event.thumbnail",
+            "protect_event_thumbnail",
             serde_json::json!({"event": "event-1"}),
         ),
     ] {
@@ -3199,7 +3199,7 @@ async fn the_overview_names_which_console_answered() {
     let handler = handler_for(&server);
 
     let result = handler
-        .call(&call("protect.overview", &serde_json::json!({})), None)
+        .call(&call("protect_overview", &serde_json::json!({})), None)
         .await
         .expect("overview");
     assert_eq!(
