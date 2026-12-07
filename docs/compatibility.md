@@ -100,7 +100,7 @@ Further read-only discovery found the Network Activity view's v2 `traffic`
 endpoint, with explicit `start`, `end`, and `includeUnidentified` parameters.
 It returned useful per-client and application receive/transmit counters on
 Network 10.6.106. The UI describes this view as Internet activity and labels
-received bytes as download and transmitted bytes as upload. `stats.query`
+received bytes as download and transmitted bytes as upload. `stats_query`
 now uses that source for `clientWanHistory` and `dpiApplications`.
 
 The Activity response supplies no per-client collection timestamps or retention
@@ -182,7 +182,7 @@ bounded responses were the compatibility evidence.
 This changes the tool contract: `network_overview` replaces `activeAlarms`
 and `activeAlarmsSaturated` with `recentEvents`, containing 24-hour totals
 and the counting window. High-severity history is not an outstanding alarm
-count. `events.search` replaces `kind` with optional `severity`; rows expose
+count. `events_search` replaces `kind` with optional `severity`; rows expose
 `category` and `severity` instead of `kind` and `subsystem`. `clients_context`
 uses system logs for recent events. Retired routes are not retried.
 

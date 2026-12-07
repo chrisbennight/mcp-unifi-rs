@@ -3954,14 +3954,14 @@ const fn default_voucher_limit() -> usize {
 #[derive(Debug, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields, rename_all = "camelCase")]
 struct VoucherIdInput {
-    /// Exact voucher id from `vouchers.search` or `vouchers.create`.
+    /// Exact voucher id from `vouchers_search` or `vouchers_create`.
     voucher_id: String,
 }
 
 #[derive(Debug, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields, rename_all = "camelCase")]
 struct VoucherRevokeInput {
-    /// Exact voucher id from `vouchers.search` or `vouchers.create`.
+    /// Exact voucher id from `vouchers_search` or `vouchers_create`.
     voucher_id: String,
     /// Delete the voucher. Absent or false previews the effect.
     #[serde(default)]
@@ -10366,7 +10366,7 @@ impl UnifiMcp {
             ));
         }
         let mut warnings = vec![
-            "each voucher code is a guest network credential; codes can also be read through vouchers.search and vouchers.status"
+            "each voucher code is a guest network credential; codes can also be read through vouchers_search and vouchers_status"
                 .to_owned(),
         ];
         if !input.confirm.unwrap_or(false) {
@@ -10406,7 +10406,7 @@ impl UnifiMcp {
             .await;
         if !verification.verified && verification.errors.is_empty() {
             warnings.push(
-                "not every created voucher could be read back with the same id and code; inspect vouchers.status or vouchers.search"
+                "not every created voucher could be read back with the same id and code; inspect vouchers_status or vouchers_search"
                     .to_owned(),
             );
         }
@@ -12456,7 +12456,7 @@ fn voucher_id(raw: &str) -> Result<&str, McpError> {
     let id = raw.trim();
     if id.is_empty() || id.len() > MAXIMUM_QUERY_LENGTH {
         return Err(McpError::invalid_params(
-            "voucherId must be a bounded voucher id from vouchers.search",
+            "voucherId must be a bounded voucher id from vouchers_search",
             None,
         ));
     }
@@ -15056,7 +15056,7 @@ mod tests {
     fn stats_results_validate_against_the_published_output_schema() {
         let tool = TOOL_REGISTRY
             .iter()
-            .find(|spec| spec.name == "stats.query")
+            .find(|spec| spec.name == "stats_query")
             .expect("statistics tool is registered")
             .catalog_tool();
         let schema = Value::Object((*tool.output_schema.expect("output schema")).clone());
@@ -15427,9 +15427,9 @@ mod tests {
         ("firewall.policies.configure", false, true, true),
         ("traffic.matching_lists.configure", false, true, true),
         // Reauthorization replaces the grant and resets traffic counters.
-        ("guests.authorize", false, false, true),
+        ("guests_authorize", false, false, true),
         // Revocation disconnects the client and returns the revoked grant.
-        ("guests.unauthorize", false, false, true),
+        ("guests_unauthorize", false, false, true),
         // Setting the same rule state twice leaves the same state; no secret
         // is involved, and the result names the host a rule exposes.
         ("port_forwards.update", true, false, true),
@@ -15470,10 +15470,10 @@ mod tests {
         ("cameras_streams_update", false, false, true),
         ("cameras_talkback_start", false, false, true),
         // Each call mints another batch; the result carries the credentials.
-        ("vouchers.create", false, false, true),
+        ("vouchers_create", false, false, true),
         // Revoking the same voucher again leaves it absent.
-        ("vouchers.revoke", true, false, true),
-        ("vouchers.revoke_matching", false, true, true),
+        ("vouchers_revoke", true, false, true),
+        ("vouchers_revoke_matching", false, true, true),
     ];
 
     /// The catalog text is what a model reads before choosing arguments, so
@@ -15483,7 +15483,7 @@ mod tests {
     #[test]
     fn a_catalog_description_names_the_selector_its_schema_accepts() {
         for (name, selector) in [
-            ("guests.authorize", "MAC address"),
+            ("guests_authorize", "MAC address"),
             ("clients_control", "MAC address"),
             ("wlans.update", "id"),
         ] {

@@ -403,7 +403,7 @@ async fn later_batch_failure_keeps_previous_publication_and_cancellation_is_prom
     // An ordinary MCP report request stays usable while export is waiting.
     let handler = crate::server::build_handler(&runtime).unwrap();
     let mut request = rmcp::model::CallToolRequestParams::default();
-    request.name = "stats.query".into();
+    request.name = "stats_query".into();
     request.arguments =
         Some(serde_json::from_value(json!({"report":"wanHourly","hours":1})).unwrap());
     let response = tokio::time::timeout(Duration::from_secs(1), handler.call(&request, None))

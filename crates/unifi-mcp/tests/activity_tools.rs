@@ -94,7 +94,7 @@ fn wan() -> Value {
 }
 async fn query(server: &MockServer, args: Value) -> Value {
     handler_for(server)
-        .call(&call("stats.query", &args), None)
+        .call(&call("stats_query", &args), None)
         .await
         .expect("activity report")
         .structured_content
@@ -163,7 +163,7 @@ async fn duplicate_wan_comparison_buckets_keep_the_complete_controller_response(
     let accepted = json!({"meta": {"rc": "ok"}, "data": wan});
 
     let error = handler_for(&server)
-        .call(&call("stats.query", &args("clientWanHistory")), None)
+        .call(&call("stats_query", &args("clientWanHistory")), None)
         .await
         .expect_err("duplicate WAN hour");
     assert!(error.message.contains("invalid or duplicate buckets"));
@@ -397,7 +397,7 @@ async fn malformed_activity_preserves_the_controller_response() {
         login_mock(&server).await;
         activity_mock(&server, data.clone()).await;
         let error = handler_for(&server)
-            .call(&call("stats.query", &args("dpiApplications")), None)
+            .call(&call("stats_query", &args("dpiApplications")), None)
             .await
             .expect_err("malformed activity response");
         assert!(error.message.contains(&data.to_string()));
@@ -417,7 +417,7 @@ async fn activity_validation_error_reaches_the_tool_caller() {
     activity_mock(&server, report.clone()).await;
 
     let error = handler_for(&server)
-        .call(&call("stats.query", &args("clientWanHistory")), None)
+        .call(&call("stats_query", &args("clientWanHistory")), None)
         .await
         .expect_err("invalid activity identity");
     assert!(
@@ -448,7 +448,7 @@ async fn invalid_inputs_make_no_controller_requests() {
     ] {
         assert!(
             handler_for(&server)
-                .call(&call("stats.query", &input), None)
+                .call(&call("stats_query", &input), None)
                 .await
                 .is_err()
         );
@@ -479,7 +479,7 @@ async fn duplicate_counters_and_overflow_fail_loudly() {
         let original_body = data.to_string();
         activity_mock(&server, data).await;
         let error = handler_for(&server)
-            .call(&call("stats.query", &args("clientWanHistory")), None)
+            .call(&call("stats_query", &args("clientWanHistory")), None)
             .await
             .expect_err("invalid counters");
         assert!(error.message.contains(&original_body), "{}", error.message);
@@ -492,7 +492,7 @@ async fn duplicate_counters_and_overflow_fail_loudly() {
     activity_mock(&server, oversized).await;
     assert!(
         handler_for(&server)
-            .call(&call("stats.query", &args("clientWanHistory")), None)
+            .call(&call("stats_query", &args("clientWanHistory")), None)
             .await
             .is_err()
     );
@@ -908,7 +908,7 @@ async fn failed_dpi_fallback_retains_the_preceding_activity_response() {
         .await;
     let error = handler_for(&server)
         .call(
-            &call("stats.query", &json!({"report":"dpiApplications"})),
+            &call("stats_query", &json!({"report":"dpiApplications"})),
             None,
         )
         .await
@@ -940,7 +940,7 @@ async fn large_unsupported_graph_response_preserves_activity_and_error() {
         .mount(&server)
         .await;
     let result = handler_for(&server)
-        .call(&call("stats.query", &args("clientWanHistory")), None)
+        .call(&call("stats_query", &args("clientWanHistory")), None)
         .await
         .expect("activity with unsupported graph");
     let output = result.structured_content.expect("structured activity");
@@ -993,7 +993,7 @@ async fn large_activity_page_and_graph_error_both_reach_the_caller() {
     let mut input = args("clientWanHistory");
     input["limit"] = json!(200);
     let result = handler_for(&server)
-        .call(&call("stats.query", &input), None)
+        .call(&call("stats_query", &input), None)
         .await
         .expect("large activity page and graph error");
     let output = result.structured_content.expect("structured summary");
@@ -1021,7 +1021,7 @@ async fn activity_permission_and_session_errors_do_not_become_missing_data() {
             .mount(&server)
             .await;
         let error = handler_for(&server)
-            .call(&call("stats.query", &args("dpiApplications")), None)
+            .call(&call("stats_query", &args("dpiApplications")), None)
             .await
             .expect_err("authorization error");
         assert!(error.message.contains("private upstream"));
@@ -1046,7 +1046,7 @@ async fn absent_client_counters_cannot_become_measured_zero() {
     activity_mock(&server, data).await;
     assert!(
         handler_for(&server)
-            .call(&call("stats.query", &args("clientWanHistory")), None)
+            .call(&call("stats_query", &args("clientWanHistory")), None)
             .await
             .is_err()
     );

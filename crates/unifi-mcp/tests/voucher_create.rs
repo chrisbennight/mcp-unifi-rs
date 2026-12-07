@@ -43,7 +43,7 @@ fn handler_for(server: &MockServer) -> UnifiMcp {
 
 fn create(arguments: &serde_json::Value) -> CallToolRequestParams {
     let mut params = CallToolRequestParams::default();
-    params.name = "vouchers.create".to_owned().into();
+    params.name = "vouchers_create".to_owned().into();
     params.arguments = Some(arguments.as_object().expect("object").clone());
     params
 }
@@ -122,7 +122,7 @@ async fn an_unconfirmed_call_describes_the_batch_and_mints_nothing() {
         "{output}"
     );
     let warnings = output["warnings"].to_string();
-    assert!(warnings.contains("vouchers.status"), "{output}");
+    assert!(warnings.contains("vouchers_status"), "{output}");
     assert!(warnings.contains("credential"), "{output}");
 }
 

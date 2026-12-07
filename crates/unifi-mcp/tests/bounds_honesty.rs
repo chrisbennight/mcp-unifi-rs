@@ -127,7 +127,7 @@ async fn an_over_ceiling_rogue_list_is_reported_truncated() {
     let handler = handler_for(&server);
 
     let result = handler
-        .call(&call("wifi.diagnose", &serde_json::json!({})), None)
+        .call(&call("wifi_diagnose", &serde_json::json!({})), None)
         .await
         .expect("diagnose");
     let output = result.structured_content.expect("structured");
@@ -215,7 +215,7 @@ async fn an_incomplete_upstream_event_page_is_reported_as_a_truncated_window() {
 
     let result = handler
         .call(
-            &call("events.search", &serde_json::json!({"limit": 5})),
+            &call("events_search", &serde_json::json!({"limit": 5})),
             None,
         )
         .await
@@ -446,7 +446,7 @@ async fn a_truncated_inventory_marks_the_ap_name_join() {
     let output = result.structured_content.expect("structured");
     assert_eq!(output["apLookupTruncated"], true);
 
-    // wifi.diagnose folds the inventory truncation into its own signal,
+    // wifi_diagnose folds the inventory truncation into its own signal,
     // independent of the detail-scan ceiling.
     Mock::given(method("GET"))
         .and(path(format!("{LEGACY}/stat/rogueap")))
@@ -467,7 +467,7 @@ async fn a_truncated_inventory_marks_the_ap_name_join() {
             .await;
     }
     let result = handler
-        .call(&call("wifi.diagnose", &serde_json::json!({})), None)
+        .call(&call("wifi_diagnose", &serde_json::json!({})), None)
         .await
         .expect("diagnose");
     let output = result.structured_content.expect("structured");
@@ -516,7 +516,7 @@ async fn an_over_ceiling_diagnose_radio_table_is_reported_truncated() {
     let handler = handler_for(&server);
 
     let result = handler
-        .call(&call("wifi.diagnose", &serde_json::json!({})), None)
+        .call(&call("wifi_diagnose", &serde_json::json!({})), None)
         .await
         .expect("diagnose");
     let output = result.structured_content.expect("structured");
@@ -559,7 +559,7 @@ async fn a_complete_full_system_log_page_is_not_marked_truncated() {
     let result = handler
         .call(
             &call(
-                "events.search",
+                "events_search",
                 &serde_json::json!({"severity": "high", "limit": 5}),
             ),
             None,
