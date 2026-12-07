@@ -105,7 +105,7 @@ async fn previews_cover_management_dhcp_nat_and_ipv6_variants_without_controller
         let result = handler
             .call(
                 &call(
-                    "networks.configure",
+                    "networks_configure",
                     json!({"operation":"create","network":network}),
                 ),
                 None,
@@ -119,7 +119,7 @@ async fn previews_cover_management_dhcp_nat_and_ipv6_variants_without_controller
     let deletion = handler
         .call(
             &call(
-                "networks.configure",
+                "networks_configure",
                 json!({"operation":"delete","id":NETWORK_ID,"force":true}),
             ),
             None,
@@ -179,7 +179,7 @@ async fn create_and_replace_send_full_typed_configuration_and_keep_complete_acce
             args["id"] = json!(NETWORK_ID);
         }
         let output = handler
-            .call(&call("networks.configure", args), None)
+            .call(&call("networks_configure", args), None)
             .await
             .expect("write")
             .structured_content
@@ -225,7 +225,7 @@ async fn network_pages_and_references_keep_extensions_and_filter_unchanged() {
     let handler = handler_for(&server);
     let listed = handler
         .call(
-            &call("networks.list", json!({"limit":1,"filter":filter})),
+            &call("networks_list", json!({"limit":1,"filter":filter})),
             None,
         )
         .await
@@ -237,7 +237,7 @@ async fn network_pages_and_references_keep_extensions_and_filter_unchanged() {
     let status = handler
         .call(
             &call(
-                "networks.status",
+                "networks_status",
                 json!({"id":NETWORK_ID,"includeReferences":true}),
             ),
             None,
@@ -273,7 +273,7 @@ async fn forced_delete_keeps_acceptance_and_the_upstream_absence_response() {
     let output = handler_for(&server)
         .call(
             &call(
-                "networks.configure",
+                "networks_configure",
                 json!({"operation":"delete","id":NETWORK_ID,"force":true,"confirm":true}),
             ),
             None,
@@ -308,7 +308,7 @@ async fn a_large_accepted_identifier_keeps_the_response_when_readback_is_unusabl
     let result = handler_for(&server)
         .call(
             &call(
-                "networks.configure",
+                "networks_configure",
                 json!({"operation":"create","network":unmanaged(),"confirm":true}),
             ),
             None,
@@ -362,7 +362,7 @@ async fn large_accepted_body_and_failed_readback_are_preserved_in_content() {
     let result = handler_for(&server)
         .call(
             &call(
-                "networks.configure",
+                "networks_configure",
                 json!({"operation":"create","network":unmanaged(),"confirm":true}),
             ),
             None,
@@ -412,7 +412,7 @@ async fn non_json_acceptance_and_rejected_writes_are_not_rewritten_or_retried() 
         let result = handler_for(&server)
             .call(
                 &call(
-                    "networks.configure",
+                    "networks_configure",
                     json!({"operation":"create","network":unmanaged(),"confirm":true}),
                 ),
                 None,
@@ -437,24 +437,24 @@ async fn invalid_input_is_rejected_before_any_upstream_call() {
     let server = MockServer::start().await;
     let handler = handler_for(&server);
     for (name, args) in [
-        ("networks.list", json!({"limit":0})),
-        ("networks.list", json!({"offset":2_147_483_648_u64})),
-        ("networks.list", json!({"filter":"x".repeat(2049)})),
-        ("networks.status", json!({"id":".."})),
+        ("networks_list", json!({"limit":0})),
+        ("networks_list", json!({"offset":2_147_483_648_u64})),
+        ("networks_list", json!({"filter":"x".repeat(2049)})),
+        ("networks_status", json!({"id":".."})),
         (
-            "networks.configure",
+            "networks_configure",
             json!({"operation":"create","network":unmanaged(),"id":NETWORK_ID}),
         ),
         (
-            "networks.configure",
+            "networks_configure",
             json!({"operation":"update","id":NETWORK_ID}),
         ),
         (
-            "networks.configure",
+            "networks_configure",
             json!({"operation":"delete","id":NETWORK_ID,"network":unmanaged()}),
         ),
         (
-            "networks.configure",
+            "networks_configure",
             json!({"operation":"create","network":{"management":"UNMANAGED","enabled":true,"name":"Lab","vlanId":10,"unknown":true}}),
         ),
     ] {
@@ -495,9 +495,9 @@ async fn large_reads_and_reference_failure_preserve_complete_controller_data() {
         .await;
     let handler = handler_for(&server);
     for (name, args, expected) in [
-        ("networks.list", json!({}), page),
+        ("networks_list", json!({}), page),
         (
-            "networks.status",
+            "networks_status",
             json!({"id":NETWORK_ID,"includeReferences":true}),
             record,
         ),
@@ -520,7 +520,7 @@ async fn large_reads_and_reference_failure_preserve_complete_controller_data() {
         );
         let output = result.structured_content.expect("structured");
         assert_eq!(output["responseInContent"], true);
-        if name == "networks.status" {
+        if name == "networks_status" {
             assert!(
                 output["readbackError"]
                     .as_str()
@@ -545,7 +545,7 @@ async fn page_validation_keeps_the_original_body_and_allows_empty_pages_past_the
             .mount(&server)
             .await;
         let result = handler_for(&server)
-            .call(&call("networks.list", json!({"offset":10})), None)
+            .call(&call("networks_list", json!({"offset":10})), None)
             .await;
         if inconsistent {
             let error = result.expect_err("inconsistent page");
@@ -582,7 +582,7 @@ async fn ordinary_delete_reports_a_surviving_record_without_claiming_absence() {
     let output = handler_for(&server)
         .call(
             &call(
-                "networks.configure",
+                "networks_configure",
                 json!({"operation":"delete","id":NETWORK_ID,"confirm":true}),
             ),
             None,

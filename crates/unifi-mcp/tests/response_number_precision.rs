@@ -94,7 +94,7 @@ async fn integration_record_numbers_survive_mcp_serialization() {
         .await;
     let result = output(
         &network_handler(&server),
-        "networks.status",
+        "networks_status",
         json!({"id":NETWORK}),
     )
     .await;
@@ -119,7 +119,7 @@ async fn legacy_envelope_and_record_numbers_survive_mcp_serialization() {
         .await;
     let result = output(
         &network_handler(&server),
-        "port_forwards.status",
+        "port_forwards_status",
         json!({"id":"pf-1"}),
     )
     .await;

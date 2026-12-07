@@ -129,7 +129,7 @@ async fn previews_preserve_standard_and_iot_configuration_with_every_security_va
             let output = handler
                 .call(
                     &call(
-                        "wifi.broadcasts.configure",
+                        "wifi_broadcasts_configure",
                         json!({"operation":"create","broadcast":broadcast}),
                     ),
                     None,
@@ -153,7 +153,7 @@ async fn previews_preserve_standard_and_iot_configuration_with_every_security_va
     let output = handler
         .call(
             &call(
-                "wifi.broadcasts.configure",
+                "wifi_broadcasts_configure",
                 json!({"operation":"create","broadcast":alternative}),
             ),
             None,
@@ -166,7 +166,7 @@ async fn previews_preserve_standard_and_iot_configuration_with_every_security_va
     let deletion = handler
         .call(
             &call(
-                "wifi.broadcasts.configure",
+                "wifi_broadcasts_configure",
                 json!({"operation":"delete","broadcastId":BROADCAST_ID,"force":true}),
             ),
             None,
@@ -225,7 +225,7 @@ async fn create_and_replace_keep_exact_acceptance_and_complete_observed_configur
             args["broadcastId"] = json!(BROADCAST_ID);
         }
         let output = handler
-            .call(&call("wifi.broadcasts.configure", args), None)
+            .call(&call("wifi_broadcasts_configure", args), None)
             .await
             .expect("write")
             .structured_content
@@ -255,7 +255,7 @@ async fn forced_deletion_keeps_complete_acceptance_and_absence_evidence() {
         .respond_with(ResponseTemplate::new(404).set_body_string(missing))
         .mount(&server)
         .await;
-    let output = handler_for(&server).call(&call("wifi.broadcasts.configure",json!({"operation":"delete","broadcastId":BROADCAST_ID,"force":true,"confirm":true})),None)
+    let output = handler_for(&server).call(&call("wifi_broadcasts_configure",json!({"operation":"delete","broadcastId":BROADCAST_ID,"force":true,"confirm":true})),None)
         .await.expect("accepted").structured_content.expect("structured");
     assert_eq!(output["responseBody"], body);
     assert_eq!(output["responseStatus"], 200);
@@ -286,7 +286,7 @@ async fn oversized_acceptance_and_readback_error_remain_complete_in_content() {
         .respond_with(ResponseTemplate::new(503).set_body_string(&failure))
         .mount(&server)
         .await;
-    let result = handler_for(&server).call(&call("wifi.broadcasts.configure",json!({"operation":"create","broadcast":broadcast(json!({"type":"OPEN"}),false),"confirm":true})),None)
+    let result = handler_for(&server).call(&call("wifi_broadcasts_configure",json!({"operation":"create","broadcast":broadcast(json!({"type":"OPEN"}),false),"confirm":true})),None)
         .await.expect("accepted");
     let content: Value = serde_json::to_value(&result.content).expect("content");
     let texts: Vec<&str> = content
@@ -326,7 +326,7 @@ async fn rejected_writes_and_non_json_acceptance_are_not_rewritten_or_retried() 
             .expect(1)
             .mount(&server)
             .await;
-        let result = handler_for(&server).call(&call("wifi.broadcasts.configure",json!({"operation":"create","broadcast":broadcast(json!({"type":"OPEN"}),false),"confirm":true})),None).await;
+        let result = handler_for(&server).call(&call("wifi_broadcasts_configure",json!({"operation":"create","broadcast":broadcast(json!({"type":"OPEN"}),false),"confirm":true})),None).await;
         if status == 201 {
             let output = result
                 .expect("acceptance")
@@ -359,7 +359,7 @@ async fn filtered_reads_preserve_page_extensions_and_large_records() {
         let handler = handler_for(&server);
         let listed = handler
             .call(
-                &call("wifi.broadcasts.list", json!({"filter":filter})),
+                &call("wifi_broadcasts_list", json!({"filter":filter})),
                 None,
             )
             .await
@@ -392,7 +392,7 @@ async fn filtered_reads_preserve_page_extensions_and_large_records() {
         let detailed = handler
             .call(
                 &call(
-                    "wifi.broadcasts.status",
+                    "wifi_broadcasts_status",
                     json!({"broadcastId":BROADCAST_ID}),
                 ),
                 None,
@@ -431,23 +431,23 @@ async fn invalid_inputs_fail_before_controller_requests() {
     let handler = handler_for(&server);
     for (name, args) in [
         (
-            "wifi.broadcasts.configure",
+            "wifi_broadcasts_configure",
             json!({"operation":"create","broadcastId":BROADCAST_ID,"broadcast":broadcast(json!({"type":"OPEN"}),false)}),
         ),
         (
-            "wifi.broadcasts.configure",
+            "wifi_broadcasts_configure",
             json!({"operation":"update","broadcastId":BROADCAST_ID}),
         ),
         (
-            "wifi.broadcasts.configure",
+            "wifi_broadcasts_configure",
             json!({"operation":"delete","broadcastId":".."}),
         ),
         (
-            "wifi.broadcasts.configure",
+            "wifi_broadcasts_configure",
             json!({"operation":"create","broadcast":{"type":"UNKNOWN"}}),
         ),
-        ("wifi.broadcasts.list", json!({"offset":2_147_483_648_u64})),
-        ("wifi.broadcasts.list", json!({"filter":"x".repeat(2049)})),
+        ("wifi_broadcasts_list", json!({"offset":2_147_483_648_u64})),
+        ("wifi_broadcasts_list", json!({"filter":"x".repeat(2049)})),
     ] {
         assert!(handler.call(&call(name, args), None).await.is_err());
     }
@@ -474,7 +474,7 @@ async fn oversized_page_metadata_is_complete_and_empty_pages_beyond_the_total_ar
         .mount(&server)
         .await;
     let result = handler_for(&server)
-        .call(&call("wifi.broadcasts.list", json!({"offset":10})), None)
+        .call(&call("wifi_broadcasts_list", json!({"offset":10})), None)
         .await
         .expect("empty large page");
     let content: Value = serde_json::to_value(&result.content).expect("content");
@@ -520,7 +520,7 @@ async fn update_observation_keeps_a_coerced_record_without_claiming_verification
         .respond_with(ResponseTemplate::new(200).set_body_json(observed.clone()))
         .mount(&server)
         .await;
-    let output = handler_for(&server).call(&call("wifi.broadcasts.configure",json!({"operation":"update","broadcastId":BROADCAST_ID,"broadcast":requested,"confirm":true})),None)
+    let output = handler_for(&server).call(&call("wifi_broadcasts_configure",json!({"operation":"update","broadcastId":BROADCAST_ID,"broadcast":requested,"confirm":true})),None)
         .await.expect("accepted").structured_content.expect("structured");
     assert_eq!(output["verified"], false);
     assert_eq!(output["after"], observed);
@@ -540,7 +540,7 @@ async fn oversized_configuration_is_rejected_before_a_write() {
     let error = handler_for(&server)
         .call(
             &call(
-                "wifi.broadcasts.configure",
+                "wifi_broadcasts_configure",
                 json!({"operation":"create","broadcast":request,"confirm":true}),
             ),
             None,
@@ -569,7 +569,7 @@ async fn positional_page_arrays_return_the_complete_response_without_panicking()
         .mount(&server)
         .await;
     let error = handler_for(&server)
-        .call(&call("wifi.broadcasts.list", json!({})), None)
+        .call(&call("wifi_broadcasts_list", json!({})), None)
         .await
         .expect_err("invalid object page");
     assert!(error.message.contains(body), "{}", error.message);

@@ -85,7 +85,7 @@ async fn previews_all_documented_fields_and_deletion_without_http() {
             input["configuration"] = config;
         }
         let result = handler
-            .call(&call("wlans.configure", input), None)
+            .call(&call("wlans_configure", input), None)
             .await
             .expect("preview");
         let output = result.structured_content.expect("structured");
@@ -132,7 +132,7 @@ async fn create_and_update_forward_all_fields_and_preserve_full_acceptance_and_o
             .mount(&server)
             .await;
         let result = handler(&server)
-            .call(&call("wlans.configure", input), None)
+            .call(&call("wlans_configure", input), None)
             .await
             .expect("write");
         let output = result.structured_content.expect("structured");
@@ -168,7 +168,7 @@ async fn deletion_preserves_acceptance_and_observed_empty_envelope_or_404() {
         let result = handler(&server)
             .call(
                 &call(
-                    "wlans.configure",
+                    "wlans_configure",
                     json!({"operation":"delete","id":"wlan-1","confirm":true}),
                 ),
                 None,
@@ -218,7 +218,7 @@ async fn surviving_rule_and_coerced_fields_do_not_claim_verification() {
             input["configuration"] = json!({"name":"requested"});
         }
         let output = handler(&server)
-            .call(&call("wlans.configure", input), None)
+            .call(&call("wlans_configure", input), None)
             .await
             .expect("accepted")
             .structured_content
@@ -255,7 +255,7 @@ async fn oversized_acceptance_and_readback_error_are_complete_in_content() {
     let result = handler(&server)
         .call(
             &call(
-                "wlans.configure",
+                "wlans_configure",
                 json!({"operation":"create","configuration":{"name":"test"},"confirm":true}),
             ),
             None,
@@ -292,7 +292,7 @@ async fn upstream_http_and_envelope_rejections_are_preserved_without_retry() {
         let error = handler(&server)
             .call(
                 &call(
-                    "wlans.configure",
+                    "wlans_configure",
                     json!({"operation":"create","configuration":{"name":"test"},"confirm":true}),
                 ),
                 None,
@@ -320,7 +320,7 @@ async fn paged_full_records_and_detail_keep_unknown_fields_and_envelope_metadata
         .await;
     let handler = handler(&server);
     let first = handler
-        .call(&call("wlans.list", json!({"limit":1})), None)
+        .call(&call("wlans_list", json!({"limit":1})), None)
         .await
         .expect("page")
         .structured_content
@@ -328,7 +328,7 @@ async fn paged_full_records_and_detail_keep_unknown_fields_and_envelope_metadata
     assert_eq!(first["nextOffset"], 1);
     assert_eq!(first["response"], envelope(json!([rows[0]])));
     let second = handler
-        .call(&call("wlans.list", json!({"offset":1,"limit":1})), None)
+        .call(&call("wlans_list", json!({"offset":1,"limit":1})), None)
         .await
         .expect("page")
         .structured_content
@@ -336,14 +336,14 @@ async fn paged_full_records_and_detail_keep_unknown_fields_and_envelope_metadata
     assert_eq!(second["response"], envelope(json!([rows[1]])));
     assert_eq!(second["nextOffset"], Value::Null);
     let beyond = handler
-        .call(&call("wlans.list", json!({"offset":u32::MAX})), None)
+        .call(&call("wlans_list", json!({"offset":u32::MAX})), None)
         .await
         .expect("empty")
         .structured_content
         .expect("structured");
     assert_eq!(beyond["response"]["data"], json!([]));
     let detail = handler
-        .call(&call("wlans.status", json!({"id":"second"})), None)
+        .call(&call("wlans_status", json!({"id":"second"})), None)
         .await
         .expect("detail")
         .structured_content
@@ -364,8 +364,8 @@ async fn oversized_reads_remain_complete_in_content() {
             .await;
     }
     for (name, input) in [
-        ("wlans.list", json!({})),
-        ("wlans.status", json!({"id":"wlan-1"})),
+        ("wlans_list", json!({})),
+        ("wlans_status", json!({"id":"wlan-1"})),
     ] {
         let result = handler(&server)
             .call(&call(name, input), None)
@@ -398,12 +398,12 @@ async fn invalid_shapes_and_request_bounds_fail_before_http() {
         json!({"operation":"create","configuration":{"enabled":"yes"},"confirm":true}),
     ] {
         handler
-            .call(&call("wlans.configure", input), None)
+            .call(&call("wlans_configure", input), None)
             .await
             .expect_err("invalid");
     }
     handler
-        .call(&call("wlans.list", json!({"limit":0})), None)
+        .call(&call("wlans_list", json!({"limit":0})), None)
         .await
         .expect_err("bound");
     assert!(
@@ -433,14 +433,14 @@ async fn incomplete_detail_preserves_its_body_and_cannot_confirm_absence() {
         .await;
     let handler = handler(&server);
     let error = handler
-        .call(&call("wlans.status", json!({"id":"wlan-1"})), None)
+        .call(&call("wlans_status", json!({"id":"wlan-1"})), None)
         .await
         .expect_err("missing data");
     assert!(error.message.contains(incomplete));
     let output = handler
         .call(
             &call(
-                "wlans.configure",
+                "wlans_configure",
                 json!({"operation":"delete","id":"wlan-1","confirm":true}),
             ),
             None,
@@ -477,7 +477,7 @@ async fn security_modes_are_forwarded_with_existing_or_omitted_keys() {
             let output = handler
                 .call(
                     &call(
-                        "wlans.configure",
+                        "wlans_configure",
                         json!({"operation":"update","id":"wlan-1","configuration":config}),
                     ),
                     None,
@@ -529,7 +529,7 @@ async fn groups_are_discoverable_with_complete_rows_and_controller_metadata() {
         let output = handler(&server)
             .call(
                 &call(
-                    "wlans.groups.list",
+                    "wlans_groups_list",
                     json!({"kind":kind,"offset":1,"limit":1}),
                 ),
                 None,
@@ -579,7 +579,7 @@ async fn standalone_ap_groups_use_the_v2_route_and_keep_large_records() {
         .mount(&server)
         .await;
     let result = handler(&server)
-        .call(&call("wlans.groups.list", json!({"kind":"apGroups"})), None)
+        .call(&call("wlans_groups_list", json!({"kind":"apGroups"})), None)
         .await
         .expect("large group");
     assert_eq!(
@@ -607,7 +607,7 @@ async fn ap_group_failure_and_invalid_wire_shape_keep_complete_bodies() {
             .mount(&server)
             .await;
         let error = handler(&server)
-            .call(&call("wlans.groups.list", json!({"kind":"apGroups"})), None)
+            .call(&call("wlans_groups_list", json!({"kind":"apGroups"})), None)
             .await
             .expect_err("upstream response");
         assert!(error.message.contains(body));

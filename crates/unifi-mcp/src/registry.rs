@@ -769,24 +769,24 @@ pub const TOOL_REGISTRY: &[ToolSpec] = &[
     ),
     sensitive_read_spec(
         ToolKind::NetworksRead,
-        "networks.read",
+        "networks_read",
         "Configured networks and wireless networks: VLANs, subnets, DHCP \
          scopes, SSIDs, security modes, RADIUS profile ids, and controller-reported passphrases. \
          The result is sensitive and the gateway decides who can read it.",
     ),
     sensitive_read_spec(
         ToolKind::NetworksList,
-        "networks.list",
+        "networks_list",
         "Page through complete official network records and controller page metadata. Supports the documented filter query and nextOffset continuation.",
     ),
     sensitive_read_spec(
         ToolKind::NetworksStatus,
-        "networks.status",
+        "networks_status",
         "Read a complete official network configuration by id. includeReferences adds the controller's complete reference report.",
     ),
     write_spec(
         ToolKind::NetworksConfigure,
-        "networks.configure",
+        "networks_configure",
         "Preview or create, replace, or delete a gateway, switch, or unmanaged network. Typed configuration includes DHCP, IPv6, outbound NAT, isolation, and zone membership. Deletion supports the controller's force option. Returns the full accepted status and body with bounded readback.",
         ToolBehavior::write(false)
             .input_sensitive()
@@ -895,7 +895,7 @@ pub const TOOL_REGISTRY: &[ToolSpec] = &[
     ),
     write_spec(
         ToolKind::WifiBroadcastsConfigure,
-        "wifi.broadcasts.configure",
+        "wifi_broadcasts_configure",
         "Preview or create, replace, or delete a typed official Wi-Fi broadcast. Supports standard and IoT configurations, personal and enterprise security, RADIUS, multiple keys, network and device assignment, multicast controls, and blackout schedules. Deletion exposes force. Returns complete accepted status and body with bounded readback.",
         ToolBehavior::write(false)
             .input_sensitive()
@@ -903,32 +903,32 @@ pub const TOOL_REGISTRY: &[ToolSpec] = &[
     ),
     sensitive_read_spec(
         ToolKind::WifiBroadcastsList,
-        "wifi.broadcasts.list",
+        "wifi_broadcasts_list",
         "Page through Wi-Fi broadcasts from the official Network API with the documented filter query. Returns every controller field, additional page metadata, and a continuation offset. Large records remain available in labeled MCP content.",
     ),
     sensitive_read_spec(
         ToolKind::WifiBroadcastsStatus,
-        "wifi.broadcasts.status",
+        "wifi_broadcasts_status",
         "Read one Wi-Fi broadcast by its official id, returning the complete controller record including security and network configuration fields.",
     ),
     sensitive_read_spec(
         ToolKind::WlansList,
-        "wlans.list",
+        "wlans_list",
         "Page complete legacy WLAN records and controller envelope metadata. Secret configuration fields remain available. Oversized collection reads fail explicitly at the transport bound.",
     ),
     sensitive_read_spec(
         ToolKind::WlansStatus,
-        "wlans.status",
+        "wlans_status",
         "Read a complete legacy WLAN detail envelope by id, including controller fields outside the compact network view. Large records move to labeled MCP content with explicit markers.",
     ),
     sensitive_read_spec(
         ToolKind::WlanGroupsList,
-        "wlans.groups.list",
+        "wlans_groups_list",
         "Page user groups, WLAN groups, or AP groups for legacy WLAN configuration references. Returns full controller fields and envelope metadata where present.",
     ),
     write_spec(
         ToolKind::WlansConfigure,
-        "wlans.configure",
+        "wlans_configure",
         "Preview or create, update, or delete a legacy WLAN with typed controller settings. Supports security and WPA3, per-device and private keys, RADIUS, radio behavior, MAC filtering, schedules, and group references. Confirmation submits once and retains full acceptance and bounded observation. The controller decides valid combinations and mutability.",
         ToolBehavior::write(false)
             .input_sensitive()
@@ -936,7 +936,7 @@ pub const TOOL_REGISTRY: &[ToolSpec] = &[
     ),
     write_spec(
         ToolKind::WlansUpdate,
-        "wlans.update",
+        "wlans_update",
         "Change one wireless network by id: rename, enable or disable, hide, \
          set the security mode, RADIUS profile id, or passphrase. Previews the change \
          and its consequences unless confirm is true; a confirmed change is \
@@ -950,7 +950,7 @@ pub const TOOL_REGISTRY: &[ToolSpec] = &[
     ),
     write_spec(
         ToolKind::VpnConfigure,
-        "vpn.configure",
+        "vpn_configure",
         "Preview or create, update, or delete one VPN record (site-to-site \
          tunnel, remote-user VPN server, or VPN client of any type) in \
          rest/networkconf, with typed IPsec, OpenVPN, WireGuard, L2TP, PPTP, \
@@ -1025,17 +1025,17 @@ pub const TOOL_REGISTRY: &[ToolSpec] = &[
     ),
     sensitive_read_spec(
         ToolKind::PortForwardsList,
-        "port_forwards.list",
+        "port_forwards_list",
         "Page complete legacy port-forward records and controller envelope metadata. Collection reads are bounded by the transport body limit; offset and limit select records without changing their fields.",
     ),
     sensitive_read_spec(
         ToolKind::PortForwardsStatus,
-        "port_forwards.status",
+        "port_forwards_status",
         "Read the complete legacy port-forward detail envelope by id, including unmodeled controller fields. Large envelopes are returned in labeled content with explicit markers.",
     ),
     write_spec(
         ToolKind::PortForwardsConfigure,
-        "port_forwards.configure",
+        "port_forwards_configure",
         "Preview or create, update, or delete a legacy port forward. Accepts typed controller fields including interface, destination address, logging, and record attributes. Confirmation submits once and returns the complete acceptance envelope plus bounded observation. The controller decides valid configuration and mutability.",
         ToolBehavior::write(false)
             .input_sensitive()
@@ -1043,7 +1043,7 @@ pub const TOOL_REGISTRY: &[ToolSpec] = &[
     ),
     write_spec(
         ToolKind::PortForwardsUpdate,
-        "port_forwards.update",
+        "port_forwards_update",
         "Update one port forward by id, as firewall.read \
          reports it. Previews the change and its consequences unless confirm \
          is true; a confirmed change is read back and each field reported as \
@@ -1237,7 +1237,7 @@ mod tests {
             .iter()
             .find(|spec| spec.kind == ToolKind::VpnConfigure)
             .expect("VPN configuration tool");
-        assert_eq!(spec.name, "vpn.configure");
+        assert_eq!(spec.name, "vpn_configure");
         assert_eq!(spec.risk, "high");
         assert!(spec.kind.requires_write_access());
         assert_eq!(spec.kind.surface(), ToolSurface::Network);

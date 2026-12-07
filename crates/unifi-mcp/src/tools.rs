@@ -3354,7 +3354,7 @@ struct WifiBroadcastsListOutput {
 #[derive(Debug, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields, rename_all = "camelCase")]
 struct WifiBroadcastsStatusInput {
-    /// Official Wi-Fi broadcast id from `wifi.broadcasts.list`.
+    /// Official Wi-Fi broadcast id from `wifi_broadcasts_list`.
     broadcast_id: String,
 }
 
@@ -3492,7 +3492,7 @@ struct NetworkView {
 #[derive(Debug, Clone, Serialize, JsonSchema, PartialEq, Eq)]
 #[serde(rename_all = "camelCase")]
 struct WlanView {
-    /// Stable controller id; `wlans.update` addresses a network by this.
+    /// Stable controller id; `wlans_update` addresses a network by this.
     id: String,
     ssid: Option<String>,
     enabled: Option<bool>,
@@ -3548,7 +3548,7 @@ struct WlanChanges {
 #[derive(Debug, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields, rename_all = "camelCase")]
 struct WlansUpdateInput {
-    /// Wireless network id, as `networks.read` reports it.
+    /// Wireless network id, as `networks_read` reports it.
     wlan: String,
     changes: WlanChanges,
     /// Apply the change. Absent or false describes it without writing.
@@ -3590,7 +3590,7 @@ struct WlansUpdateOutput {
     warnings: Vec<String>,
 }
 
-/// Fields that `port_forwards.update` can change on one port forward.
+/// Fields that `port_forwards_update` can change on one port forward.
 #[derive(Debug, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields, rename_all = "camelCase")]
 struct PortForwardChanges {
@@ -13139,7 +13139,7 @@ fn reject_conflicting_recorder_identity(
     Ok(())
 }
 
-/// Every field `port_forwards.update` accepts.
+/// Every field `port_forwards_update` accepts.
 const PORT_FORWARD_CHANGE_FIELDS: &[&str] = &[
     "name",
     "enabled",
@@ -15406,13 +15406,13 @@ mod tests {
     const EXPECTED_WRITE_CLASSIFICATION: &[(&str, bool, bool, bool)] = &[
         // Applying the same settings twice leaves the same state; the input
         // carries a passphrase and the result reports configuration.
-        ("wlans.update", true, true, true),
-        ("wlans.configure", false, true, true),
+        ("wlans_update", true, true, true),
+        ("wlans_configure", false, true, true),
         // Creating a VPN twice creates two records; the input can carry keys
         // and the result returns the stored ones and any generated key.
-        ("vpn.configure", false, true, true),
-        ("networks.configure", false, true, true),
-        ("wifi.broadcasts.configure", false, true, true),
+        ("vpn_configure", false, true, true),
+        ("networks_configure", false, true, true),
+        ("wifi_broadcasts_configure", false, true, true),
         // Disconnecting twice disconnects twice; no secret is involved.
         ("clients_control", false, false, true),
         // Each restart restarts; no secret is involved.
@@ -15432,8 +15432,8 @@ mod tests {
         ("guests_unauthorize", false, false, true),
         // Setting the same rule state twice leaves the same state; no secret
         // is involved, and the result names the host a rule exposes.
-        ("port_forwards.update", true, false, true),
-        ("port_forwards.configure", false, true, true),
+        ("port_forwards_update", true, false, true),
+        ("port_forwards_configure", false, true, true),
         // Same, and the result names the zones and ports a policy governs.
         ("firewall.policies.update", true, false, true),
         // Repeating deletion leaves the policy absent.
@@ -15485,7 +15485,7 @@ mod tests {
         for (name, selector) in [
             ("guests_authorize", "MAC address"),
             ("clients_control", "MAC address"),
-            ("wlans.update", "id"),
+            ("wlans_update", "id"),
         ] {
             let spec = TOOL_REGISTRY
                 .iter()
@@ -15546,9 +15546,9 @@ mod tests {
     #[test]
     fn every_field_a_write_accepts_has_a_controller_property_name() {
         for (tool, accepted, wire_names) in [
-            ("wlans.update", WLAN_CHANGE_FIELDS, WLAN_WIRE_NAMES),
+            ("wlans_update", WLAN_CHANGE_FIELDS, WLAN_WIRE_NAMES),
             (
-                "port_forwards.update",
+                "port_forwards_update",
                 PORT_FORWARD_CHANGE_FIELDS,
                 PORT_FORWARD_WIRE_NAMES,
             ),
@@ -15582,14 +15582,14 @@ mod tests {
     fn every_write_names_its_fields_as_the_matching_read_emits_them() {
         for (write_tool, read_tool, read, write, declared) in [
             (
-                "wlans.update",
-                "networks.read",
+                "wlans_update",
+                "networks_read",
                 schema_property_names::<WlanView>(),
                 schema_property_names::<WlanChanges>(),
                 WLAN_CHANGE_FIELDS,
             ),
             (
-                "port_forwards.update",
+                "port_forwards_update",
                 "firewall.read",
                 schema_property_names::<PortForwardView>(),
                 schema_property_names::<PortForwardChanges>(),

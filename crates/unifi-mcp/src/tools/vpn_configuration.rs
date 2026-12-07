@@ -1,4 +1,4 @@
-//! Typed VPN configuration for `vpn.configure`, using the controller's own
+//! Typed VPN configuration for `vpn_configure`, using the controller's own
 //! `rest/networkconf` field names.
 //!
 //! Site-to-site tunnels, remote-user VPN servers, and VPN clients share one
@@ -88,7 +88,7 @@ const DEPENDENT_LOOKUP_BUDGET: std::time::Duration = std::time::Duration::from_s
 /// `vpn_type` values whose records hold a `WireGuard` key pair of their own.
 const WIREGUARD_TYPES: &[&str] = &["wireguard-server", "wireguard-client"];
 
-/// What `vpn.configure` does.
+/// What `vpn_configure` does.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize, Serialize, JsonSchema)]
 #[serde(rename_all = "camelCase")]
 pub(super) enum VpnConfigureOperation {
@@ -733,7 +733,7 @@ fn requested_fields(configuration: &VpnConfiguration) -> Result<Map<String, Valu
     {
         return Err(McpError::invalid_params(
             format!(
-                "purpose can only be {}; LAN and WAN networks belong to networks.configure",
+                "purpose can only be {}; LAN and WAN networks belong to networks_configure",
                 VPN_PURPOSES.join(", ")
             ),
             None,
@@ -1184,7 +1184,7 @@ impl UnifiMcp {
         {
             return Err(McpError::invalid_params(
                 format!(
-                    "record {id} has purpose {}; vpn.configure only changes records whose purpose is {}",
+                    "record {id} has purpose {}; vpn_configure only changes records whose purpose is {}",
                     record.purpose.as_deref().unwrap_or("(none)"),
                     VPN_PURPOSES.join(", ")
                 ),
