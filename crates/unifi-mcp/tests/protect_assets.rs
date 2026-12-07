@@ -61,7 +61,7 @@ async fn asset_list_pages_complete_controller_records() {
         .await;
     let handler = handler_for(&server);
     let first = handler
-        .call(&call("protect.assets.list", &json!({"limit":2})), None)
+        .call(&call("protect_assets_list", &json!({"limit":2})), None)
         .await
         .expect("first page")
         .structured_content
@@ -72,7 +72,7 @@ async fn asset_list_pages_complete_controller_records() {
     assert_eq!(first["assets"][1], assets[1]);
     let second = handler
         .call(
-            &call("protect.assets.list", &json!({"offset":2,"limit":2})),
+            &call("protect_assets_list", &json!({"offset":2,"limit":2})),
             None,
         )
         .await
@@ -106,7 +106,7 @@ async fn asset_upload_previews_and_sends_one_multipart_file() {
         .await;
     let handler = handler_for(&server);
     let preview = handler
-        .call(&call("protect.assets.upload", &upload_input(false)), None)
+        .call(&call("protect_assets_upload", &upload_input(false)), None)
         .await
         .expect("preview")
         .structured_content
@@ -114,7 +114,7 @@ async fn asset_upload_previews_and_sends_one_multipart_file() {
     assert_eq!(preview["submitted"], false);
     assert_eq!(preview["byteSize"], 7);
     let confirmed = handler
-        .call(&call("protect.assets.upload", &upload_input(true)), None)
+        .call(&call("protect_assets_upload", &upload_input(true)), None)
         .await
         .expect("uploaded")
         .structured_content
@@ -154,7 +154,7 @@ async fn asset_upload_preserves_controller_rejection() {
         .mount(&server)
         .await;
     let error = handler_for(&server)
-        .call(&call("protect.assets.upload", &upload_input(true)), None)
+        .call(&call("protect_assets_upload", &upload_input(true)), None)
         .await
         .expect_err("controller rejection");
     assert!(error.to_string().contains(rejected));
@@ -180,7 +180,7 @@ async fn asset_upload_keeps_large_accepted_record_and_readback_error() {
         .mount(&server)
         .await;
     let result = handler_for(&server)
-        .call(&call("protect.assets.upload", &upload_input(true)), None)
+        .call(&call("protect_assets_upload", &upload_input(true)), None)
         .await
         .expect("accepted record retained");
     let structured = result.structured_content.expect("structured");
@@ -208,7 +208,7 @@ async fn invalid_asset_input_sends_no_request() {
         json!({"fileName":"hello.png","mimeType":"text/plain","contentBase64":STANDARD.encode(b"x"),"confirm":true}),
     ] {
         handler
-            .call(&call("protect.assets.upload", &arguments), None)
+            .call(&call("protect_assets_upload", &arguments), None)
             .await
             .expect_err("invalid upload input");
     }

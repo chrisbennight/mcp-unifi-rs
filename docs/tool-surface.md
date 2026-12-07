@@ -542,25 +542,25 @@ reported state. Hardware-model and class filters fail explicitly while the
 local facts needed to answer them are unavailable, rather than returning a
 misleading empty result. `cameras_status` takes an id or an exact
 reported name or display name and refuses an ambiguous name rather than
-resolving it by position. `protect.overview` groups cameras by the state words
+resolving it by position. `protect_overview` groups cameras by the state words
 the console itself used and wraps the official single NVR object in its
 recorder list.
 
 `cameras_status` can include the complete original local camera record with
 `includeDetails: true`, or selected top-level fields with `detailFields`.
-`protect.overview` accepts `detailFields` to return selected top-level fields
+`protect_overview` accepts `detailFields` to return selected top-level fields
 from the original local bootstrap, including recorder, account, and user
 records. These fields are returned completely as the console reports them,
 including when the selected fields exceed the structured content formatting
 target.
-Select `view: "applicationInfo"` or `view: "recorder"` on `protect.overview`
+Select `view: "applicationInfo"` or `view: "recorder"` on `protect_overview`
 for the complete official application or single recorder record. These views
 use only the Integration API key and require no local session or camera
 inventory reads. All fields remain available as `record`; large records move
 to labeled content with `recordInContent`. `detailFields` applies to the
 default `summary` view.
 If the optional local inventory read fails, `cameras_search` and
-`protect.overview` include the controller error in
+`protect_overview` include the controller error in
 `capabilities.localUnavailableReason`, and `cameras_status` includes it in
 `localError`. Requests that need the missing local data return that error.
 If the local bootstrap fails camera or recorder validation, that error includes
@@ -584,7 +584,7 @@ image dimension limits. A response with another media type retains the complete
 controller body in its error; non-UTF-8 bytes use base64. The same behavior
 applies to event thumbnails.
 
-### `protect.devices.list` and `protect.devices.status`
+### `protect_devices_list` and `protect_devices_status`
 
 These tools read the official Protect inventory and detail endpoints for lights,
 sensors, chimes, sirens, fobs, relays, speakers, bridges, link stations, and
@@ -599,7 +599,7 @@ empty inventory has `totalCount: 0`. The upstream endpoints return complete
 arrays; this server pages the bounded response locally. Large pages and
 complete detail records remain available.
 
-### `protect.devices.action`
+### `protect_devices_action`
 
 This tool groups the documented 7.3.53 POST actions for sirens (`sirenPlay`,
 `sirenStop`, `sirenTestSound`), relay outputs (`relayActivate`), speaker sound
@@ -614,7 +614,7 @@ confirms that the controller accepted the action; it does not prove a physical
 effect. Errors retain the controller's complete bounded body. Large accepted
 bodies move to labeled content. The gateway decides access to these actions.
 
-### `protect.devices.settings.update`
+### `protect_devices_settings_update`
 
 This tool previews and patches documented settings by exact `deviceId` for
 lights, sensors, chimes, sirens, relays, speakers, fobs, bridges, link stations,
@@ -635,7 +635,7 @@ reports the observed record and verification result. A failed readback keeps
 the accepted write result and complete controller error. Large result fields
 move to labeled content. The gateway decides caller access.
 
-### `protect.arm_profiles.list`, `protect.arm_profiles.configure`, and `protect.alarms.action`
+### `protect_arm_profiles_list`, `protect_arm_profiles_configure`, and `protect_alarms_action`
 
 The list tool pages the complete arm-profile records from Protect's documented
 `arm-profiles` endpoint. It accepts `offset` and `limit` (positive, default 50)
@@ -660,7 +660,7 @@ effect. Large request previews, accepted bodies, and readback detail move to
 labeled content. Controller errors retain their complete bounded body. The
 gateway decides access.
 
-### `protect.users.list` and `protect.users.status`
+### `protect_users_list` and `protect_users_status`
 
 These tools read the Protect `users` and UniFi Identity `ulp-users` resources
 documented in the Protect 7.3.53 API. `kind` is `user` or `identityUser`. The
@@ -705,7 +705,7 @@ after that window. The server never retries a POST after an ambiguous transport
 result. An upstream 409 in-progress conflict retains its status and complete
 body. Input and result sensitivity metadata tells the gateway what to govern.
 
-### `protect.updates`
+### `protect_updates`
 
 Observe the official Protect device or event WebSocket subscription with
 `source: "devices"` or `"events"`. The observation window includes connection
@@ -729,11 +729,11 @@ the library's size-limit error. Limits never claim that the live stream ended.
 
 This tool uses the configured console origin, API key, and TLS policy. It does
 not reconnect or promise replay: each call starts a new live observation,
-and changes between calls may be missed. Use `protect.events` for historical
+and changes between calls may be missed. Use `protect_events` for historical
 records when its local API is configured. The fixed subscription routes follow
 the [Protect API contract](https://developer.ui.com/protect/v7.3.70/openapi.json).
 
-### `protect.viewers.list/status` and `protect.liveviews.list/status`
+### `protect_viewers_list`, `protect_viewers_status`, `protect_liveviews_list` and `protect_liveviews_status`
 
 These tools read viewer devices and live-view configurations from the Protect
 7.3.53 API. Viewer records include their assigned live view and stream limit;
@@ -745,7 +745,7 @@ the complete controller records, including future fields. Lists accept
 records or a wrong detail id return the accepted controller body with a local
 diagnostic. Complete large pages and detail records remain available.
 
-`protect.viewers.settings.update` previews the viewer's current record and a
+`protect_viewers_settings_update` previews the viewer's current record and a
 typed change to its `name` or assigned `liveview`. An explicit `null` clears
 the live-view assignment. With `confirm: true`, it sends one PATCH, returns
 the complete accepted response, and reads the viewer back. `verified` is true
@@ -755,7 +755,7 @@ the applied result even if it omits or changes the viewer id. Large records
 move to labeled content blocks; the corresponding `InContent` flags identify
 those fields. The gateway decides who may use the action and see its records.
 
-`protect.liveviews.configure` accepts `operation: "create"` or `"update"`.
+`protect_liveviews_configure` accepts `operation: "create"` or `"update"`.
 Its typed `changes` cover the documented name, default and global scope,
 owner, layout, and per-slot camera lists and cycling settings. The API also
 documents `id` and `modelKey` in the live-view object; callers can supply
@@ -808,10 +808,10 @@ microphone is disabled. Protect says restoring the microphone requires a
 camera reset. Large records and responses move to labeled content blocks,
 with `InContent` flags in the structured result.
 
-`protect.assets.list` pages through complete records from Protect's documented
+`protect_assets_list` pages through complete records from Protect's documented
 `animations` file family. Results include the controller's asset name,
 original filename, type, path, and any additional fields. `totalCount` and
-`nextOffset` show whether more records remain. `protect.assets.upload` accepts
+`nextOffset` show whether more records remain. `protect_assets_upload` accepts
 one of the documented image or audio MIME types, a filename, and standard
 padded `contentBase64`. It previews the decoded byte size by default. With
 `confirm: true`, it sends one multipart `file` part to the fixed animations
@@ -851,7 +851,7 @@ source supplies them; no false, empty, or `unknown` substitute is synthesized.
 The response distinguishes a missing local configuration from a configured
 session whose inventory enrichment is unavailable.
 
-`protect.events` reads the console's undocumented historical application route
+`protect_events` reads the console's undocumented historical application route
 because the official integration API exposes only a live WebSocket. It needs a
 dedicated local-session username and password in addition to the integration
 key. Requests name the curated motion, ring, smart-detection, and smart-audio
@@ -863,7 +863,7 @@ choice also works with a continuation cursor. Complete expanded pages remain
 available. Use
 `detailFields` to select named controller fields when only part of an event's
 detail is needed; it can be used without `includeDetails`. Use
-`protect.event.thumbnail` with an event id from the result to fetch its image
+`protect_event_thumbnail` with an event id from the result to fetch its image
 as MCP image content. The thumbnail read uses the same local session, accepts
 the JPEG media type, and fails explicitly when the controller has no image for
 that event.
@@ -923,7 +923,7 @@ it.
 | `vouchers.revoke_matching` | no | yes | yes |
 | `cameras_ptz_control` | **no** | no | yes |
 | `cameras_microphone_disable` | yes | no | yes |
-| `protect.assets.upload` | **no** | yes | yes |
+| `protect_assets_upload` | **no** | yes | yes |
 | `cameras_settings_update` | yes | no | yes |
 | `cameras_streams_update` | **no** | no | yes |
 | `cameras_talkback_start` | **no** | no | yes |

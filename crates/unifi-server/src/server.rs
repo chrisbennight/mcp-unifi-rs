@@ -319,7 +319,7 @@ mod tests {
         let runtime = RuntimeSettings::Protect(protect);
         let handler = build_handler(&runtime).expect("handler");
         let mut request = CallToolRequestParams::default();
-        request.name = "protect.events".to_owned().into();
+        request.name = "protect_events".to_owned().into();
         request.arguments = Some(
             serde_json::json!({"start": 1000, "end": 2000, "limit": 2})
                 .as_object()

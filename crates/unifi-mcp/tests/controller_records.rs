@@ -67,13 +67,13 @@ fn cases() -> [(bool, &'static str, &'static str, Value); 3] {
         (
             true,
             "/proxy/protect/integration/v1/meta/info",
-            "protect.overview",
+            "protect_overview",
             json!({"view":"applicationInfo"}),
         ),
         (
             true,
             "/proxy/protect/integration/v1/nvrs",
-            "protect.overview",
+            "protect_overview",
             json!({"view":"recorder"}),
         ),
     ]
@@ -163,7 +163,7 @@ async fn overview_bootstrap_fields_cannot_be_mixed_with_another_view() {
     let error = handler(&server, true)
         .call(
             &call(
-                "protect.overview",
+                "protect_overview",
                 json!({"view":"recorder","detailFields":["nvr"]}),
             ),
             None,

@@ -74,7 +74,7 @@ async fn every_documented_device_family_pages_and_reads_full_details() {
         let list = handler
             .call(
                 &call(
-                    "protect.devices.list",
+                    "protect_devices_list",
                     &serde_json::json!({"kind": kind, "offset": 1, "limit": 1}),
                 ),
                 None,
@@ -94,7 +94,7 @@ async fn every_documented_device_family_pages_and_reads_full_details() {
         let detail = handler
             .call(
                 &call(
-                    "protect.devices.status",
+                    "protect_devices_status",
                     &serde_json::json!({"kind": kind, "deviceId": "device-2"}),
                 ),
                 None,
@@ -124,7 +124,7 @@ async fn inventory_pages_report_a_continuation_until_all_records_are_returned() 
     let first = handler
         .call(
             &call(
-                "protect.devices.list",
+                "protect_devices_list",
                 &serde_json::json!({"kind": "sensor", "offset": 0, "limit": 1}),
             ),
             None,
@@ -138,7 +138,7 @@ async fn inventory_pages_report_a_continuation_until_all_records_are_returned() 
     let second = handler
         .call(
             &call(
-                "protect.devices.list",
+                "protect_devices_list",
                 &serde_json::json!({"kind": "sensor", "offset": 1, "limit": 1}),
             ),
             None,
@@ -166,7 +166,7 @@ async fn device_identity_error_keeps_the_complete_controller_response() {
     let error = handler_for(&server)
         .call(
             &call(
-                "protect.devices.status",
+                "protect_devices_status",
                 &serde_json::json!({"kind": "sensor", "deviceId": "device-1"}),
             ),
             None,
@@ -188,7 +188,7 @@ async fn an_empty_inventory_is_distinct_from_a_missing_api_route() {
     let empty = handler_for(&server)
         .call(
             &call(
-                "protect.devices.list",
+                "protect_devices_list",
                 &serde_json::json!({"kind": "sensor"}),
             ),
             None,
@@ -210,7 +210,7 @@ async fn an_empty_inventory_is_distinct_from_a_missing_api_route() {
     let error = handler_for(&server)
         .call(
             &call(
-                "protect.devices.list",
+                "protect_devices_list",
                 &serde_json::json!({"kind": "sensor"}),
             ),
             None,
@@ -239,13 +239,13 @@ async fn large_device_lists_and_status_keep_all_controller_fields() {
     let handler = handler_for(&server);
     for (tool, arguments, field, expected) in [
         (
-            "protect.devices.list",
+            "protect_devices_list",
             serde_json::json!({"kind":"light","limit":1}),
             "devices",
             serde_json::json!([record.clone()]),
         ),
         (
-            "protect.devices.status",
+            "protect_devices_status",
             serde_json::json!({"kind":"light","deviceId":"device-large"}),
             "device",
             record.clone(),

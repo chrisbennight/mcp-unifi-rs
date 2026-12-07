@@ -35,7 +35,7 @@ fn handler_for(server: &MockServer) -> UnifiMcp {
 
 fn call(arguments: Value) -> CallToolRequestParams {
     let mut params = CallToolRequestParams::default();
-    params.name = "protect.devices.settings.update".into();
+    params.name = "protect_devices_settings_update".into();
     params.arguments = Some(match arguments {
         Value::Object(map) => map,
         _ => panic!("object"),

@@ -1790,7 +1790,7 @@ struct CameraSnapshotOutput {
 #[derive(Debug, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields, rename_all = "camelCase")]
 struct ProtectEventThumbnailInput {
-    /// Event id returned by `protect.events`.
+    /// Event id returned by `protect_events`.
     event: String,
 }
 
@@ -15270,7 +15270,7 @@ mod tests {
     fn protect_overview_output_schema_has_an_object_root_and_preserves_views() {
         let tool = TOOL_REGISTRY
             .iter()
-            .find(|spec| spec.name == "protect.overview")
+            .find(|spec| spec.name == "protect_overview")
             .expect("Protect overview is registered")
             .catalog_tool();
         let schema = Value::Object((*tool.output_schema.expect("output schema")).clone());
@@ -15443,28 +15443,28 @@ mod tests {
         ("cameras_pos_transaction", false, true, true),
         // Siren, relay, speaker, and alarm-hub actions can have another effect
         // when repeated; device identities and responses can be sensitive.
-        ("protect.devices.action", false, true, true),
+        ("protect_devices_action", false, true, true),
         // Applying the same device settings twice leaves the same state;
         // names, audio settings, and returned device records may be sensitive.
-        ("protect.devices.settings.update", true, true, true),
+        ("protect_devices_settings_update", true, true, true),
         // Profile creation and deletion can have another effect on repetition;
         // configuration and returned records may be sensitive.
-        ("protect.arm_profiles.configure", false, true, true),
+        ("protect_arm_profiles_configure", false, true, true),
         // Alarm enablement and webhook triggers can have another effect when
         // repeated, and trigger identities and responses may be sensitive.
-        ("protect.alarms.action", false, true, true),
+        ("protect_alarms_action", false, true, true),
         // Repeating a movement or patrol command may trigger another action.
         ("cameras_ptz_control", false, false, true),
         ("cameras_microphone_disable", true, false, true),
-        ("protect.assets.upload", false, true, true),
+        ("protect_assets_upload", false, true, true),
         // Applying the same named settings leaves the same configuration.
         ("cameras_settings_update", true, false, true),
         // A viewer assignment is stable when repeated; device names and
         // returned configuration may be sensitive.
-        ("protect.viewers.settings.update", true, true, true),
+        ("protect_viewers_settings_update", true, true, true),
         // Creating another view can have another effect; layouts and camera
         // assignments can contain sensitive configuration.
-        ("protect.liveviews.configure", false, true, true),
+        ("protect_liveviews_configure", false, true, true),
         // Repeating a stream creation or removal, or opening another audio
         // session, can have another upstream effect.
         ("cameras_streams_update", false, false, true),

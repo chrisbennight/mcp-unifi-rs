@@ -29,7 +29,7 @@ fn handler_for(server: &MockServer) -> UnifiMcp {
 
 fn call(arguments: &Value) -> CallToolRequestParams {
     let mut params = CallToolRequestParams::default();
-    params.name = "protect.devices.action".into();
+    params.name = "protect_devices_action".into();
     params.arguments = Some(arguments.as_object().expect("object").clone());
     params
 }

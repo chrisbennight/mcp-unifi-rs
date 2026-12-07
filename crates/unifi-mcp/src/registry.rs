@@ -548,17 +548,17 @@ pub const TOOL_REGISTRY: &[ToolSpec] = &[
     ),
     sensitive_read_spec(
         ToolKind::ProtectDevicesList,
-        "protect.devices.list",
+        "protect_devices_list",
         "Page through full controller records for one documented non-camera Protect device family: lights, sensors, chimes, sirens, fobs, relays, speakers, bridges, link stations, or alarm hubs. Choose kind, offset, and limit.",
     ),
     sensitive_read_spec(
         ToolKind::ProtectDevicesStatus,
-        "protect.devices.status",
+        "protect_devices_status",
         "Read the complete controller record for one non-camera Protect device by documented family and exact id.",
     ),
     write_spec(
         ToolKind::ProtectDevicesAction,
-        "protect.devices.action",
+        "protect_devices_action",
         "Preview or invoke a documented siren, relay, speaker, or alarm-hub action by exact device id; return the accepted status and any controller body.",
         ToolBehavior::write(false)
             .input_sensitive()
@@ -566,7 +566,7 @@ pub const TOOL_REGISTRY: &[ToolSpec] = &[
     ),
     write_spec(
         ToolKind::ProtectDevicesSettingsUpdate,
-        "protect.devices.settings.update",
+        "protect_devices_settings_update",
         "Preview or patch documented settings for one non-camera Protect device by exact family and id, including sensors and chimes. Returns the accepted controller body and complete readback.",
         ToolBehavior::write(true)
             .input_sensitive()
@@ -574,12 +574,12 @@ pub const TOOL_REGISTRY: &[ToolSpec] = &[
     ),
     sensitive_read_spec(
         ToolKind::ProtectArmProfilesList,
-        "protect.arm_profiles.list",
+        "protect_arm_profiles_list",
         "Page through complete arm-profile records reported by Protect, including schedules, automations, and current configuration fields.",
     ),
     write_spec(
         ToolKind::ProtectArmProfilesConfigure,
-        "protect.arm_profiles.configure",
+        "protect_arm_profiles_configure",
         "Preview or create, update, delete, or select a documented Protect arm profile. Returns the controller's accepted status and complete bounded response body.",
         ToolBehavior::write(false)
             .input_sensitive()
@@ -587,7 +587,7 @@ pub const TOOL_REGISTRY: &[ToolSpec] = &[
     ),
     write_spec(
         ToolKind::ProtectAlarmsAction,
-        "protect.alarms.action",
+        "protect_alarms_action",
         "Preview or enable or disable the arm alarm, or trigger an alarm-manager webhook by its exact trigger id. Returns the controller's accepted status and complete bounded response body.",
         ToolBehavior::write(false)
             .input_sensitive()
@@ -595,12 +595,12 @@ pub const TOOL_REGISTRY: &[ToolSpec] = &[
     ),
     sensitive_read_spec(
         ToolKind::ProtectUsersList,
-        "protect.users.list",
+        "protect_users_list",
         "Page through complete Protect or UniFi Identity user records from the documented user family. Choose kind, offset, and limit.",
     ),
     sensitive_read_spec(
         ToolKind::ProtectUsersStatus,
-        "protect.users.status",
+        "protect_users_status",
         "Read the complete Protect or UniFi Identity user record by documented family and exact id.",
     ),
     write_spec(
@@ -613,17 +613,17 @@ pub const TOOL_REGISTRY: &[ToolSpec] = &[
     ),
     sensitive_read_spec(
         ToolKind::ProtectViewersList,
-        "protect.viewers.list",
+        "protect_viewers_list",
         "Page through complete Protect viewer device records, including assigned live view and stream limit.",
     ),
     sensitive_read_spec(
         ToolKind::ProtectViewersStatus,
-        "protect.viewers.status",
+        "protect_viewers_status",
         "Read the complete Protect viewer device record by exact id.",
     ),
     write_spec(
         ToolKind::ProtectViewersSettingsUpdate,
-        "protect.viewers.settings.update",
+        "protect_viewers_settings_update",
         "Preview or patch a Protect viewer's name and assigned live view by exact id, then read back the complete record.",
         ToolBehavior::write(true)
             .input_sensitive()
@@ -631,17 +631,17 @@ pub const TOOL_REGISTRY: &[ToolSpec] = &[
     ),
     sensitive_read_spec(
         ToolKind::ProtectLiveviewsList,
-        "protect.liveviews.list",
+        "protect_liveviews_list",
         "Page through complete Protect live-view layouts and camera assignments.",
     ),
     sensitive_read_spec(
         ToolKind::ProtectLiveviewsStatus,
-        "protect.liveviews.status",
+        "protect_liveviews_status",
         "Read one complete Protect live-view layout and camera assignment by exact id.",
     ),
     write_spec(
         ToolKind::ProtectLiveviewsConfigure,
-        "protect.liveviews.configure",
+        "protect_liveviews_configure",
         "Preview or create a Protect live view, or patch an existing one by exact id. Changes name, scope, owner, layout, and camera slots; returns the full accepted result and read-back.",
         ToolBehavior::write(false)
             .input_sensitive()
@@ -677,12 +677,12 @@ pub const TOOL_REGISTRY: &[ToolSpec] = &[
     ),
     sensitive_read_spec(
         ToolKind::ProtectAssetsList,
-        "protect.assets.list",
+        "protect_assets_list",
         "Page through complete Protect animation asset records, including controller file names and paths.",
     ),
     write_spec(
         ToolKind::ProtectAssetsUpload,
-        "protect.assets.upload",
+        "protect_assets_upload",
         "Preview or upload one bounded image or audio asset to Protect's fixed animations route. Returns the complete accepted record and readback when available.",
         ToolBehavior::write(false)
             .input_sensitive()
@@ -707,7 +707,7 @@ pub const TOOL_REGISTRY: &[ToolSpec] = &[
     ),
     sensitive_read_spec(
         ToolKind::ProtectOverview,
-        "protect.overview",
+        "protect_overview",
         "One Protect console snapshot: the application version, how many \
          cameras are in each reported state, the official single recorder, \
          and explicit public/local capability status. A configured local \
@@ -719,19 +719,19 @@ pub const TOOL_REGISTRY: &[ToolSpec] = &[
     ),
     sensitive_read_spec(
         ToolKind::ProtectEvents,
-        "protect.events",
+        "protect_events",
         "Search historical Protect detections in a bounded window, filtered \
          by camera or detection kind, newest first with pagination. Returns \
-         compact event facts, or the controller's complete event records when includeDetails is true. Use protect.event.thumbnail to fetch an event image.",
+         compact event facts, or the controller's complete event records when includeDetails is true. Use protect_event_thumbnail to fetch an event image.",
     ),
     sensitive_read_spec(
         ToolKind::ProtectEventThumbnail,
-        "protect.event.thumbnail",
-        "Fetch the bounded JPEG thumbnail for one historical Protect event by its id from protect.events. Returns MCP image content and concise event metadata.",
+        "protect_event_thumbnail",
+        "Fetch the bounded JPEG thumbnail for one historical Protect event by its id from protect_events. Returns MCP image content and concise event metadata.",
     ),
     sensitive_read_spec(
         ToolKind::ProtectUpdates,
-        "protect.updates",
+        "protect_updates",
         "Observe official device changes or event updates for a bounded window. Returns complete text or binary messages and explicit window, count, byte limit, close, failure, or unsupported status. Large results retain their messages in MCP content. A quiet window does not mean an unsupported API; later calls start a new live observation without a replay cursor.",
     ),
     read_spec(
@@ -1420,36 +1420,36 @@ mod tests {
             [
                 "cameras_search",
                 "cameras_status",
-                "protect.devices.list",
-                "protect.devices.status",
-                "protect.devices.action",
-                "protect.devices.settings.update",
-                "protect.arm_profiles.list",
-                "protect.arm_profiles.configure",
-                "protect.alarms.action",
-                "protect.users.list",
-                "protect.users.status",
+                "protect_devices_list",
+                "protect_devices_status",
+                "protect_devices_action",
+                "protect_devices_settings_update",
+                "protect_arm_profiles_list",
+                "protect_arm_profiles_configure",
+                "protect_alarms_action",
+                "protect_users_list",
+                "protect_users_status",
                 "cameras_pos_transaction",
-                "protect.viewers.list",
-                "protect.viewers.status",
-                "protect.viewers.settings.update",
-                "protect.liveviews.list",
-                "protect.liveviews.status",
-                "protect.liveviews.configure",
+                "protect_viewers_list",
+                "protect_viewers_status",
+                "protect_viewers_settings_update",
+                "protect_liveviews_list",
+                "protect_liveviews_status",
+                "protect_liveviews_configure",
                 "cameras_settings_read",
                 "cameras_settings_update",
                 "cameras_snapshot",
                 "cameras_ptz_control",
                 "cameras_microphone_disable",
-                "protect.assets.list",
-                "protect.assets.upload",
+                "protect_assets_list",
+                "protect_assets_upload",
                 "cameras_streams_list",
                 "cameras_streams_update",
                 "cameras_talkback_start",
-                "protect.overview",
-                "protect.events",
-                "protect.event.thumbnail",
-                "protect.updates"
+                "protect_overview",
+                "protect_events",
+                "protect_event_thumbnail",
+                "protect_updates"
             ]
         );
     }

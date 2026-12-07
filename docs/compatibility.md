@@ -38,7 +38,7 @@ routes are not used as fallbacks.
 | Application | Version observed | Live evidence |
 | --- | --- | --- |
 | UniFi Network | 10.6.106 | Application version, local login, subsystem health, connected-client reads, and system-log reads/count filters checked on 2026-09-25 |
-| UniFi Protect | 7.2.105 | `protect.overview` with public inventory and local-session enrichment checked on 2026-09-25 |
+| UniFi Protect | 7.2.105 | `protect_overview` with public inventory and local-session enrichment checked on 2026-09-25 |
 
 These checks exercise the named reads. They do not claim that every tool or
 mutation has been exercised against a live controller. Automated regression

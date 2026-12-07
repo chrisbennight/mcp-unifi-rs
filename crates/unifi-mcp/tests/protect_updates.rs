@@ -34,7 +34,7 @@ fn handler(url: &str) -> UnifiMcp {
 
 fn call(input: Value) -> CallToolRequestParams {
     let mut params = CallToolRequestParams::default();
-    params.name = "protect.updates".into();
+    params.name = "protect_updates".into();
     params.arguments = Some(match input {
         Value::Object(arguments) => arguments,
         _ => panic!("object arguments"),

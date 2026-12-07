@@ -62,7 +62,7 @@ async fn both_user_families_page_and_read_full_details() {
         let list = handler
             .call(
                 &call(
-                    "protect.users.list",
+                    "protect_users_list",
                     &serde_json::json!({"kind": kind, "offset": 1, "limit": 1}),
                 ),
                 None,
@@ -82,7 +82,7 @@ async fn both_user_families_page_and_read_full_details() {
         let detail = handler
             .call(
                 &call(
-                    "protect.users.status",
+                    "protect_users_status",
                     &serde_json::json!({"kind": kind, "userId": "user-2"}),
                 ),
                 None,
@@ -112,7 +112,7 @@ async fn user_pages_report_a_continuation_until_all_records_are_returned() {
     let first = handler
         .call(
             &call(
-                "protect.users.list",
+                "protect_users_list",
                 &serde_json::json!({"kind": "user", "offset": 0, "limit": 1}),
             ),
             None,
@@ -126,7 +126,7 @@ async fn user_pages_report_a_continuation_until_all_records_are_returned() {
     let second = handler
         .call(
             &call(
-                "protect.users.list",
+                "protect_users_list",
                 &serde_json::json!({"kind": "user", "offset": 1, "limit": 1}),
             ),
             None,
@@ -154,7 +154,7 @@ async fn user_identity_error_keeps_the_complete_controller_response() {
     let error = handler_for(&server)
         .call(
             &call(
-                "protect.users.status",
+                "protect_users_status",
                 &serde_json::json!({"kind": "user", "userId": "user-1"}),
             ),
             None,
@@ -175,7 +175,7 @@ async fn an_empty_user_inventory_is_distinct_from_a_missing_api_route() {
         .await;
     let empty = handler_for(&server)
         .call(
-            &call("protect.users.list", &serde_json::json!({"kind": "user"})),
+            &call("protect_users_list", &serde_json::json!({"kind": "user"})),
             None,
         )
         .await
@@ -194,7 +194,7 @@ async fn an_empty_user_inventory_is_distinct_from_a_missing_api_route() {
         .await;
     let error = handler_for(&server)
         .call(
-            &call("protect.users.list", &serde_json::json!({"kind": "user"})),
+            &call("protect_users_list", &serde_json::json!({"kind": "user"})),
             None,
         )
         .await
@@ -224,13 +224,13 @@ async fn large_user_lists_and_details_preserve_complete_records_on_the_mcp_wire(
         let handler = handler_for(&server);
         for (tool, arguments, field, expected) in [
             (
-                "protect.users.list",
+                "protect_users_list",
                 serde_json::json!({"kind":kind,"limit":1}),
                 "users",
                 serde_json::json!([record.clone()]),
             ),
             (
-                "protect.users.status",
+                "protect_users_status",
                 serde_json::json!({"kind":kind,"userId":"user-large"}),
                 "user",
                 record.clone(),
