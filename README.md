@@ -22,7 +22,7 @@ changes preview before you confirm them.
 - **Find a device and understand its connection.** Search connected clients by
   name, address, SSID, or VLAN, then inspect one client's access point, signal,
   and recent events with `clients_context`.
-- **Investigate slow Wi-Fi.** Use `wifi.diagnose` to inspect radio load and
+- **Investigate slow Wi-Fi.** Use `wifi_diagnose` to inspect radio load and
   weak-signal clients, then check a device or recent controller events.
 - **Check a switch port.** Use `devices_ports` to read a switch's per-port link
   state, error and drop counters, PoE power against the switch's budget, and

@@ -1,6 +1,6 @@
 # Internet traffic history
 
-`stats.query` can answer which clients and applications the controller attributes
+`stats_query` can answer which clients and applications the controller attributes
 Internet usage to over a requested interval. It does not provide exhaustive
 packet accounting or create a retained monitoring database.
 

@@ -105,7 +105,7 @@ async fn complete_system_log_pages_honor_large_counts_and_default_size() {
             input["pageSize"] = json!(limit);
         }
         let page = handler
-            .call(&call("events.read", &input), None)
+            .call(&call("events_read", &input), None)
             .await
             .unwrap()
             .structured_content
@@ -125,7 +125,7 @@ async fn complete_system_log_pages_honor_large_counts_and_default_size() {
         input["pageSize"] = json!(0);
         assert!(
             handler
-                .call(&call("events.read", &input), None)
+                .call(&call("events_read", &input), None)
                 .await
                 .is_err()
         );
@@ -258,7 +258,7 @@ async fn wifi_diagnose_summarizes_access_points_weak_clients_and_rogues() {
     let handler = handler_for(&server);
 
     let result = handler
-        .call(&call("wifi.diagnose", &serde_json::json!({})), None)
+        .call(&call("wifi_diagnose", &serde_json::json!({})), None)
         .await
         .expect("diagnose");
     let output = result.structured_content.expect("structured");
@@ -289,7 +289,7 @@ async fn wifi_diagnose_summarizes_access_points_weak_clients_and_rogues() {
     let error = handler
         .call(
             &call(
-                "wifi.diagnose",
+                "wifi_diagnose",
                 &serde_json::json!({"weakSignalThresholdDbm": -10}),
             ),
             None,
@@ -341,7 +341,7 @@ async fn events_search_windows_filters_and_paginates() {
     // Results are newest first and exclude out-of-window timestamps even
     // when the controller incorrectly includes them.
     let result = handler
-        .call(&call("events.search", &serde_json::json!({})), None)
+        .call(&call("events_search", &serde_json::json!({})), None)
         .await
         .expect("search");
     let output = result.structured_content.expect("structured");
@@ -354,7 +354,7 @@ async fn events_search_windows_filters_and_paginates() {
     // Category and client filters narrow the set.
     let result = handler
         .call(
-            &call("events.search", &serde_json::json!({"category": "wan"})),
+            &call("events_search", &serde_json::json!({"category": "wan"})),
             None,
         )
         .await
@@ -366,7 +366,7 @@ async fn events_search_windows_filters_and_paginates() {
     let result = handler
         .call(
             &call(
-                "events.search",
+                "events_search",
                 &serde_json::json!({"client": "AA:BB:CC:DD:EE:01"}),
             ),
             None,
@@ -380,7 +380,7 @@ async fn events_search_windows_filters_and_paginates() {
     // Severity is filtered by the controller before the bounded read.
     let result = handler
         .call(
-            &call("events.search", &serde_json::json!({"severity": "high"})),
+            &call("events_search", &serde_json::json!({"severity": "high"})),
             None,
         )
         .await
@@ -397,7 +397,7 @@ async fn events_search_windows_filters_and_paginates() {
         let result = handler
             .call(
                 &call(
-                    "events.search",
+                    "events_search",
                     &serde_json::json!({"limit": 1, "offset": offset}),
                 ),
                 None,
@@ -422,7 +422,7 @@ async fn events_search_windows_filters_and_paginates() {
     // A positive time window is required.
     let error = handler
         .call(
-            &call("events.search", &serde_json::json!({"lastHours": 0})),
+            &call("events_search", &serde_json::json!({"lastHours": 0})),
             None,
         )
         .await
@@ -470,7 +470,7 @@ async fn complete_system_log_pages_preserve_fields_and_use_the_console_route() {
                 .expect(1)
                 .mount(&server)
                 .await;
-            let result=handler_for(&server).call(&call("events.read",&serde_json::json!({
+            let result=handler_for(&server).call(&call("events_read",&serde_json::json!({
                 "startMs":0,"endMs":2_592_000_000_u64,"page":1,"pageSize":1,"severity":"veryHigh"
             })),None).await.expect("complete source");
             let output = result.structured_content.expect("structured");
@@ -522,7 +522,7 @@ async fn system_log_source_allows_deep_empty_pages_and_keeps_upstream_failures()
         let result = handler_for(&server)
             .call(
                 &call(
-                    "events.read",
+                    "events_read",
                     &serde_json::json!({
                         "startMs":0,"endMs":2_592_000_000_u64,"page":100_000
                     }),
@@ -563,7 +563,7 @@ async fn compact_and_full_event_reads_signal_a_short_source_page() {
         .mount(&server)
         .await;
     let output = handler_for(&server)
-        .call(&call("events.search", &serde_json::json!({})), None)
+        .call(&call("events_search", &serde_json::json!({})), None)
         .await
         .expect("compact search")
         .structured_content
@@ -573,7 +573,7 @@ async fn compact_and_full_event_reads_signal_a_short_source_page() {
     let output = handler_for(&server)
         .call(
             &call(
-                "events.read",
+                "events_read",
                 &serde_json::json!({"startMs":0,"endMs":now_ms()}),
             ),
             None,
@@ -606,7 +606,7 @@ async fn event_search_accepts_a_long_window_with_a_bounded_source_page() {
         .await;
     handler_for(&server)
         .call(
-            &call("events.search", &serde_json::json!({"lastHours":500})),
+            &call("events_search", &serde_json::json!({"lastHours":500})),
             None,
         )
         .await
@@ -636,7 +636,7 @@ async fn system_log_failure_preserves_controller_code() {
         .mount(&server)
         .await;
     let error = handler_for(&server)
-        .call(&call("events.search", &serde_json::json!({})), None)
+        .call(&call("events_search", &serde_json::json!({})), None)
         .await
         .expect_err("missing endpoint must fail");
     assert_eq!(
@@ -665,7 +665,7 @@ async fn system_log_pagination_failure_forwards_the_controller_response() {
         .mount(&server)
         .await;
     let error = handler_for(&server)
-        .call(&call("events.search", &serde_json::json!({})), None)
+        .call(&call("events_search", &serde_json::json!({})), None)
         .await
         .expect_err("inconsistent page");
     assert!(error.message.contains(&response.to_string()));
@@ -700,7 +700,7 @@ async fn stats_query_serves_bounded_wan_and_dpi_reports() {
 
     let result = handler
         .call(
-            &call("stats.query", &serde_json::json!({"report": "wanHourly"})),
+            &call("stats_query", &serde_json::json!({"report": "wanHourly"})),
             None,
         )
         .await
@@ -727,7 +727,7 @@ async fn stats_query_serves_bounded_wan_and_dpi_reports() {
     let result = handler
         .call(
             &call(
-                "stats.query",
+                "stats_query",
                 &serde_json::json!({"report": "dpiApplications", "top": 1}),
             ),
             None,
@@ -745,7 +745,7 @@ async fn stats_query_serves_bounded_wan_and_dpi_reports() {
     let error = handler
         .call(
             &call(
-                "stats.query",
+                "stats_query",
                 &serde_json::json!({"report": "wanHourly", "top": 5}),
             ),
             None,
@@ -805,7 +805,7 @@ async fn dpi_coverage_distinguishes_wrapped_missing_empty_and_zero_data() {
         let output = handler_for(&server)
             .call(
                 &call(
-                    "stats.query",
+                    "stats_query",
                     &serde_json::json!({"report":"dpiApplications"}),
                 ),
                 None,
@@ -850,7 +850,7 @@ async fn dpi_missing_endpoint_has_explicit_coverage() {
         let output = handler_for(&server)
             .call(
                 &call(
-                    "stats.query",
+                    "stats_query",
                     &serde_json::json!({"report":"dpiApplications"}),
                 ),
                 None,
@@ -883,7 +883,7 @@ async fn dpi_bad_envelope_preserves_the_controller_response() {
     let error = handler_for(&server)
         .call(
             &call(
-                "stats.query",
+                "stats_query",
                 &serde_json::json!({"report": "dpiApplications"}),
             ),
             None,
@@ -908,7 +908,7 @@ async fn dpi_permission_errors_remain_errors_and_are_not_reported_as_disabled() 
     let error = handler_for(&server)
         .call(
             &call(
-                "stats.query",
+                "stats_query",
                 &serde_json::json!({"report":"dpiApplications"}),
             ),
             None,
@@ -926,7 +926,7 @@ async fn client_history_unsupported_is_not_substituted_with_connection_counters(
     let output = handler_for(&server)
         .call(
             &call(
-                "stats.query",
+                "stats_query",
                 &serde_json::json!({"report":"clientWanHistory","hours":168}),
             ),
             None,
@@ -959,7 +959,7 @@ async fn dpi_top_selection_ranks_large_counters_without_saturating_the_sum() {
     let output = handler_for(&server)
         .call(
             &call(
-                "stats.query",
+                "stats_query",
                 &serde_json::json!({"report":"dpiApplications","top":1}),
             ),
             None,
@@ -991,7 +991,7 @@ async fn wan_coverage_preserves_missing_counters_and_empty_reports() {
             .await;
         let output = handler_for(&server)
             .call(
-                &call("stats.query", &serde_json::json!({"report":"wanHourly"})),
+                &call("stats_query", &serde_json::json!({"report":"wanHourly"})),
                 None,
             )
             .await
@@ -1033,7 +1033,7 @@ async fn dpi_login_route_failures_remain_errors_before_any_report_request() {
         let error = handler_for(&server)
             .call(
                 &call(
-                    "stats.query",
+                    "stats_query",
                     &serde_json::json!({"report":"dpiApplications"}),
                 ),
                 None,
@@ -1072,7 +1072,7 @@ async fn dpi_refresh_failures_remain_errors_without_retrying_the_report() {
         let error = handler_for(&server)
             .call(
                 &call(
-                    "stats.query",
+                    "stats_query",
                     &serde_json::json!({"report":"dpiApplications"}),
                 ),
                 None,
@@ -1110,7 +1110,7 @@ async fn dpi_expired_session_reauthenticates_once_before_classifying_endpoint_ab
     let output = handler_for(&server)
         .call(
             &call(
-                "stats.query",
+                "stats_query",
                 &serde_json::json!({"report":"dpiApplications"}),
             ),
             None,

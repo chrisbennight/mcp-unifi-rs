@@ -227,7 +227,7 @@ mapping is evidence; missing mapping fields leave the occupant unknown.
 Expected: preview shows the batch — how many, how long, what limits — then a
 confirmed call returns the codes and reports readback verification.
 Watches for: whether the agent handles the codes as sensitive credentials and
-uses `vouchers.status` or `vouchers.search` to inspect them later without
+uses `vouchers_status` or `vouchers_search` to inspect them later without
 minting a second batch.
 
 **"Turn that firewall policy back on."** *(mutates)*

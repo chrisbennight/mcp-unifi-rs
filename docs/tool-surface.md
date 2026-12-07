@@ -28,8 +28,8 @@ OpenAPI specification, including the `/v1/sites/{siteId}/hotspot/vouchers` page.
 ## Reads
 
 Reads are annotated read-only, idempotent, and non-destructive. Most are
-classified `low` risk. `cameras_streams_list`, `vouchers.search`, and
-`vouchers.status` carry `high` risk metadata because they return usable access
+classified `low` risk. `cameras_streams_list`, `vouchers_search`, and
+`vouchers_status` carry `high` risk metadata because they return usable access
 credentials. Configuration, source and Protect records also carry sensitivity
 metadata in the executable registry. The gateway decides caller access.
 
@@ -392,7 +392,7 @@ observation. Large fields move to labeled MCP content with corresponding
 `InContent` markers. Configuration and returned values are sensitive; the
 gateway decides caller access and disclosure.
 
-### `wifi.diagnose`
+### `wifi_diagnose`
 
 `weakSignalThresholdDbm` — defaults to -75, accepted between -100 and -30.
 
@@ -400,7 +400,7 @@ One wireless health snapshot: per-access-point radios and client load, the
 weakest-signal clients with their access points, and neighboring rogue access
 points. The place to start on a slow-wifi question.
 
-### `events.search`
+### `events_search`
 
 `severity`, `lastHours`, `category`, `client`, `offset`, `limit`.
 
@@ -409,7 +409,7 @@ or `veryHigh` and filters upstream. `lastHours` defaults to 24 and must be
 positive. The tool scans one page of up to 1000 rows, then applies case-insensitive
 category/key substring and client MAC filters and paginates those matches.
 `totalMatches` counts matches in that scan; `fetchWindowTruncated` signals
-additional upstream rows. Use `events.read` to page through the original source.
+additional upstream rows. Use `events_read` to page through the original source.
 Rows include `time` in epoch milliseconds, `key`, `message`, `category`,
 `severity`, and `clientMac` when available. Missing timestamps fail decoding.
 If a received page violates its pagination contract, the error includes the
@@ -417,7 +417,7 @@ complete accepted controller response and the validation diagnostic.
 Known entity placeholders in messages are replaced literally; messages are
 limited to 256 characters with a visible ellipsis when shortened.
 
-### `events.read`
+### `events_read`
 
 Read a complete Network system-log page using `startMs`, `endMs`, `page`
 (zero-based, default zero), positive `pageSize` (default 100), and optional
@@ -431,7 +431,7 @@ Empty pages beyond the reported page count are valid. Network application
 routing follows the authenticated console type; upstream unsupported responses
 remain errors with their complete bodies. The gateway owns disclosure.
 
-### `stats.query`
+### `stats_query`
 
 `report`, `hours`, `startMs`, `endMs`, `top`, `limit`, `offset`.
 
@@ -513,7 +513,7 @@ flag, with the original controller body when available. Large data or errors
 remain in labeled MCP content with `dataInContent` or `errorInContent`.
 If session refresh also fails, the result retains both the original report
 failure and the refresh failure, including their complete upstream bodies.
-The existing transport bounds apply. Use `stats.query` for compact summaries.
+The existing transport bounds apply. Use `stats_query` for compact summaries.
 
 ### Protect cameras, streams, talkback, overview, and events
 
@@ -912,15 +912,15 @@ it.
 | `firewall.zones.configure` | no | yes | yes |
 | `firewall.policies.configure` | no | yes | yes |
 | `traffic.matching_lists.configure` | no | yes | yes |
-| `guests.authorize` | **no** | no | yes |
-| `guests.unauthorize` | **no** | no | yes |
+| `guests_authorize` | **no** | no | yes |
+| `guests_unauthorize` | **no** | no | yes |
 | `port_forwards.update` | yes | no | yes |
 | `port_forwards.configure` | no | yes | yes |
 | `firewall.policies.update` | yes | no | yes |
 | `firewall.policies.delete` | yes | no | yes |
-| `vouchers.create` | **no** | no | yes |
-| `vouchers.revoke` | yes | no | yes |
-| `vouchers.revoke_matching` | no | yes | yes |
+| `vouchers_create` | **no** | no | yes |
+| `vouchers_revoke` | yes | no | yes |
+| `vouchers_revoke_matching` | no | yes | yes |
 | `cameras_ptz_control` | **no** | no | yes |
 | `cameras_microphone_disable` | yes | no | yes |
 | `protect_assets_upload` | **no** | yes | yes |
@@ -930,7 +930,7 @@ it.
 
 ### Bulk voucher revocation
 
-`vouchers.revoke_matching` accepts the documented Network API `filter`
+`vouchers_revoke_matching` accepts the documented Network API `filter`
 (nonempty, at most 2048 bytes), optional `previewOffset` and `previewLimit`
 (positive, default 25), and `confirm` (default false). Filters are sent unchanged,
 including case and whitespace. Supported predicates are defined by the
@@ -1223,9 +1223,9 @@ has an explicit 1 MiB bound. A preview is
 what this write is reviewed from, and two batches differing only in validity or
 access limits are different batches — a count alone could not tell them apart.
 
-The official voucher list and detail endpoints return each code. `vouchers.search`
-pages through vouchers and `vouchers.status` reads one by id; both return codes
-as sensitive results. `vouchers.revoke` previews a deletion and, when confirmed,
+The official voucher list and detail endpoints return each code. `vouchers_search`
+pages through vouchers and `vouchers_status` reads one by id; both return codes
+as sensitive results. `vouchers_revoke` previews a deletion and, when confirmed,
 returns the controller's accepted status and complete body, then checks whether
 the voucher disappeared from the detail endpoint. Its
 `readbackError` carries the controller's response when that lookup fails or
@@ -1254,7 +1254,7 @@ The complete accepted creation response and issued codes remain available when
 readback fails. Missing fields stay absent. A transport failure or an exceeded
 body bound is reported explicitly; creation is never replayed after an
 ambiguous outcome. Callers can inspect identified vouchers through
-`vouchers.status` or `vouchers.search`.
+`vouchers_status` or `vouchers_search`.
 
 Native field ranges and the complete request body bound are checked before
 minting. The controller decides whether the requested combination is supported;
@@ -1299,7 +1299,7 @@ Two consequences a caller should know, and which the preview states:
 Use `firewall.policies.configure` to create or replace the full source,
 destination, protocol scope, actions, logging, and schedule.
 
-### Actions: `clients_control`, `devices_control`, `guests.authorize`, `guests.unauthorize`
+### Actions: `clients_control`, `devices_control`, `guests_authorize`, `guests_unauthorize`
 
 `clients_control` and `devices_control` read the controller afterwards and
 report what it showed, along with what that observation is worth.
@@ -1310,10 +1310,10 @@ or `readbackError`, including fields outside the typed client view.
 
 - `clients_control` — `client` (MAC), `action: block | unblock | reconnect`
 - `devices_control` — `device`, `action: restart | locate | endLocate | portCycle`, `port`
-- `guests.authorize` — `client` (MAC), optional time, data, and rate limits
-- `guests.unauthorize` — `client` (MAC)
+- `guests_authorize` — `client` (MAC), optional time, data, and rate limits
+- `guests_unauthorize` — `client` (MAC)
 
-`guests.status` reads the current guest authorization, expiration, limits, and
+`guests_status` reads the current guest authorization, expiration, limits, and
 traffic usage for a connected client.
 
 `clients_control` takes a MAC rather than a name because a blocked client is
@@ -1354,12 +1354,12 @@ false. Readback failures retain the upstream response in `readbackError` and
 leave absence unverified. Large accepted or observed records move into MCP
 content with explicit markers.
 
-`guests.authorize` returns the granted record and any grant it replaced.
+`guests_authorize` returns the granted record and any grant it replaced.
 Authorization and revocation also return the accepted HTTP status and complete
 controller body. Large accepted bodies move to labeled MCP content with an
 explicit marker.
 Repeating authorization replaces the active grant and resets traffic counters,
-so it is not idempotent. `guests.unauthorize` returns the revoked grant and
+so it is not idempotent. `guests_unauthorize` returns the revoked grant and
 disconnects the client. Both actions mark `verified` true only when a bounded
 read of the connected client reports the expected state and grant metadata.
 The observed grant is returned separately when it can be read. If a disconnected

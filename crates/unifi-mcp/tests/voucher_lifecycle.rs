@@ -102,13 +102,13 @@ async fn voucher_pages_and_previews_honor_counts_up_to_the_native_limit() {
                 if let Some(limit) = limit {
                     input["previewLimit"] = json!(limit);
                 }
-                ("vouchers.revoke_matching", input)
+                ("vouchers_revoke_matching", input)
             } else {
                 let mut input = json!({"offset":offset});
                 if let Some(limit) = limit {
                     input["limit"] = json!(limit);
                 }
-                ("vouchers.search", input)
+                ("vouchers_search", input)
             };
             let page = handler
                 .call(&call(tool, &input), None)
@@ -166,7 +166,7 @@ async fn bulk_preview_retains_complete_records_and_reports_its_partial_page() {
     let output = handler_for(&server)
         .call(
             &call(
-                "vouchers.revoke_matching",
+                "vouchers_revoke_matching",
                 &serde_json::json!({
                     "filter":filter,"previewOffset":1,"previewLimit":1
                 }),
@@ -240,7 +240,7 @@ async fn bulk_deletion_uses_the_full_filter_and_reports_observed_remaining_match
         let output = handler_for(&server)
             .call(
                 &call(
-                    "vouchers.revoke_matching",
+                    "vouchers_revoke_matching",
                     &serde_json::json!({
                         "filter":filter,"previewOffset":1,"previewLimit":1,"confirm":true
                     }),
@@ -311,7 +311,7 @@ async fn bulk_accepted_large_body_survives_failed_readback_with_all_controller_t
     let result = handler_for(&server)
         .call(
             &call(
-                "vouchers.revoke_matching",
+                "vouchers_revoke_matching",
                 &serde_json::json!({
                     "filter":"expired.eq(true)","confirm":true
                 }),
@@ -362,7 +362,7 @@ async fn bulk_mutation_rejections_are_complete_and_never_retried() {
         let error = handler_for(&server)
             .call(
                 &call(
-                    "vouchers.revoke_matching",
+                    "vouchers_revoke_matching",
                     &serde_json::json!({
                         "filter":"expired.eq(true)","confirm":true
                     }),
@@ -391,7 +391,7 @@ async fn bulk_invalid_bounds_fail_before_controller_calls() {
     ] {
         assert!(
             handler
-                .call(&call("vouchers.revoke_matching", &arguments), None)
+                .call(&call("vouchers_revoke_matching", &arguments), None)
                 .await
                 .is_err()
         );
@@ -432,7 +432,7 @@ async fn search_pages_redeemable_codes_and_detail_reads_the_same_code() {
 
     let search = handler
         .call(
-            &call("vouchers.search", &serde_json::json!({"limit": 1})),
+            &call("vouchers_search", &serde_json::json!({"limit": 1})),
             None,
         )
         .await
@@ -448,7 +448,7 @@ async fn search_pages_redeemable_codes_and_detail_reads_the_same_code() {
 
     let status = handler
         .call(
-            &call("vouchers.status", &serde_json::json!({"voucherId": "v1"})),
+            &call("vouchers_status", &serde_json::json!({"voucherId": "v1"})),
             None,
         )
         .await
@@ -480,7 +480,7 @@ async fn independent_transport_returns_existing_codes() {
         .await;
     let handler = handler_for(&server).with_local_transport();
     let list = handler
-        .call(&call("vouchers.search", &serde_json::json!({})), None)
+        .call(&call("vouchers_search", &serde_json::json!({})), None)
         .await
         .expect("voucher search")
         .structured_content
@@ -488,7 +488,7 @@ async fn independent_transport_returns_existing_codes() {
     assert_eq!(list["vouchers"][0]["code"], "111-222");
     let detail = handler
         .call(
-            &call("vouchers.status", &serde_json::json!({"voucherId": "v1"})),
+            &call("vouchers_status", &serde_json::json!({"voucherId": "v1"})),
             None,
         )
         .await
@@ -503,7 +503,7 @@ async fn search_rejects_invalid_page_before_contacting_the_controller() {
     let server = MockServer::start().await;
     let error = handler_for(&server)
         .call(
-            &call("vouchers.search", &serde_json::json!({"limit": 0})),
+            &call("vouchers_search", &serde_json::json!({"limit": 0})),
             None,
         )
         .await
@@ -530,7 +530,7 @@ async fn search_refuses_a_controller_page_for_the_wrong_offset() {
     let error = handler_for(&server)
         .call(
             &call(
-                "vouchers.search",
+                "vouchers_search",
                 &serde_json::json!({"offset": 1, "limit": 1}),
             ),
             None,
@@ -561,7 +561,7 @@ async fn status_and_revoke_preview_preserve_a_mismatched_controller_detail() {
         .mount(&server)
         .await;
     let handler = handler_for(&server);
-    for name in ["vouchers.status", "vouchers.revoke"] {
+    for name in ["vouchers_status", "vouchers_revoke"] {
         let error = handler
             .call(&call(name, &serde_json::json!({"voucherId": "v1"})), None)
             .await
@@ -603,7 +603,7 @@ async fn revoke_previews_without_deleting_and_confirmed_revoke_checks_absence() 
 
     let preview = handler
         .call(
-            &call("vouchers.revoke", &serde_json::json!({"voucherId": "v1"})),
+            &call("vouchers_revoke", &serde_json::json!({"voucherId": "v1"})),
             None,
         )
         .await
@@ -617,7 +617,7 @@ async fn revoke_previews_without_deleting_and_confirmed_revoke_checks_absence() 
     let confirmed = handler
         .call(
             &call(
-                "vouchers.revoke",
+                "vouchers_revoke",
                 &serde_json::json!({"voucherId": "v1", "confirm": true}),
             ),
             None,
@@ -668,7 +668,7 @@ async fn revoke_returns_controller_readback_failure_after_accepted_delete() {
     let result = handler_for(&server)
         .call(
             &call(
-                "vouchers.revoke",
+                "vouchers_revoke",
                 &serde_json::json!({"voucherId": "v1", "confirm": true}),
             ),
             None,
@@ -717,7 +717,7 @@ async fn accepted_voucher_deletion_returns_before_a_stalled_readback() {
         Duration::from_secs(2),
         handler.call(
             &call(
-                "vouchers.revoke",
+                "vouchers_revoke",
                 &serde_json::json!({"voucherId": "v1", "confirm": true}),
             ),
             None,
@@ -767,7 +767,7 @@ async fn revoke_reports_a_controller_that_acknowledges_but_keeps_the_voucher() {
     let result = handler_for(&server)
         .call(
             &call(
-                "vouchers.revoke",
+                "vouchers_revoke",
                 &serde_json::json!({"voucherId": "v1", "confirm": true}),
             ),
             None,
@@ -818,7 +818,7 @@ async fn revoke_keeps_a_readback_for_a_different_voucher_without_claiming_absenc
     let output = handler_for(&server)
         .call(
             &call(
-                "vouchers.revoke",
+                "vouchers_revoke",
                 &serde_json::json!({"voucherId": "v1", "confirm": true}),
             ),
             None,

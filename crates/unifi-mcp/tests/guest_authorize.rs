@@ -47,7 +47,7 @@ fn call(name: &str, arguments: &serde_json::Value) -> CallToolRequestParams {
 }
 
 fn authorize(arguments: &serde_json::Value) -> CallToolRequestParams {
-    call("guests.authorize", arguments)
+    call("guests_authorize", arguments)
 }
 
 fn grant(at: &str) -> serde_json::Value {
@@ -398,7 +398,7 @@ async fn guest_status_reports_current_grant_and_usage() {
 
     let output = handler_for(&server)
         .call(
-            &call("guests.status", &serde_json::json!({"client": MAC})),
+            &call("guests_status", &serde_json::json!({"client": MAC})),
             None,
         )
         .await
@@ -446,7 +446,7 @@ async fn guest_status_preserves_a_controller_detail_that_fails_validation() {
 
         let error = handler_for(&server)
             .call(
-                &call("guests.status", &serde_json::json!({"client": MAC})),
+                &call("guests_status", &serde_json::json!({"client": MAC})),
                 None,
             )
             .await
@@ -490,7 +490,7 @@ async fn unauthorize_returns_revoked_grant_and_checks_state() {
     let output = handler_for(&server)
         .call(
             &call(
-                "guests.unauthorize",
+                "guests_unauthorize",
                 &serde_json::json!({"client": MAC, "confirm": true}),
             ),
             None,

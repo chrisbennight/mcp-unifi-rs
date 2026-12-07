@@ -736,7 +736,7 @@ pub const TOOL_REGISTRY: &[ToolSpec] = &[
     ),
     read_spec(
         ToolKind::WifiDiagnose,
-        "wifi.diagnose",
+        "wifi_diagnose",
         "One bounded wireless health snapshot: per-access-point radios and \
          client load, the weakest-signal clients with their access points, \
          and neighboring rogue access points. The place to start on \
@@ -744,19 +744,19 @@ pub const TOOL_REGISTRY: &[ToolSpec] = &[
     ),
     read_spec(
         ToolKind::EventsSearch,
-        "events.search",
+        "events_search",
         "Search Network system logs in one bounded \
          window, filtered by time, severity, category, or client MAC, newest first \
          with pagination.",
     ),
     sensitive_read_spec(
         ToolKind::EventsRead,
-        "events.read",
-        "Read a complete Network system-log page with fixed startMs/endMs, controller page and positive pageSize (default 100). Returns every original record and metadata field, including unknown parameters. Follow nextPage for additional pages; large pages remain in labeled MCP content. Use events.search for compact filtered summaries.",
+        "events_read",
+        "Read a complete Network system-log page with fixed startMs/endMs, controller page and positive pageSize (default 100). Returns every original record and metadata field, including unknown parameters. Follow nextPage for additional pages; large pages remain in labeled MCP content. Use events_search for compact filtered summaries.",
     ),
     read_spec(
         ToolKind::StatsQuery,
-        "stats.query",
+        "stats_query",
         "Internet usage over a bounded window: clientWanHistory attributes download/upload bytes to clients; \
          dpiApplications ranks applications with names and stable IDs; wanHourly reads site WAN counters. \
          Use fixed startMs/endMs for comparable reports and client pagination. Activity reports include \
@@ -765,7 +765,7 @@ pub const TOOL_REGISTRY: &[ToolSpec] = &[
     sensitive_read_spec(
         ToolKind::TrafficRead,
         "traffic.read",
-        "Read one complete Network traffic source: activity counters, activity graph, or hourly WAN report. Use source activity, graph, or wan and fixed startMs/endMs or positive hours. Returns every original JSON field, including unknown extensions. Reports unsupported or unrecognized sources explicitly; large data remains in MCP content. Use stats.query for compact attribution and accounting summaries.",
+        "Read one complete Network traffic source: activity counters, activity graph, or hourly WAN report. Use source activity, graph, or wan and fixed startMs/endMs or positive hours. Returns every original JSON field, including unknown extensions. Reports unsupported or unrecognized sources explicitly; large data remains in MCP content. Use stats_query for compact attribution and accounting summaries.",
     ),
     sensitive_read_spec(
         ToolKind::NetworksRead,
@@ -1008,18 +1008,18 @@ pub const TOOL_REGISTRY: &[ToolSpec] = &[
     ),
     sensitive_read_spec(
         ToolKind::GuestsStatus,
-        "guests.status",
+        "guests_status",
         "Read one connected guest's current authorization state, grant limits, expiration, and method by MAC address.",
     ),
     write_spec(
         ToolKind::GuestsAuthorize,
-        "guests.authorize",
+        "guests_authorize",
         "Preview or authorize one guest by MAC address, with optional time, data, and rate limits. Reauthorization replaces the active grant and resets traffic counters. Confirmed calls return the action grant and check current guest access.",
         ToolBehavior::write(false).result_sensitive(),
     ),
     write_spec(
         ToolKind::GuestsUnauthorize,
-        "guests.unauthorize",
+        "guests_unauthorize",
         "Preview or revoke one connected guest's access by MAC address. A confirmed action disconnects the client, returns the revoked grant, and checks the reported access state when still readable.",
         ToolBehavior::write(false).result_sensitive(),
     ),
@@ -1074,23 +1074,23 @@ pub const TOOL_REGISTRY: &[ToolSpec] = &[
     ),
     credential_read_spec(
         ToolKind::VouchersSearch,
-        "vouchers.search",
+        "vouchers_search",
         "Page through hotspot vouchers with redeemable codes, expiration state, usage and limits. Returns the controller's total count and next offset; narrow each page with limit.",
     ),
     credential_read_spec(
         ToolKind::VouchersStatus,
-        "vouchers.status",
+        "vouchers_status",
         "Read one hotspot voucher by id, including its redeemable code, expiration, usage and limits.",
     ),
     write_spec(
         ToolKind::VouchersRevoke,
-        "vouchers.revoke",
+        "vouchers_revoke",
         "Preview or revoke one hotspot voucher by id. A confirmed revocation reads back the id and reports whether it disappeared from the controller.",
         ToolBehavior::write(true).result_sensitive(),
     ),
     write_spec(
         ToolKind::VouchersRevokeMatching,
-        "vouchers.revoke_matching",
+        "vouchers_revoke_matching",
         "Preview a bounded page or revoke all hotspot vouchers matching the documented controller filter. Confirmation applies to every filter match, independent of preview pagination. Returns complete accepted status/body and bounded observation of remaining matches. Repeated filters can include newly created vouchers.",
         ToolBehavior::write(false)
             .input_sensitive()
@@ -1098,11 +1098,11 @@ pub const TOOL_REGISTRY: &[ToolSpec] = &[
     ),
     write_spec(
         ToolKind::VouchersCreate,
-        "vouchers.create",
+        "vouchers_create",
         "Mint hotspot vouchers for the guest network. Previews the batch and \
          its consequences unless confirm is true. A confirmed call returns the \
          created codes and reads each identified voucher back to verify its code. \
-         Codes remain available through vouchers.search and vouchers.status.",
+         Codes remain available through vouchers_search and vouchers_status.",
         // Not idempotent: each call mints another batch. The result carries
         // credentials, which is why it exists.
         ToolBehavior::write(false).result_sensitive(),
