@@ -207,7 +207,7 @@ mode. Other failures remain errors. The result is not cached across calls.
 
 A generation-dependent read, update or delete returns the original controller
 rejection when the zone-based API is unavailable.
-On either generation, a narrowed `firewall.read` can still read `portForwards`,
+On either generation, a narrowed `firewall_read` can still read `portForwards`,
 `trafficRules`, or `trafficRoutes`. It never represents unsupported classic
 rules as an empty zone-based policy list.
 
@@ -218,7 +218,7 @@ uses PUT with the full policy as read and only the requested flags changed.
 Unknown properties survive that round trip. An external edit between the read
 and replacement can be overwritten; this implementation uses no conditional
 update. The preview warns about that window. Readback reports what persisted.
-Full policy authoring is available through `firewall.policies.configure`.
+Full policy authoring is available through `firewall_policies_configure`.
 
 ## VPN configuration
 

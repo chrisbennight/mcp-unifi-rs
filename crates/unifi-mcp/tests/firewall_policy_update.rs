@@ -63,14 +63,14 @@ fn handler_for(server: &MockServer) -> UnifiMcp {
 
 fn update(arguments: &serde_json::Value) -> CallToolRequestParams {
     let mut params = CallToolRequestParams::default();
-    params.name = "firewall.policies.update".to_owned().into();
+    params.name = "firewall_policies_update".to_owned().into();
     params.arguments = Some(arguments.as_object().expect("object").clone());
     params
 }
 
 fn delete(arguments: &serde_json::Value) -> CallToolRequestParams {
     let mut params = CallToolRequestParams::default();
-    params.name = "firewall.policies.delete".to_owned().into();
+    params.name = "firewall_policies_delete".to_owned().into();
     params.arguments = Some(arguments.as_object().expect("object").clone());
     params
 }

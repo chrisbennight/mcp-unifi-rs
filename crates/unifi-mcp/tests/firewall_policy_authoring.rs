@@ -39,7 +39,7 @@ fn handler_for(server: &MockServer) -> UnifiMcp {
 
 fn call(arguments: Value) -> CallToolRequestParams {
     let mut params = CallToolRequestParams::default();
-    params.name = "firewall.policies.configure".into();
+    params.name = "firewall_policies_configure".into();
     params.arguments = Some(match arguments {
         Value::Object(map) => map,
         _ => panic!("object arguments"),

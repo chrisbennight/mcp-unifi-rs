@@ -3613,7 +3613,7 @@ struct PortForwardChanges {
 #[derive(Debug, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields, rename_all = "camelCase")]
 struct PortForwardsUpdateInput {
-    /// Port forward id, as `firewall.read` reports it.
+    /// Port forward id, as `firewall_read` reports it.
     port_forward: String,
     changes: PortForwardChanges,
     /// Apply the change. Absent or false describes it without writing.
@@ -3623,7 +3623,7 @@ struct PortForwardsUpdateInput {
 #[derive(Debug, Clone, Serialize, JsonSchema, PartialEq)]
 #[serde(rename_all = "camelCase")]
 struct PortForwardsUpdateOutput {
-    /// The rule as `firewall.read` reports it, read after a confirmed change
+    /// The rule as `firewall_read` reports it, read after a confirmed change
     /// and before an unconfirmed one.
     forward: PortForwardView,
     /// Whether the controller was written to.
@@ -3784,9 +3784,9 @@ struct GuestStatusOutput {
     authorization: Option<GuestAuthorizationView>,
 }
 
-/// What `firewall.policies.update` can change on one zone-based policy.
+/// What `firewall_policies_update` can change on one zone-based policy.
 /// This shortcut changes flags and preserves all other controller fields.
-/// Full creation and replacement use `firewall.policies.configure`.
+/// Full creation and replacement use `firewall_policies_configure`.
 #[derive(Debug, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields, rename_all = "camelCase")]
 struct FirewallPolicyChanges {
@@ -3799,7 +3799,7 @@ struct FirewallPolicyChanges {
 #[derive(Debug, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields, rename_all = "camelCase")]
 struct FirewallPoliciesUpdateInput {
-    /// Zone-based policy id, as `firewall.read` reports it under `policies`.
+    /// Zone-based policy id, as `firewall_read` reports it under `policies`.
     policy: String,
     changes: FirewallPolicyChanges,
     /// Apply the change. Absent or false describes it without writing.
@@ -3809,7 +3809,7 @@ struct FirewallPoliciesUpdateInput {
 #[derive(Debug, Clone, Serialize, JsonSchema, PartialEq)]
 #[serde(rename_all = "camelCase")]
 struct FirewallPoliciesUpdateOutput {
-    /// The policy as `firewall.read` reports it, read after a confirmed
+    /// The policy as `firewall_read` reports it, read after a confirmed
     /// change and before an unconfirmed one.
     policy: PolicyView,
     /// Exact policy detail response before the attempted change.
@@ -3862,7 +3862,7 @@ struct FirewallPoliciesUpdateOutput {
 #[derive(Debug, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields, rename_all = "camelCase")]
 struct FirewallPoliciesDeleteInput {
-    /// Zone-based policy id, as `firewall.read` reports it.
+    /// Zone-based policy id, as `firewall_read` reports it.
     policy: String,
     /// Delete the policy. Absent or false previews its scope.
     #[serde(default)]
@@ -12208,7 +12208,7 @@ fn reject_unknown_change_fields(
     ))
 }
 
-/// Every field `firewall.policies.update` accepts.
+/// Every field `firewall_policies_update` accepts.
 const FIREWALL_POLICY_CHANGE_FIELDS: &[&str] = &["enabled", "loggingEnabled"];
 
 /// Policy flags have the same names in requests and controller records.
@@ -15419,13 +15419,13 @@ mod tests {
         ("devices_control", false, false, true),
         ("devices_adopt", false, true, true),
         ("devices_remove", false, false, true),
-        ("acl.rules.configure", false, true, true),
-        ("acl.rules.ordering.configure", true, true, true),
-        ("firewall.policies.ordering.configure", true, true, true),
-        ("dns.policies.configure", false, true, true),
-        ("firewall.zones.configure", false, true, true),
-        ("firewall.policies.configure", false, true, true),
-        ("traffic.matching_lists.configure", false, true, true),
+        ("acl_rules_configure", false, true, true),
+        ("acl_rules_ordering_configure", true, true, true),
+        ("firewall_policies_ordering_configure", true, true, true),
+        ("dns_policies_configure", false, true, true),
+        ("firewall_zones_configure", false, true, true),
+        ("firewall_policies_configure", false, true, true),
+        ("traffic_matching_lists_configure", false, true, true),
         // Reauthorization replaces the grant and resets traffic counters.
         ("guests_authorize", false, false, true),
         // Revocation disconnects the client and returns the revoked grant.
@@ -15435,9 +15435,9 @@ mod tests {
         ("port_forwards_update", true, false, true),
         ("port_forwards_configure", false, true, true),
         // Same, and the result names the zones and ports a policy governs.
-        ("firewall.policies.update", true, false, true),
+        ("firewall_policies_update", true, false, true),
         // Repeating deletion leaves the policy absent.
-        ("firewall.policies.delete", true, false, true),
+        ("firewall_policies_delete", true, false, true),
         // The upstream idempotency window is short and resets on restart;
         // transaction details and event results can contain sensitive data.
         ("cameras_pos_transaction", false, true, true),
@@ -15553,7 +15553,7 @@ mod tests {
                 PORT_FORWARD_WIRE_NAMES,
             ),
             (
-                "firewall.policies.update",
+                "firewall_policies_update",
                 FIREWALL_POLICY_CHANGE_FIELDS,
                 POLICY_WIRE_NAMES,
             ),
@@ -15590,14 +15590,14 @@ mod tests {
             ),
             (
                 "port_forwards_update",
-                "firewall.read",
+                "firewall_read",
                 schema_property_names::<PortForwardView>(),
                 schema_property_names::<PortForwardChanges>(),
                 PORT_FORWARD_CHANGE_FIELDS,
             ),
             (
-                "firewall.policies.update",
-                "firewall.read",
+                "firewall_policies_update",
+                "firewall_read",
                 schema_property_names::<PolicyView>(),
                 schema_property_names::<FirewallPolicyChanges>(),
                 FIREWALL_POLICY_CHANGE_FIELDS,

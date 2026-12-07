@@ -588,7 +588,7 @@ async fn long_traffic_windows_reach_every_fixed_source() {
         let output = handler
             .call(
                 &call(
-                    "traffic.read",
+                    "traffic_read",
                     &json!({"source":source,"startMs":start,"endMs":end}),
                 ),
                 None,
@@ -601,7 +601,7 @@ async fn long_traffic_windows_reach_every_fixed_source() {
         assert_eq!(output["endMs"], end);
         let output = handler
             .call(
-                &call("traffic.read", &json!({"source":source,"hours":720})),
+                &call("traffic_read", &json!({"source":source,"hours":720})),
                 None,
             )
             .await;
@@ -663,7 +663,7 @@ async fn complete_traffic_sources_preserve_fields_and_read_only_the_selected_sou
         let result = handler_for(&server)
             .call(
                 &call(
-                    "traffic.read",
+                    "traffic_read",
                     &json!({"source":source,"startMs":START,"endMs":END}),
                 ),
                 None,
@@ -719,7 +719,7 @@ async fn large_and_unrecognized_traffic_sources_remain_complete() {
         let result = handler_for(&server)
             .call(
                 &call(
-                    "traffic.read",
+                    "traffic_read",
                     &json!({"source":source,"startMs":START,"endMs":END}),
                 ),
                 None,
@@ -773,7 +773,7 @@ async fn traffic_refresh_failures_keep_both_complete_upstream_responses() {
             let result = handler_for(&server)
                 .call(
                     &call(
-                        "traffic.read",
+                        "traffic_read",
                         &json!({"source":source,"startMs":START,"endMs":END}),
                     ),
                     None,
@@ -825,7 +825,7 @@ async fn traffic_source_errors_preserve_original_bodies_and_unsupported_status()
         let result = handler_for(&server)
             .call(
                 &call(
-                    "traffic.read",
+                    "traffic_read",
                     &json!({"source":source,"startMs":START,"endMs":END}),
                 ),
                 None,

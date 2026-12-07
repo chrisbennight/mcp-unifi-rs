@@ -93,7 +93,7 @@ async fn policy_collections_page_complete_rows_and_support_filtering() {
         let result = handler
             .call(
                 &call(
-                    "network.policy.list",
+                    "network_policy_list",
                     json!({"kind": kind, "limit": 1, "filter": "name.eq('office')"}),
                 ),
                 None,
@@ -152,7 +152,7 @@ async fn policy_detail_routes_preserve_fields_and_upstream_errors() {
         let result = handler
             .call(
                 &call(
-                    "network.policy.detail",
+                    "network_policy_detail",
                     json!({"kind": kind, "id": POLICY_ID}),
                 ),
                 None,
@@ -166,7 +166,7 @@ async fn policy_detail_routes_preserve_fields_and_upstream_errors() {
     let error = handler
         .call(
             &call(
-                "network.policy.detail",
+                "network_policy_detail",
                 json!({"kind": "dnsPolicies", "id": "missing"}),
             ),
             None,
@@ -192,7 +192,7 @@ async fn contradictory_page_returns_the_complete_controller_response() {
     let error = handler_for(&server)
         .call(
             &call(
-                "network.policy.list",
+                "network_policy_list",
                 json!({"kind": "dnsPolicies", "limit": 1}),
             ),
             None,
@@ -219,7 +219,7 @@ async fn large_detail_retains_the_complete_record_in_content() {
     let result = handler_for(&server)
         .call(
             &call(
-                "network.policy.detail",
+                "network_policy_detail",
                 json!({"kind": "dnsPolicies", "id": POLICY_ID}),
             ),
             None,

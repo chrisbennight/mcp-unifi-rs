@@ -92,7 +92,7 @@ async fn radius_profiles_list_pages_without_dropping_controller_fields() {
     let handler = handler_for(&server);
     let first = handler
         .call(
-            &call("radius_profiles.list", &serde_json::json!({"limit": 1})),
+            &call("radius_profiles_list", &serde_json::json!({"limit": 1})),
             None,
         )
         .await
@@ -109,7 +109,7 @@ async fn radius_profiles_list_pages_without_dropping_controller_fields() {
     let second = handler
         .call(
             &call(
-                "radius_profiles.list",
+                "radius_profiles_list",
                 &serde_json::json!({"offset": 1, "limit": 1}),
             ),
             None,
@@ -150,7 +150,7 @@ async fn radius_profiles_list_rejects_inconsistent_page_metadata() {
 
     let error = handler_for(&server)
         .call(
-            &call("radius_profiles.list", &serde_json::json!({"limit": 1})),
+            &call("radius_profiles_list", &serde_json::json!({"limit": 1})),
             None,
         )
         .await
@@ -371,7 +371,7 @@ async fn firewall_read_labels_a_zone_based_console() {
     let handler = handler_for(&server);
 
     let result = handler
-        .call(&call("firewall.read", &serde_json::json!({})), None)
+        .call(&call("firewall_read", &serde_json::json!({})), None)
         .await
         .expect("firewall read");
     let output = result.structured_content.expect("structured");
@@ -420,7 +420,7 @@ async fn firewall_read_accepts_structured_action_protocol_scope_and_signed_order
         }))).expect(1).mount(&server).await;
     let result = handler_for(&server)
         .call(
-            &call("firewall.read", &serde_json::json!({"section":"policies"})),
+            &call("firewall_read", &serde_json::json!({"section":"policies"})),
             None,
         )
         .await
@@ -466,7 +466,7 @@ async fn an_over_ceiling_policy_inventory_returns_bounded_and_truncated() {
     // The bounded page returns successfully with the truncation flag, so a
     // large inventory is visibly partial rather than rejected wholesale.
     let result = handler
-        .call(&call("firewall.read", &serde_json::json!({})), None)
+        .call(&call("firewall_read", &serde_json::json!({})), None)
         .await
         .expect("firewall read");
     let output = result.structured_content.expect("structured");
@@ -507,7 +507,7 @@ async fn unavailable_zone_reads_retain_complete_original_rejections() {
         serde_json::json!({"section": "policies"}),
     ] {
         let error = handler
-            .call(&call("firewall.read", &narrowing), None)
+            .call(&call("firewall_read", &narrowing), None)
             .await
             .expect_err("original zone API rejection");
         assert!(error.message.contains(&original));
@@ -657,7 +657,7 @@ async fn a_truncated_policy_section_is_continuable_by_offset() {
 
     let result = handler
         .call(
-            &call("firewall.read", &serde_json::json!({"section": "policies"})),
+            &call("firewall_read", &serde_json::json!({"section": "policies"})),
             None,
         )
         .await
@@ -674,7 +674,7 @@ async fn a_truncated_policy_section_is_continuable_by_offset() {
     let result = handler
         .call(
             &call(
-                "firewall.read",
+                "firewall_read",
                 &serde_json::json!({"section": "policies", "sectionOffset": 200}),
             ),
             None,
@@ -696,7 +696,7 @@ async fn section_offset_is_rejected_outside_the_paginated_sections() {
     let error = handler
         .call(
             &call(
-                "firewall.read",
+                "firewall_read",
                 &serde_json::json!({"section": "portForwards", "sectionOffset": 10}),
             ),
             None,
@@ -736,7 +736,7 @@ async fn narrowing_isolates_a_section_from_unrelated_endpoint_failures() {
     let result = handler
         .call(
             &call(
-                "firewall.read",
+                "firewall_read",
                 &serde_json::json!({"section": "portForwards"}),
             ),
             None,
@@ -749,7 +749,7 @@ async fn narrowing_isolates_a_section_from_unrelated_endpoint_failures() {
 
     // The composite read still surfaces the upstream failure.
     let error = handler
-        .call(&call("firewall.read", &serde_json::json!({})), None)
+        .call(&call("firewall_read", &serde_json::json!({})), None)
         .await
         .expect_err("composite read");
     assert!(error.message.contains("controller returned HTTP 500"));
@@ -792,7 +792,7 @@ async fn firewall_continuation_keeps_paging_large_collections() {
     let result = handler
         .call(
             &call(
-                "firewall.read",
+                "firewall_read",
                 &serde_json::json!({"section": "policies", "sectionOffset": 100_000}),
             ),
             None,
@@ -805,7 +805,7 @@ async fn firewall_continuation_keeps_paging_large_collections() {
     let continued = handler
         .call(
             &call(
-                "firewall.read",
+                "firewall_read",
                 &serde_json::json!({
                     "section":"policies", "sectionOffset":output["nextSectionOffset"]
                 }),
@@ -869,7 +869,7 @@ async fn a_generation_agnostic_narrowing_needs_no_integration_call() {
     let result = handler
         .call(
             &call(
-                "firewall.read",
+                "firewall_read",
                 &serde_json::json!({"section": "portForwards"}),
             ),
             None,
@@ -884,7 +884,7 @@ async fn a_generation_agnostic_narrowing_needs_no_integration_call() {
     // A generation-specific narrowing still surfaces the probe failure.
     let error = handler
         .call(
-            &call("firewall.read", &serde_json::json!({"section": "policies"})),
+            &call("firewall_read", &serde_json::json!({"section": "policies"})),
             None,
         )
         .await

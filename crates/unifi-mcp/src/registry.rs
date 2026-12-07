@@ -518,7 +518,7 @@ pub const TOOL_REGISTRY: &[ToolSpec] = &[
     ),
     sensitive_read_spec(
         ToolKind::FirewallRead,
-        "firewall.read",
+        "firewall_read",
         "The normalized firewall audit view: zone-based zones and policies \
          with their match semantics, plus port forwards, traffic rules, and \
          traffic routes. An unsupported zone API returns the original \
@@ -764,7 +764,7 @@ pub const TOOL_REGISTRY: &[ToolSpec] = &[
     ),
     sensitive_read_spec(
         ToolKind::TrafficRead,
-        "traffic.read",
+        "traffic_read",
         "Read one complete Network traffic source: activity counters, activity graph, or hourly WAN report. Use source activity, graph, or wan and fixed startMs/endMs or positive hours. Returns every original JSON field, including unknown extensions. Reports unsupported or unrecognized sources explicitly; large data remains in MCP content. Use stats_query for compact attribution and accounting summaries.",
     ),
     sensitive_read_spec(
@@ -794,7 +794,7 @@ pub const TOOL_REGISTRY: &[ToolSpec] = &[
     ),
     sensitive_read_spec(
         ToolKind::RadiusProfilesList,
-        "radius_profiles.list",
+        "radius_profiles_list",
         "Page through the official Network API's RADIUS profiles for this site, with its documented filter. Returns complete profile fields and original page metadata. Large values remain available in MCP content. Continue with nextOffset.",
     ),
     sensitive_read_spec(
@@ -819,17 +819,17 @@ pub const TOOL_REGISTRY: &[ToolSpec] = &[
     ),
     sensitive_read_spec(
         ToolKind::NetworkPolicyList,
-        "network.policy.list",
+        "network_policy_list",
         "Page through complete ACL rule, firewall zone, firewall policy, DNS policy, or traffic matching list records using a typed family selector and the documented filter query.",
     ),
     sensitive_read_spec(
         ToolKind::NetworkPolicyDetail,
-        "network.policy.detail",
+        "network_policy_detail",
         "Read one complete ACL rule, firewall zone, firewall policy, DNS policy, or traffic matching list by its official id and typed family selector.",
     ),
     write_spec(
         ToolKind::AclRulesConfigure,
-        "acl.rules.configure",
+        "acl_rules_configure",
         "Preview or create, replace, or delete a typed IPv4 or MAC access control rule. Returns the accepted controller record or status and body, with bounded readback.",
         ToolBehavior::write(false)
             .input_sensitive()
@@ -837,12 +837,12 @@ pub const TOOL_REGISTRY: &[ToolSpec] = &[
     ),
     sensitive_read_spec(
         ToolKind::AclRulesOrderingRead,
-        "acl.rules.ordering.read",
+        "acl_rules_ordering_read",
         "Read the complete ACL rule priority ordering for the selected site.",
     ),
     write_spec(
         ToolKind::AclRulesOrderingConfigure,
-        "acl.rules.ordering.configure",
+        "acl_rules_ordering_configure",
         "Preview or replace the selected site's complete ACL rule priority ordering. Returns the accepted controller record and bounded readback.",
         ToolBehavior::write(true)
             .input_sensitive()
@@ -850,12 +850,12 @@ pub const TOOL_REGISTRY: &[ToolSpec] = &[
     ),
     sensitive_read_spec(
         ToolKind::FirewallPoliciesOrderingRead,
-        "firewall.policies.ordering.read",
+        "firewall_policies_ordering_read",
         "Read the complete user-defined firewall policy ordering before and after system-defined policies.",
     ),
     write_spec(
         ToolKind::FirewallPoliciesOrderingConfigure,
-        "firewall.policies.ordering.configure",
+        "firewall_policies_ordering_configure",
         "Preview or replace user-defined firewall policy ordering before and after system-defined policies. Returns the complete accepted record and bounded readback.",
         ToolBehavior::write(true)
             .input_sensitive()
@@ -863,23 +863,23 @@ pub const TOOL_REGISTRY: &[ToolSpec] = &[
     ),
     write_spec(
         ToolKind::FirewallZonesConfigure,
-        "firewall.zones.configure",
-        "Preview or create, replace, or delete a custom firewall zone with its name and network membership. Returns complete accepted controller data and bounded readback. Read zones through network.policy.list/detail with kind firewallZones.",
+        "firewall_zones_configure",
+        "Preview or create, replace, or delete a custom firewall zone with its name and network membership. Returns complete accepted controller data and bounded readback. Read zones through network_policy_list and network_policy_detail with kind firewallZones.",
         ToolBehavior::write(false)
             .input_sensitive()
             .result_sensitive(),
     ),
     write_spec(
         ToolKind::FirewallPoliciesConfigure,
-        "firewall.policies.configure",
-        "Preview or create, replace, or delete a zone-based firewall policy with typed action, zones, traffic filters, protocols, logging, connection states, and schedule. Returns complete accepted controller data and bounded readback. Read full policies through network.policy.list/detail with kind firewallPolicies.",
+        "firewall_policies_configure",
+        "Preview or create, replace, or delete a zone-based firewall policy with typed action, zones, traffic filters, protocols, logging, connection states, and schedule. Returns complete accepted controller data and bounded readback. Read full policies through network_policy_list and network_policy_detail with kind firewallPolicies.",
         ToolBehavior::write(false)
             .input_sensitive()
             .result_sensitive(),
     ),
     write_spec(
         ToolKind::DnsPoliciesConfigure,
-        "dns.policies.configure",
+        "dns_policies_configure",
         "Preview or create, replace, or delete a DNS policy. Supports every documented A, AAAA, CNAME, MX, SRV, TXT, and forwarding variant. Returns the accepted controller record or status and body, with bounded readback.",
         ToolBehavior::write(false)
             .input_sensitive()
@@ -887,7 +887,7 @@ pub const TOOL_REGISTRY: &[ToolSpec] = &[
     ),
     write_spec(
         ToolKind::TrafficListsConfigure,
-        "traffic.matching_lists.configure",
+        "traffic_matching_lists_configure",
         "Preview or create, replace, or delete an IPv4 address, IPv6 address, or port matching list with its documented item variants. Returns the accepted controller record or status and body, with bounded readback.",
         ToolBehavior::write(false)
             .input_sensitive()
@@ -1044,7 +1044,7 @@ pub const TOOL_REGISTRY: &[ToolSpec] = &[
     write_spec(
         ToolKind::PortForwardsUpdate,
         "port_forwards_update",
-        "Update one port forward by id, as firewall.read \
+        "Update one port forward by id, as firewall_read \
          reports it. Previews the change and its consequences unless confirm \
          is true; a confirmed change is read back and each field reported as \
          persisted, dropped, or coerced. Source, target, ports, and protocol \
@@ -1055,20 +1055,20 @@ pub const TOOL_REGISTRY: &[ToolSpec] = &[
     ),
     write_spec(
         ToolKind::FirewallPoliciesUpdate,
-        "firewall.policies.update",
+        "firewall_policies_update",
         "Change enabled and/or loggingEnabled on one zone-based firewall policy. \
          Previews unless confirm is true and checks persistence by reading back. \
          Logging-only changes use the documented PATCH. Changing enabled sends \
          the whole policy with only requested flags altered, preserving other \
          controller fields; a concurrent edit can be overwritten. Use \
-         firewall.policies.configure for full policy authoring.",
+         firewall_policies_configure for full policy authoring.",
         // Setting a policy to the state it already holds leaves the same
         // state. The result reports the zones and ports a policy governs.
         ToolBehavior::write(true).result_sensitive(),
     ),
     write_spec(
         ToolKind::FirewallPoliciesDelete,
-        "firewall.policies.delete",
+        "firewall_policies_delete",
         "Preview or delete one zone-based firewall policy by id. A confirmed deletion is sent once and checks whether the policy is absent afterward.",
         ToolBehavior::write(true).result_sensitive(),
     ),
@@ -1401,8 +1401,28 @@ mod tests {
         }
         assert_eq!(TOOL_REGISTRY.len(), ALL_KINDS.len());
         let mut names: Vec<&str> = TOOL_REGISTRY.iter().map(|spec| spec.name).collect();
+        // `dedup` only drops neighbors, so sort first to catch any repeat.
+        names.sort_unstable();
         names.dedup();
         assert_eq!(names.len(), TOOL_REGISTRY.len());
+    }
+
+    #[test]
+    fn every_published_tool_name_is_portable() {
+        // Some MCP clients, such as Google Antigravity, accept only tool names
+        // matching ^[a-zA-Z0-9_-]{1,64}$. The registry holds both the Network
+        // and Protect tool sets, so this covers every published name.
+        for spec in TOOL_REGISTRY {
+            assert!(
+                (1..=64).contains(&spec.name.len())
+                    && spec
+                        .name
+                        .bytes()
+                        .all(|byte| byte.is_ascii_alphanumeric() || byte == b'_' || byte == b'-'),
+                "tool name {:?} must match ^[a-zA-Z0-9_-]{{1,64}}$",
+                spec.name
+            );
+        }
     }
 
     #[test]

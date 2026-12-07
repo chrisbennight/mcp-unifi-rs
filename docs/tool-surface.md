@@ -153,7 +153,7 @@ upstream error, not an empty pending inventory.
 is returned as `devices`; large metadata moves to MCP content with
 `pageMetadataInContent`.
 
-### `firewall.read`
+### `firewall_read`
 
 `section`, `sectionOffset`.
 
@@ -209,7 +209,7 @@ structured content target. Results may exceed that target; no accepted
 controller values are discarded to meet it. Each upstream response remains bounded by the transport's 4 MiB limit;
 an exceeded limit fails explicitly. The gateway controls access and disclosure.
 
-### `radius_profiles.list`
+### `radius_profiles_list`
 
 `offset`, `limit` (positive, default 50), and the documented `filter` page through the official Network
 API's [RADIUS profiles](https://developer.ui.com/network/v10.4.57/getradiusprofileoverviewpage)
@@ -275,7 +275,7 @@ MCP content with `recordInContent`. Controller errors retain their full bodies.
 `kind: "applicationInfo"` requires no `id` and returns complete Network
 application information without a site lookup.
 
-### `network.policy.list` and `network.policy.detail`
+### `network_policy_list` and `network_policy_detail`
 
 These tools read [ACL rules, firewall zones, firewall policies, DNS policies, and traffic matching lists](https://developer.ui.com/network/v10.4.57/openapi.json)
 from the official Network Integration API. Choose `kind` as `aclRules`,
@@ -289,8 +289,8 @@ response with a separate diagnostic. The detail tool accepts `kind` and the
 official `id`, returning the complete record. A large record is carried in
 MCP content and marked by `recordInContent`.
 
-`acl.rules.configure`, `dns.policies.configure`, and
-`traffic.matching_lists.configure` accept
+`acl_rules_configure`, `dns_policies_configure`, and
+`traffic_matching_lists_configure` accept
 `operation` (`create`, `update`, or `delete`) and preview by default. Create
 requires `rule`, `policy`, or `list` respectively; update also requires `id`;
 delete requires `id` without a request body. Set `confirm: true` to submit.
@@ -304,16 +304,16 @@ reports the subsequent detail read and whether the requested values or
 deletion were observed. A failed readback does not erase an accepted write.
 Large values move to MCP content with a corresponding `InContent` marker.
 
-`firewall.zones.configure` previews or creates, replaces, or deletes a custom
+`firewall_zones_configure` previews or creates, replaces, or deletes a custom
 firewall zone. Create requires `zone: {name, networkIds}`; update also requires
 `id`; delete requires `id` without a zone body. Empty network membership is
 supported. Set `confirm: true` to submit. The complete accepted status and
 record or deletion body remain available even when bounded readback fails.
-Read complete zone records through `network.policy.list` and
-`network.policy.detail` with `kind: "firewallZones"`. The controller decides
+Read complete zone records through `network_policy_list` and
+`network_policy_detail` with `kind: "firewallZones"`. The controller decides
 which zones and memberships can be changed; its rejection text is returned.
 
-`firewall.policies.configure` previews or creates, replaces, or deletes a
+`firewall_policies_configure` previews or creates, replaces, or deletes a
 zone-based policy. Create requires a full `policy`; update also requires `id`;
 delete requires `id` without a body. Set `confirm: true` to submit. The typed
 request exposes actions, source and destination zones, traffic filters, protocol
@@ -323,20 +323,20 @@ Protocol names use the documented lowercase values such as `tcp`, `icmp`, and
 from `network_inventory_list` with `kind: "countries"`. Cross-field validation
 belongs to the controller.
 Complete accepted records and readback errors use the shared policy response
-contract. Read full records with `network.policy.list/detail` and
-`kind: "firewallPolicies"`. The existing `firewall.policies.update` remains a
+contract. Read full records with `network_policy_list` or `network_policy_detail` and
+`kind: "firewallPolicies"`. The existing `firewall_policies_update` remains a
 shortcut for changing `enabled` and/or `loggingEnabled` while preserving other
 fields. Logging-only changes use the documented PATCH route.
 
-The compact `firewall.read` policy summary supports earlier string action and
+The compact `firewall_read` policy summary supports earlier string action and
 protocol fields and the current structured fields. It reports the original
 `action.type` as `action` and `ipProtocolScope.ipVersion` as `ipProtocolScope`,
 along with the controller's signed ordering index. Full action settings and
-protocol filters remain available in `network.policy.detail` records and the
+protocol filters remain available in `network_policy_detail` records and the
 flag update workflow's complete `beforeResponse` and `afterResponse`.
 
-`firewall.policies.ordering.read` returns the complete user-defined policy
-ordering. `firewall.policies.ordering.configure` accepts
+`firewall_policies_ordering_read` returns the complete user-defined policy
+ordering. `firewall_policies_ordering_configure` accepts
 `orderedFirewallPolicyIds: {beforeSystemDefined, afterSystemDefined}` to place
 user-defined policies before or after the system-defined policies. It previews
 by default, and sends the replacement ordering with `confirm: true`. The
@@ -346,8 +346,8 @@ readback to match the requested groups. Large records and readback errors move
 to labeled MCP content with explicit markers. The upstream controller decides
 whether policy ids and placements are valid.
 
-`acl.rules.ordering.read` returns the complete priority ordering from the
-official ACL ordering endpoint. `acl.rules.ordering.configure` previews a full
+`acl_rules_ordering_read` returns the complete priority ordering from the
+official ACL ordering endpoint. `acl_rules_ordering_configure` previews a full
 replacement `orderedAclRuleIds` list and sends it only with `confirm: true`. It
 returns the complete accepted controller record and HTTP status, then reads
 the ordering again to report whether the requested order persisted. A failed
@@ -495,7 +495,7 @@ block; the structured result keeps coverage and source information.
 See [traffic compatibility](compatibility.md#traffic-counter-evidence) and
 [traffic source evidence](traffic-history.md) for source limitations and examples.
 
-### `traffic.read`
+### `traffic_read`
 
 Read one complete fixed source with `source` set to `activity`, `graph`, or
 `wan`. Supply `startMs` and `endMs` on whole UTC hour boundaries for a fixed
@@ -903,21 +903,21 @@ it.
 | `devices_control` | no | no | yes |
 | `devices_adopt` | no | yes | yes |
 | `devices_remove` | no | no | yes |
-| `acl.rules.configure` | no | yes | yes |
-| `acl.rules.ordering.configure` | yes | yes | yes |
-| `firewall.policies.ordering.configure` | yes | yes | yes |
-| `dns.policies.configure` | no | yes | yes |
+| `acl_rules_configure` | no | yes | yes |
+| `acl_rules_ordering_configure` | yes | yes | yes |
+| `firewall_policies_ordering_configure` | yes | yes | yes |
+| `dns_policies_configure` | no | yes | yes |
 | `networks_configure` | no | yes | yes |
 | `wifi_broadcasts_configure` | no | yes | yes |
-| `firewall.zones.configure` | no | yes | yes |
-| `firewall.policies.configure` | no | yes | yes |
-| `traffic.matching_lists.configure` | no | yes | yes |
+| `firewall_zones_configure` | no | yes | yes |
+| `firewall_policies_configure` | no | yes | yes |
+| `traffic_matching_lists_configure` | no | yes | yes |
 | `guests_authorize` | **no** | no | yes |
 | `guests_unauthorize` | **no** | no | yes |
 | `port_forwards_update` | yes | no | yes |
 | `port_forwards_configure` | no | yes | yes |
-| `firewall.policies.update` | yes | no | yes |
-| `firewall.policies.delete` | yes | no | yes |
+| `firewall_policies_update` | yes | no | yes |
+| `firewall_policies_delete` | yes | no | yes |
 | `vouchers_create` | **no** | no | yes |
 | `vouchers_revoke` | yes | no | yes |
 | `vouchers_revoke_matching` | no | yes | yes |
@@ -1264,7 +1264,7 @@ Not idempotent, and says so — each call mints another batch.
 
 ### Firewall policy flag changes
 
-`firewall.policies.update` takes `policy` and `changes` containing `enabled`,
+`firewall_policies_update` takes `policy` and `changes` containing `enabled`,
 `loggingEnabled`, or both. A logging change uses PATCH when the requested
 `enabled` value is absent or already present. That sends only `loggingEnabled`
 and leaves the other controller fields to the controller.
@@ -1296,7 +1296,7 @@ Two consequences a caller should know, and which the preview states:
   window, which this tool cannot tell apart — what it establishes is that the
   change was not asked for.
 
-Use `firewall.policies.configure` to create or replace the full source,
+Use `firewall_policies_configure` to create or replace the full source,
 destination, protocol scope, actions, logging, and schedule.
 
 ### Actions: `clients_control`, `devices_control`, `guests_authorize`, `guests_unauthorize`
@@ -1369,15 +1369,15 @@ result says that verification was unavailable. If the verification read fails,
 If an accepted guest action response omits the required grant or revocation,
 the error includes the complete controller body and the missing field.
 
-### Rule deletion: `firewall.policies.delete`
+### Rule deletion: `firewall_policies_delete`
 
-`firewall.policies.update` returns the controller's exact `beforeResponse` in
+`firewall_policies_update` returns the controller's exact `beforeResponse` in
 its preview. A confirmed write also returns the accepted `responseStatus` and
 `responseBody` and, when available, the exact `afterResponse`. Readback
 failure is reported alongside the accepted write. Large response fields move
 to MCP content with explicit markers.
 
-`firewall.policies.delete` removes a zone-based policy by id. It previews the
+`firewall_policies_delete` removes a zone-based policy by id. It previews the
 policy's match and action, then sends one DELETE when confirmed. A following
 read distinguishes a policy that is absent from one the controller retained.
 The `readbackError` field carries the controller's response when that read
@@ -1397,6 +1397,6 @@ results.
 
 ## Rule workflow selection
 
-Use `network.policy.list/detail` for complete policy records. The typed
+Use `network_policy_list` and `network_policy_detail` for complete policy records. The typed
 configuration tools above provide lifecycle and ordering operations; narrow
 flag updates remain available for changes that preserve the existing record.
