@@ -61,7 +61,7 @@ fn handler_for(server: &MockServer) -> UnifiMcp {
 
 fn update(arguments: &serde_json::Value) -> CallToolRequestParams {
     let mut params = CallToolRequestParams::default();
-    params.name = "port_forwards.update".to_owned().into();
+    params.name = "port_forwards_update".to_owned().into();
     params.arguments = Some(arguments.as_object().expect("object").clone());
     params
 }

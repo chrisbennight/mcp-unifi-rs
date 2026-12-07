@@ -54,23 +54,23 @@ workflows. Compact searches and diagnostics provide summaries; inventory,
 policy and source reads provide complete selected controller records and
 original metadata. Large fields remain available in labeled MCP content.
 
-`networks.configure` creates, replaces, or deletes complete typed official
+`networks_configure` creates, replaces, or deletes complete typed official
 network configurations, including the controller's force deletion option.
-`wifi.broadcasts.configure` provides the official Wi-Fi broadcast lifecycle,
+`wifi_broadcasts_configure` provides the official Wi-Fi broadcast lifecycle,
 including standard and IoT settings, enterprise RADIUS, multiple keys, and
 the controller's force deletion option.
 
-`port_forwards.list/status` expose full legacy records and envelope metadata.
-`port_forwards.configure` provides typed creation, field updates, and deletion,
+`port_forwards_list` and `port_forwards_status` expose full legacy records and envelope metadata.
+`port_forwards_configure` provides typed creation, field updates, and deletion,
 with complete accepted responses and bounded observation.
 
-`wlans.list/status` expose complete legacy WLAN records, and
-`wlans.groups.list` discovers their user, WLAN, and AP group references.
-`wlans.configure` provides typed creation, field updates, and deletion,
+`wlans_list` and `wlans_status` expose complete legacy WLAN records, and
+`wlans_groups_list` discovers their user, WLAN, and AP group references.
+`wlans_configure` provides typed creation, field updates, and deletion,
 including security, private keys, RADIUS, filtering, schedules, and radio
 settings. It retains accepted responses and bounded controller observation.
 
-`vpn.configure` creates, updates, and deletes VPN records in
+`vpn_configure` creates, updates, and deletes VPN records in
 `rest/networkconf`, sending only the named fields plus any WireGuard key it
 generates. It previews by default, refuses records that are not VPN records,
 shows the records that reference a VPN before it is deleted, and reads the
@@ -81,7 +81,7 @@ lifecycle tools group creation, update and deletion of related resources.
 Action tools describe effects and return accepted responses plus bounded
 readback or observation. The gateway decides who may call them.
 
-`port_forwards.update` sends only the fields the caller names. A preview names
+`port_forwards_update` sends only the fields the caller names. A preview names
 the requested changes, and a confirmed update reads the rule back to show
 which values the controller kept.
 

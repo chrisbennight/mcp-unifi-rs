@@ -302,7 +302,7 @@ async fn direct_transport_previews_writes_and_returns_wifi_passphrase() {
         request(&message(
             "tools/call",
             json!({
-                "name":"wlans.update",
+                "name":"wlans_update",
                 "arguments":{"wlan":"wlan-1","changes":{"enabled":false}}
             }),
         )),
@@ -317,7 +317,7 @@ async fn direct_transport_previews_writes_and_returns_wifi_passphrase() {
         request(&message(
             "tools/call",
             json!({
-                "name":"networks.read","arguments":{}
+                "name":"networks_read","arguments":{}
             }),
         )),
     )

@@ -106,7 +106,7 @@ async fn mount_write(server: &MockServer) {
 }
 
 fn update(arguments: &serde_json::Value) -> CallToolRequestParams {
-    call("wlans.update", arguments)
+    call("wlans_update", arguments)
 }
 
 #[tokio::test]

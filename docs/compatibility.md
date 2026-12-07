@@ -143,7 +143,7 @@ not a promise for every controller version.
 | Health, connected-client context and complete diagnostic source records | Network legacy API |
 | Wireless updates, client block/unblock/reconnect, device locate | Network legacy API |
 | Port forwards, traffic rules/routes, historical statistics, neighboring APs | Network legacy API |
-| VPN create, update, and delete (`vpn.configure`) | Network legacy API (`rest/networkconf`, and the v2 WireGuard user list for delete previews), with optional Network Integration API reads to find the record's origin and the firewall policies that reference it |
+| VPN create, update, and delete (`vpn_configure`) | Network legacy API (`rest/networkconf`, and the v2 WireGuard user list for delete previews), with optional Network Integration API reads to find the record's origin and the firewall policies that reference it |
 | Network event search, recent client events, overview event counts | Network v2 system-log API, using the local session |
 | Protect application/recorder, cameras, other devices, users, live views, settings, actions and live updates | Protect Integration API |
 | Protect hardware/firmware/recording and recorder/storage enrichment | Optional Protect local session |
@@ -225,7 +225,7 @@ Full policy authoring is available through `firewall.policies.configure`.
 The [official Network API](https://developer.ui.com/network/v11.1.61/openapi.json)
 (checked through v11.1.61) can read VPN servers (`vpn/servers`) and site-to-site
 tunnels (`vpn/site-to-site-tunnels`), but it does not support VPN writes.
-Because of this, `vpn.configure` reads and writes VPN records through the local
+Because of this, `vpn_configure` reads and writes VPN records through the local
 session API: `POST rest/networkconf` to create, `PUT rest/networkconf/{id}` to
 update, and `DELETE rest/networkconf/{id}` to delete. The same collection also
 stores LAN and WAN networks, so the tool only creates, modifies, or deletes
@@ -236,7 +236,7 @@ key pair in the browser and sends both `x_wireguard_private_key` and
 `wireguard_public_key`, and a WireGuard server created without a key is
 refused, as the
 [Terraform provider documents](https://github.com/ubiquiti-community/terraform-provider-unifi/blob/main/docs/resources/vpn_server.md).
-`vpn.configure` therefore generates the pair for a new WireGuard server or
+`vpn_configure` therefore generates the pair for a new WireGuard server or
 client, or derives the public key from a caller's private key. Whether this
 controller returns a VPN client's `wireguard_public_key` on read is not
 confirmed; the create readback reports it as dropped if it does not.

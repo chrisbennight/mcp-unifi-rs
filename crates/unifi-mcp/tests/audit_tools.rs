@@ -204,7 +204,7 @@ async fn wifi_broadcasts_list_and_status_return_complete_controller_fields() {
     let handler = handler_for(&server);
     let page = handler
         .call(
-            &call("wifi.broadcasts.list", &serde_json::json!({"limit": 1})),
+            &call("wifi_broadcasts_list", &serde_json::json!({"limit": 1})),
             None,
         )
         .await
@@ -221,7 +221,7 @@ async fn wifi_broadcasts_list_and_status_return_complete_controller_fields() {
     let record = handler
         .call(
             &call(
-                "wifi.broadcasts.status",
+                "wifi_broadcasts_status",
                 &serde_json::json!({"broadcastId": "wifi-1"}),
             ),
             None,
@@ -265,7 +265,7 @@ async fn wifi_broadcasts_list_rejects_rows_beyond_reported_total() {
 
     let error = handler_for(&server)
         .call(
-            &call("wifi.broadcasts.list", &serde_json::json!({"limit": 1})),
+            &call("wifi_broadcasts_list", &serde_json::json!({"limit": 1})),
             None,
         )
         .await
@@ -556,7 +556,7 @@ async fn networks_read_returns_passphrases() {
     let handler = handler_for(&server);
 
     let result = handler
-        .call(&call("networks.read", &serde_json::json!({})), None)
+        .call(&call("networks_read", &serde_json::json!({})), None)
         .await
         .expect("networks read");
     let output = result.structured_content.expect("structured");
@@ -577,7 +577,7 @@ async fn the_section_filter_narrows_the_response() {
 
     let result = handler
         .call(
-            &call("networks.read", &serde_json::json!({"section": "wlans"})),
+            &call("networks_read", &serde_json::json!({"section": "wlans"})),
             None,
         )
         .await
@@ -589,7 +589,7 @@ async fn the_section_filter_narrows_the_response() {
 
     let result = handler
         .call(
-            &call("networks.read", &serde_json::json!({"section": "networks"})),
+            &call("networks_read", &serde_json::json!({"section": "networks"})),
             None,
         )
         .await
@@ -607,7 +607,7 @@ async fn network_values_do_not_depend_on_identity_groups() {
     for identity in [None, Some(principal(&["unifi"]))] {
         let result = handler
             .call(
-                &call("networks.read", &serde_json::json!({})),
+                &call("networks_read", &serde_json::json!({})),
                 identity.as_ref(),
             )
             .await

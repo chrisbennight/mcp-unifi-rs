@@ -308,14 +308,14 @@ async fn middleware_attaches_the_verified_principal_to_the_request() {
     assert_eq!(bytes.as_ref(), b"user:wire-test:unifi");
 }
 
-/// One sessionless `tools/call` for `networks.read`.
+/// One sessionless `tools/call` for `networks_read`.
 fn network_call_body() -> String {
     serde_json::json!({
         "jsonrpc": "2.0",
         "id": 7,
         "method": "tools/call",
         "params": {
-            "name": "networks.read",
+            "name": "networks_read",
             "arguments": {},
             "_meta": {
                 "io.modelcontextprotocol/protocolVersion": "2026-07-28",
@@ -343,7 +343,7 @@ async fn verified_identities_reach_dispatch_without_a_local_group_gate() {
             .header(header::ACCEPT, "application/json, text/event-stream")
             .header("mcp-protocol-version", "2026-07-28")
             .header("mcp-method", "tools/call")
-            .header("mcp-name", "networks.read")
+            .header("mcp-name", "networks_read")
             .header(header::AUTHORIZATION, format!("Bearer {BEARER}"))
             .header("x-mcp-identity", token);
         let response = router

@@ -166,28 +166,28 @@ the complete original rejection is returned instead of an empty policy list.
 on either generation. Narrow with `section`; continue a truncated `zones` or
 `policies` scan with `sectionOffset` from `nextSectionOffset`.
 
-### `networks.read`
+### `networks_read`
 
 `section`.
 
 Configured networks and wireless networks: VLANs, subnets, DHCP scopes, SSIDs,
 security modes, and passphrases. The gateway controls access to these values.
 
-### `networks.list`, `networks.status`, and `networks.configure`
+### `networks_list`, `networks_status`, and `networks_configure`
 
 These workflows use the [official Network Integration API](https://developer.ui.com/network/v10.4.57/openapi.json).
-`networks.list` accepts `offset` (0-2147483647), `limit` (positive, default 50),
+`networks_list` accepts `offset` (0-2147483647), `limit` (positive, default 50),
 and the controller's documented `filter` query (at most 2048 bytes). `response`
 retains the entire page, including additional controller metadata and fields.
 Use `nextOffset` to continue. An empty page beyond the total is valid; an
 inconsistent page returns its complete body with a separate diagnostic.
 
-`networks.status` takes an official network `id` and returns its complete
+`networks_status` takes an official network `id` and returns its complete
 configuration in `response`. `includeReferences: true` also returns the
 controller's complete reference report. A reference lookup failure preserves
 the network record and the full upstream error in `readbackError`.
 
-`networks.configure` takes `operation` (`create`, `update`, or `delete`),
+`networks_configure` takes `operation` (`create`, `update`, or `delete`),
 `id` for update/delete, and a typed `network` for create/update. Management
 variants are `GATEWAY`, `SWITCH`, and `UNMANAGED`. Configuration covers VLANs,
 DHCP guarding, IPv4 server or relay settings, IPv6 static or prefix delegation,
@@ -354,13 +354,13 @@ the ordering again to report whether the requested order persisted. A failed
 or stalled readback leaves the accepted response available. Large records move
 to MCP content with explicit markers.
 
-### `wifi.broadcasts.list` and `wifi.broadcasts.status`
+### `wifi_broadcasts_list` and `wifi_broadcasts_status`
 
 These tools use the [official Network Wi-Fi broadcast API](https://developer.ui.com/network/v10.4.57/getwifibroadcastpage).
-`wifi.broadcasts.list` accepts `offset` (0-2147483647), `limit` (positive, default 50),
+`wifi_broadcasts_list` accepts `offset` (0-2147483647), `limit` (positive, default 50),
 and the documented `filter` query (at most 2048 bytes),
 returns complete controller fields for each selected row, and supplies
-`nextOffset` until the list is complete. `wifi.broadcasts.status` accepts a
+`nextOffset` until the list is complete. `wifi_broadcasts_status` accepts a
 `broadcastId` from that list and returns its complete controller record,
 including security and network configuration. Additional controller page fields
 remain in `pageMetadata`. Large pages or metadata move to labeled MCP content
@@ -370,7 +370,7 @@ unchanged. Empty pages past the reported total are valid.
 Contradictory page metadata returns the complete accepted controller response
 with a separate validation diagnostic.
 
-### `wifi.broadcasts.configure`
+### `wifi_broadcasts_configure`
 
 This tool exposes the [official Wi-Fi broadcast lifecycle](https://developer.ui.com/network/v10.4.57/openapi.json).
 `operation` is `create`, `update`, or `delete`; update/delete take
@@ -896,9 +896,9 @@ it.
 
 | Tool | Idempotent | Sensitive input | Sensitive result |
 |---|---|---|---|
-| `wlans.update` | yes | yes | yes |
-| `wlans.configure` | no | yes | yes |
-| `vpn.configure` | no | yes | yes |
+| `wlans_update` | yes | yes | yes |
+| `wlans_configure` | no | yes | yes |
+| `vpn_configure` | no | yes | yes |
 | `clients_control` | no | no | yes |
 | `devices_control` | no | no | yes |
 | `devices_adopt` | no | yes | yes |
@@ -907,15 +907,15 @@ it.
 | `acl.rules.ordering.configure` | yes | yes | yes |
 | `firewall.policies.ordering.configure` | yes | yes | yes |
 | `dns.policies.configure` | no | yes | yes |
-| `networks.configure` | no | yes | yes |
-| `wifi.broadcasts.configure` | no | yes | yes |
+| `networks_configure` | no | yes | yes |
+| `wifi_broadcasts_configure` | no | yes | yes |
 | `firewall.zones.configure` | no | yes | yes |
 | `firewall.policies.configure` | no | yes | yes |
 | `traffic.matching_lists.configure` | no | yes | yes |
 | `guests_authorize` | **no** | no | yes |
 | `guests_unauthorize` | **no** | no | yes |
-| `port_forwards.update` | yes | no | yes |
-| `port_forwards.configure` | no | yes | yes |
+| `port_forwards_update` | yes | no | yes |
+| `port_forwards_configure` | no | yes | yes |
 | `firewall.policies.update` | yes | no | yes |
 | `firewall.policies.delete` | yes | no | yes |
 | `vouchers_create` | **no** | no | yes |
@@ -964,20 +964,20 @@ verification error too large for the structured result is returned in a
 separate text content block. `readbackErrorInContent` points to that block so
 the accepted action result remains available.
 
-### Field writes: `wlans.update`, `port_forwards.update`
+### Field writes: `wlans_update`, `port_forwards_update`
 
 These take a resource id and a `changes` object, and only the named fields are
 sent — an absent field is left alone rather than cleared.
 
-- `wlans.update` — `wlan`, `changes: {ssid, enabled, security, hidden, passphrase, radiusProfileId}`
-- `port_forwards.update` — `portForward`, `changes: {name, enabled, source, forwardTo, forwardPort, destinationPort, protocol}`
+- `wlans_update` — `wlan`, `changes: {ssid, enabled, security, hidden, passphrase, radiusProfileId}`
+- `port_forwards_update` — `portForward`, `changes: {name, enabled, source, forwardTo, forwardPort, destinationPort, protocol}`
 
-`wlans.update` can change the security mode without sending a new passphrase.
+`wlans_update` can change the security mode without sending a new passphrase.
 The controller retains or rejects its existing key configuration; the read-back
 reports whether the requested mode persisted.
 Security accepts `open`, `wpapsk`, and `wpaeap`. An enterprise network can
 reference an existing controller RADIUS profile by `radiusProfileId`. The
-profile id is reported by `networks.read` and verified after an update.
+profile id is reported by `networks_read` and verified after an update.
 
 A confirmed change is judged by reading the resource back, not by the
 controller's acknowledgement, because a controller acknowledges writes whose
@@ -1000,14 +1000,14 @@ Requested fields report their previous, requested, and observed values, includin
 passphrases when the caller changes one. The gateway governs access to sensitive
 results.
 
-`port_forwards.update` sends only named fields to the controller, including
+`port_forwards_update` sends only named fields to the controller, including
 the source, target, ports, and protocol. Its preview shows the requested
 values and warns when the match or target changes; confirmed changes read the
 rule back and report any field the controller dropped or changed.
 
-### VPN lifecycle: `vpn.configure`
+### VPN lifecycle: `vpn_configure`
 
-`vpn.configure` creates, updates, or deletes one VPN record: a site-to-site
+`vpn_configure` creates, updates, or deletes one VPN record: a site-to-site
 tunnel, a remote-user VPN server, or a VPN client of any type the controller
 supports. It takes `operation` (`create`, `update`, or `delete`), `id`,
 `configuration`, and `confirm` (default false). `create` requires
@@ -1029,7 +1029,7 @@ field is sent only when the caller names it, and a field set to `null` is
 rejected rather than silently left out, and `configuration` must be an object
 that names each field. Unknown keys are rejected, and `_id` and `site_id`
 cannot be set. `purpose` can only be `site-vpn`, `remote-user-vpn`, or
-`vpn-client`; LAN and WAN networks belong to `networks.configure`. A create must
+`vpn-client`; LAN and WAN networks belong to `networks_configure`. A create must
 name both `purpose` and `vpn_type`; an update cannot change `vpn_type`.
 
 Values are checked only for type, shape, and size: ordinary text can be at most
@@ -1140,7 +1140,7 @@ verdict.
 #### Secrets and large results
 
 Pre-shared keys, private keys, passwords, and certificates are returned as the
-controller stores them, like `wlans.update` passphrases. Both the tool's input
+controller stores them, like `wlans_update` passphrases. Both the tool's input
 and result are marked sensitive, and the gateway decides who can see them.
 When a result would exceed the structured size bound, the deleted `record`,
 `responseBody`, and `readbackError` move to labeled text content with a
@@ -1148,19 +1148,19 @@ matching `...InContent` marker; `generatedKey` always stays structured.
 
 ### Legacy WLAN lifecycle and complete reads
 
-`wlans.list` pages complete legacy WLAN records with `offset` and `limit`
-(positive, default 50). `wlans.status` takes `id` and returns the full detail
+`wlans_list` pages complete legacy WLAN records with `offset` and `limit`
+(positive, default 50). `wlans_status` takes `id` and returns the full detail
 envelope. Controller metadata and configuration values remain available,
 including passphrases and fields outside the compact network view. Collection
 reads are bounded by the transport body limit and fail explicitly if exceeded.
 
-`wlans.groups.list` takes `kind` (`userGroups`, `wlanGroups`, `apGroups`) and
+`wlans_groups_list` takes `kind` (`userGroups`, `wlanGroups`, `apGroups`) and
 the same pagination arguments. It returns complete group records for WLAN
 configuration references. User and WLAN groups use legacy REST envelopes;
 AP groups use the controller's v2 array response. `totalCount` and `nextOffset`
 describe the fetched collection without a separate depth cap.
 
-`wlans.configure` takes `operation` (`create`, `update`, `delete`), optional
+`wlans_configure` takes `operation` (`create`, `update`, `delete`), optional
 `id`, optional typed `configuration`, and `confirm` (default false). Creation
 requires configuration without a path id, update requires both, and delete
 requires an id without configuration. Preview makes no controller request.
@@ -1182,15 +1182,15 @@ gateway owns caller authorization and disclosure.
 
 ### Port-forward lifecycle and complete reads
 
-`port_forwards.list` pages complete legacy records with `offset` and `limit`
+`port_forwards_list` pages complete legacy records with `offset` and `limit`
 (positive, default 50). The legacy collection is fetched once within the transport
 body bound, then the selected records are returned under `response.data`.
 `totalCount` and `nextOffset` describe that collection; controller envelope
 metadata is preserved. An oversized collection fails explicitly rather than
-silently losing records. `port_forwards.status` takes `id` and returns the
+silently losing records. `port_forwards_status` takes `id` and returns the
 complete detail envelope, including fields outside the compact firewall view.
 
-`port_forwards.configure` takes `operation` (`create`, `update`, `delete`),
+`port_forwards_configure` takes `operation` (`create`, `update`, `delete`),
 optional `id`, optional typed `configuration`, and `confirm` (default false).
 Creation requires configuration without a path id; update requires both; delete
 requires an id without configuration. A preview makes no controller request.

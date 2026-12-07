@@ -1,4 +1,4 @@
-//! `vpn.configure` against loopback fakes built from synthetic copies of real
+//! `vpn_configure` against loopback fakes built from synthetic copies of real
 //! controller VPN records.
 
 use std::{sync::Arc, time::Duration};
@@ -80,7 +80,7 @@ fn handler_for(server: &MockServer, timeout: Duration) -> UnifiMcp {
 
 fn configure(arguments: &Value) -> CallToolRequestParams {
     let mut params = CallToolRequestParams::default();
-    params.name = "vpn.configure".to_owned().into();
+    params.name = "vpn_configure".to_owned().into();
     params.arguments = Some(arguments.as_object().expect("object").clone());
     params
 }
@@ -150,7 +150,7 @@ async fn call(server: &MockServer, arguments: &Value) -> Value {
     handler_for(server, Duration::from_secs(5))
         .call(&configure(arguments), None)
         .await
-        .expect("vpn.configure result")
+        .expect("vpn_configure result")
         .structured_content
         .expect("structured")
 }
@@ -571,7 +571,7 @@ async fn changing_purpose_to_a_non_vpn_value_is_refused_before_any_controller_ca
         .await
         .expect_err("non-VPN purpose");
     assert!(
-        error.message.contains("networks.configure"),
+        error.message.contains("networks_configure"),
         "{}",
         error.message
     );

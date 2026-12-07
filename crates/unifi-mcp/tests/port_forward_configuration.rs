@@ -87,7 +87,7 @@ async fn previews_all_documented_fields_and_deletion_without_http() {
             input["configuration"] = config;
         }
         let result = handler
-            .call(&call("port_forwards.configure", input), None)
+            .call(&call("port_forwards_configure", input), None)
             .await
             .expect("preview");
         let output = result.structured_content.expect("structured");
@@ -134,7 +134,7 @@ async fn create_and_update_forward_all_fields_and_preserve_full_acceptance_and_o
             .mount(&server)
             .await;
         let result = handler(&server)
-            .call(&call("port_forwards.configure", input), None)
+            .call(&call("port_forwards_configure", input), None)
             .await
             .expect("write");
         let output = result.structured_content.expect("structured");
@@ -175,7 +175,7 @@ async fn deletion_preserves_acceptance_and_observed_empty_envelope_or_404() {
         let result = handler(&server)
             .call(
                 &call(
-                    "port_forwards.configure",
+                    "port_forwards_configure",
                     json!({"operation":"delete","id":"pf-1","confirm":true}),
                 ),
                 None,
@@ -222,7 +222,7 @@ async fn surviving_rule_and_coerced_fields_do_not_claim_verification() {
             input["configuration"] = json!({"name":"requested"});
         }
         let output = handler(&server)
-            .call(&call("port_forwards.configure", input), None)
+            .call(&call("port_forwards_configure", input), None)
             .await
             .expect("accepted")
             .structured_content
@@ -254,7 +254,7 @@ async fn a_large_accepted_identifier_keeps_the_response_when_readback_is_unusabl
     let result = handler(&server)
         .call(
             &call(
-                "port_forwards.configure",
+                "port_forwards_configure",
                 json!({"operation":"create","configuration":{"name":"test"},"confirm":true}),
             ),
             None,
@@ -306,7 +306,7 @@ async fn oversized_acceptance_and_readback_error_are_complete_in_content() {
     let result = handler(&server)
         .call(
             &call(
-                "port_forwards.configure",
+                "port_forwards_configure",
                 json!({"operation":"create","configuration":{"name":"test"},"confirm":true}),
             ),
             None,
@@ -343,7 +343,7 @@ async fn upstream_http_and_envelope_rejections_are_preserved_without_retry() {
         let error = handler(&server)
             .call(
                 &call(
-                    "port_forwards.configure",
+                    "port_forwards_configure",
                     json!({"operation":"create","configuration":{"name":"test"},"confirm":true}),
                 ),
                 None,
@@ -371,7 +371,7 @@ async fn paged_full_records_and_detail_keep_unknown_fields_and_envelope_metadata
         .await;
     let handler = handler(&server);
     let first = handler
-        .call(&call("port_forwards.list", json!({"limit":1})), None)
+        .call(&call("port_forwards_list", json!({"limit":1})), None)
         .await
         .expect("page")
         .structured_content
@@ -380,7 +380,7 @@ async fn paged_full_records_and_detail_keep_unknown_fields_and_envelope_metadata
     assert_eq!(first["response"], envelope(json!([rows[0]])));
     let second = handler
         .call(
-            &call("port_forwards.list", json!({"offset":1,"limit":1})),
+            &call("port_forwards_list", json!({"offset":1,"limit":1})),
             None,
         )
         .await
@@ -391,7 +391,7 @@ async fn paged_full_records_and_detail_keep_unknown_fields_and_envelope_metadata
     assert_eq!(second["nextOffset"], Value::Null);
     let beyond = handler
         .call(
-            &call("port_forwards.list", json!({"offset":u32::MAX})),
+            &call("port_forwards_list", json!({"offset":u32::MAX})),
             None,
         )
         .await
@@ -400,7 +400,7 @@ async fn paged_full_records_and_detail_keep_unknown_fields_and_envelope_metadata
         .expect("structured");
     assert_eq!(beyond["response"]["data"], json!([]));
     let detail = handler
-        .call(&call("port_forwards.status", json!({"id":"second"})), None)
+        .call(&call("port_forwards_status", json!({"id":"second"})), None)
         .await
         .expect("detail")
         .structured_content
@@ -421,8 +421,8 @@ async fn oversized_reads_remain_complete_in_content() {
             .await;
     }
     for (name, input) in [
-        ("port_forwards.list", json!({})),
-        ("port_forwards.status", json!({"id":"pf-1"})),
+        ("port_forwards_list", json!({})),
+        ("port_forwards_status", json!({"id":"pf-1"})),
     ] {
         let result = handler(&server)
             .call(&call(name, input), None)
@@ -455,12 +455,12 @@ async fn invalid_shapes_and_request_bounds_fail_before_http() {
         json!({"operation":"create","configuration":{"enabled":"yes"},"confirm":true}),
     ] {
         handler
-            .call(&call("port_forwards.configure", input), None)
+            .call(&call("port_forwards_configure", input), None)
             .await
             .expect_err("invalid");
     }
     handler
-        .call(&call("port_forwards.list", json!({"limit":0})), None)
+        .call(&call("port_forwards_list", json!({"limit":0})), None)
         .await
         .expect_err("bound");
     assert!(
@@ -490,14 +490,14 @@ async fn incomplete_detail_preserves_its_body_and_cannot_confirm_absence() {
         .await;
     let handler = handler(&server);
     let error = handler
-        .call(&call("port_forwards.status", json!({"id":"pf-1"})), None)
+        .call(&call("port_forwards_status", json!({"id":"pf-1"})), None)
         .await
         .expect_err("missing data");
     assert!(error.message.contains(incomplete));
     let output = handler
         .call(
             &call(
-                "port_forwards.configure",
+                "port_forwards_configure",
                 json!({"operation":"delete","id":"pf-1","confirm":true}),
             ),
             None,
