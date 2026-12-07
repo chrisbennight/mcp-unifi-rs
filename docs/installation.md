@@ -66,7 +66,7 @@ clients may need an absolute binary path and their own protected environment
 configuration. Do not put credentials in a configuration file you share.
 
 List the server's tools, then call `clients.search` with `{}` for Network or
-`cameras.search` with `{}` for Protect. You should receive a bounded inventory
+`cameras_search` with `{}` for Protect. You should receive a bounded inventory
 result. An empty result means no matching devices; an unsupported API or failed
 request returns an explicit error. Neither call changes the controller.
 

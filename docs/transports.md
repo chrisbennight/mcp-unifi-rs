@@ -63,7 +63,7 @@ client configuration. Use an absolute binary path if the client cannot find
 the Cargo bin directory.
 
 List tools, then call `clients.search` with `{}` for Network or
-`cameras.search` with `{}` for Protect. Both return bounded inventory without
+`cameras_search` with `{}` for Protect. Both return bounded inventory without
 changing the controller. Stdio writes only newline-delimited JSON-RPC to
 stdout. Malformed, oversized, or incomplete input closes the connection;
 closing stdin ends the server connection.
@@ -111,7 +111,7 @@ body for the first Network read is:
 Use `MCP-Protocol-Version: 2026-07-28`, `Mcp-Method: tools/call`,
 `Mcp-Name: clients.search`, `Content-Type: application/json`, and
 `Accept: application/json, text/event-stream`. For Protect, change both the
-body name and `Mcp-Name` to `cameras.search`. The client need not create or
+body name and `Mcp-Name` to `cameras_search`. The client need not create or
 retain a session ID.
 
 For remote clients, terminate HTTPS at a reverse proxy before the server.
