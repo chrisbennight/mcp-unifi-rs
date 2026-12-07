@@ -733,7 +733,7 @@ and changes between calls may be missed. Use `protect_events` for historical
 records when its local API is configured. The fixed subscription routes follow
 the [Protect API contract](https://developer.ui.com/protect/v7.3.70/openapi.json).
 
-### `protect_viewers_list/status` and `protect_liveviews_list/status`
+### `protect_viewers_list`, `protect_viewers_status`, `protect_liveviews_list` and `protect_liveviews_status`
 
 These tools read viewer devices and live-view configurations from the Protect
 7.3.53 API. Viewer records include their assigned live view and stream limit;
