@@ -23,7 +23,7 @@ use unifi_api::{
 use unifi_mcp::UnifiMcp;
 
 use crate::{
-    auth::{IdentityVerifier, IngressAuth, require_gateway},
+    auth::{AuthentikVerifier, IdentityVerifier, IngressAuth, require_gateway},
     config::{RuntimeSettings, Settings},
 };
 
@@ -119,12 +119,18 @@ pub fn build_router(
     let handler =
         handler.with_request_limits(settings.max_concurrent_requests, settings.request_timeout);
     let verifier = IdentityVerifier::new(settings.identity.clone())?;
+    let authentik = settings
+        .authentik
+        .clone()
+        .map(AuthentikVerifier::new)
+        .transpose()?;
     let auth = IngressAuth::new(
         Arc::clone(&settings.bearers),
         verifier,
         settings.allowed_hosts.clone(),
         settings.allowed_origins.clone(),
-    );
+    )
+    .with_authentik(authentik);
     let service = StreamableHttpService::new(
         move || Ok(handler.clone()),
         Arc::new(LocalSessionManager::default()),

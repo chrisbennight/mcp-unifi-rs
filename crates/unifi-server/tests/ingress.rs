@@ -145,6 +145,7 @@ fn settings(jwks: &MockServer) -> Settings {
             request_timeout: Duration::from_secs(2),
             cache_ttl: Duration::from_mins(1),
         },
+        authentik: None,
         runtime: RuntimeSettings::Network(ControllerSettings {
             name: "unifi".into(),
             base_url: Url::parse("https://127.0.0.1:65531").expect("controller URL"),
