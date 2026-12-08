@@ -119,7 +119,8 @@ Keep `--transport stdio` explicit: omitting it selects gateway mode.
 
 Stdio lets a local MCP client launch the server. Direct Streamable HTTP uses a
 separate bearer credential; remote access needs HTTPS termination. Optional
-gateway mode verifies both a gateway bearer and a signed caller identity.
+gateway mode verifies both a gateway bearer and a signed caller identity, or,
+when configured, a verified Authentik access token on its own.
 See [transport configuration](docs/transports.md) for each setup.
 
 Network tools use the Integration API and local-session APIs. Protect uses its
