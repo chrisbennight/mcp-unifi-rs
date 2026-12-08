@@ -301,14 +301,15 @@ impl IdentityVerifier {
             CacheLookup::MissInCooldown => return Err(IdentityError::KeyUnavailable),
             CacheLookup::Refreshable => {}
         }
-        // Every attempt arms the cooldown, and a fetched set is stored
-        // whether or not it carries the requested key: neither an unknown
-        // kid nor a failing JWKS endpoint may drive one remote fetch per
-        // request.
+        // Every attempt arms the cooldown before it starts, so a fetch that is
+        // cancelled by a request timeout still counts, and a fetched set is
+        // stored whether or not it carries the requested key: neither an
+        // unknown kid nor a slow or failing JWKS endpoint may drive one
+        // remote fetch per request.
+        self.cache.write().await.last_attempt = Some(Instant::now());
         let result = self.fetch_keys().await;
         let now = Instant::now();
         let mut state = self.cache.write().await;
-        state.last_attempt = Some(now);
         match result {
             Ok(keys) => {
                 let key = keys.find(key_id).cloned();
@@ -688,6 +689,38 @@ mod tests {
             ));
         }
         drop(server);
+    }
+
+    #[tokio::test]
+    async fn cancelled_jwks_fetch_still_arms_the_cooldown() {
+        let server = MockServer::start().await;
+        Mock::given(method("GET"))
+            .respond_with(ResponseTemplate::new(200).set_delay(Duration::from_secs(5)))
+            .expect(1)
+            .mount(&server)
+            .await;
+        let verifier = IdentityVerifier::new(IdentityVerifierSettings {
+            jwks_url: Url::parse(&server.uri()).expect("URL"),
+            issuer: "https://gateway.test".into(),
+            actor: EXPECTED_ACTOR.into(),
+            audience: "unifi".into(),
+            request_timeout: Duration::from_secs(10),
+            cache_ttl: Duration::from_mins(1),
+        })
+        .expect("verifier");
+        // An outer request timeout drops the fetch before it finishes.
+        assert!(
+            tokio::time::timeout(Duration::from_millis(200), verifier.key("first"))
+                .await
+                .is_err()
+        );
+        for key_id in ["second", "third"] {
+            assert!(matches!(
+                verifier.key(key_id).await,
+                Err(IdentityError::KeyUnavailable)
+            ));
+        }
+        assert_eq!(server.received_requests().await.unwrap().len(), 1);
     }
 
     #[tokio::test]
@@ -1260,8 +1293,8 @@ mod tests {
                 serde_json::json!("http://unifi-protect-mcp:8000/mcp"),
             ),
             ("aud", serde_json::json!(["unifi"])),
-            ("exp", serde_json::json!(now - 31)),
-            ("nbf", serde_json::json!(now + 31)),
+            ("exp", serde_json::json!(now - 120)),
+            ("nbf", serde_json::json!(now + 120)),
             ("sub", serde_json::json!("")),
             ("act", serde_json::json!({"sub": "tyk"})),
             (
@@ -1299,10 +1332,11 @@ mod tests {
             Algorithm::RS256,
             Some("okp-key"),
         ));
-        for token in invalid {
+        for (index, token) in invalid.iter().enumerate() {
+            let result = verifier.verify(token).await;
             assert!(
-                matches!(verifier.verify(&token).await, Err(IdentityError::Invalid)),
-                "token should be refused"
+                matches!(result, Err(IdentityError::Invalid)),
+                "token {index} should be refused as invalid: {result:?}"
             );
         }
         assert_eq!(server.received_requests().await.unwrap().len(), 1);

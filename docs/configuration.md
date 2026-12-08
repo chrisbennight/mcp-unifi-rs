@@ -159,13 +159,14 @@ empty by default in both HTTP modes.
 A gateway such as Tyk can exchange the caller's token at Authentik and send the
 resulting access token as the bearer, with no `X-MCP-Identity` header. Set all
 four variables to accept such tokens, or none of them to keep only the gateway
-bearer and identity JWT path. A partial set stops the server at startup. The
+bearer and identity JWT path. A partial set, a value with surrounding
+whitespace, or an unreadable value stops the server at startup. The
 same variables apply to both surfaces; each deployment sets its own values.
 
 | Variable | Requirement | Meaning |
 | --- | --- | --- |
 | `UNIFI_MCP_AUTHENTIK_ISSUER` | Optional | Exact `iss`, including any trailing slash |
-| `UNIFI_MCP_AUTHENTIK_JWKS_URL` | Optional | Authentik provider JWKS URL, same URL rules as the identity JWKS URL |
+| `UNIFI_MCP_AUTHENTIK_JWKS_URL` | Optional | Authentik provider JWKS URL; HTTPS only, with no user information, query, or fragment |
 | `UNIFI_MCP_AUTHENTIK_AUDIENCE` | Optional | Value the token's `aud` must contain, normally this deployment's canonical MCP URL |
 | `UNIFI_MCP_AUTHENTIK_ACTOR` | Optional | Exact outermost `act.sub` |
 
