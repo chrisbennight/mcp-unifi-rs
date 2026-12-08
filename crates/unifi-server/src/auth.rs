@@ -295,23 +295,28 @@ impl IdentityVerifier {
             CacheLookup::MissInCooldown => return Err(IdentityError::KeyUnavailable),
             CacheLookup::Refreshable => {}
         }
-        // The refresh runs as its own task so that a request cancelled by its
-        // timeout or a client disconnect cannot abandon a fetch before the
-        // cooldown is recorded; concurrent misses still wait for that fetch.
-        let verifier = self.clone();
-        let key_id = key_id.to_owned();
-        tokio::spawn(async move { verifier.refresh(&key_id).await })
-            .await
-            .map_err(|_| IdentityError::Unavailable)?
-    }
-
-    async fn refresh(&self, key_id: &str) -> Result<jsonwebtoken::jwk::Jwk, IdentityError> {
-        let _guard = self.refresh.lock().await;
+        let guard = Arc::clone(&self.refresh).lock_owned().await;
         match self.cached_lookup(key_id).await {
             CacheLookup::Found(key) => return Ok(*key),
             CacheLookup::MissInCooldown => return Err(IdentityError::KeyUnavailable),
             CacheLookup::Refreshable => {}
         }
+        // Only the lock holder's fetch runs as its own task, and it keeps the
+        // lock until it finishes, so a request cancelled by its timeout or a
+        // client disconnect cannot abandon a fetch before the cooldown is
+        // recorded. Waiting misses stay with their requests, so at most one
+        // such task exists.
+        let verifier = self.clone();
+        let key_id = key_id.to_owned();
+        tokio::spawn(async move {
+            let _guard = guard;
+            verifier.fetch_and_store(&key_id).await
+        })
+        .await
+        .map_err(|_| IdentityError::Unavailable)?
+    }
+
+    async fn fetch_and_store(&self, key_id: &str) -> Result<jsonwebtoken::jwk::Jwk, IdentityError> {
         // Every attempt arms the cooldown, and a fetched set is stored
         // whether or not it carries the requested key: neither an unknown
         // kid nor a failing JWKS endpoint may drive one remote fetch per

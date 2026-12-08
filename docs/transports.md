@@ -15,8 +15,8 @@ retains its existing SDK compatibility behavior.
 
 Stdio trusts the operating-system user who starts the process. Direct HTTP
 requires a dedicated bearer configured by that operator. Gateway mode checks
-its bearer and verified identity; gateway policy classifies tools and controls
-caller access. Tool responses contain the selected controller values.
+its bearer and verified identity, or, when configured, a verified Authentik
+token on its own; gateway policy classifies tools and controls caller access. Tool responses contain the selected controller values.
 
 | Setting | Default | Effect in stdio and direct HTTP |
 |---|---|---|
