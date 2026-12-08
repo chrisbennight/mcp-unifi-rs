@@ -34,7 +34,8 @@ trade the capability away to satisfy a stylistic or speculative concern.
   previews, or errors. Instead, a tool that accepts them marks its input as
   sensitive, and a tool that returns them marks its result as sensitive.
 - Gateway `/mcp` requests require both the rotating gateway bearer and a
-  verified gateway identity JWT. Its catalog owns risk classification and
+  verified gateway identity JWT, or, when configured, a verified Authentik
+  access token instead. Its catalog owns risk classification and
   group authorization. Direct HTTP requires its separate rotating bearer;
   stdio trusts the process owner. The gateway controls caller access; tool
   annotations and confirmation arguments supply metadata and action intent.

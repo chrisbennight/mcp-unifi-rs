@@ -10,7 +10,10 @@ use axum::{
     middleware::Next,
     response::{IntoResponse, Response},
 };
-use jsonwebtoken::{Algorithm, DecodingKey, Validation, decode, decode_header, jwk::JwkSet};
+use jsonwebtoken::{
+    Algorithm, DecodingKey, Validation, decode, decode_header,
+    jwk::{AlgorithmParameters, JwkSet, KeyAlgorithm},
+};
 use serde::{Deserialize, Serialize};
 use subtle::{Choice, ConstantTimeEq};
 use thiserror::Error;
@@ -292,12 +295,28 @@ impl IdentityVerifier {
             CacheLookup::MissInCooldown => return Err(IdentityError::KeyUnavailable),
             CacheLookup::Refreshable => {}
         }
-        let _guard = self.refresh.lock().await;
+        let guard = Arc::clone(&self.refresh).lock_owned().await;
         match self.cached_lookup(key_id).await {
             CacheLookup::Found(key) => return Ok(*key),
             CacheLookup::MissInCooldown => return Err(IdentityError::KeyUnavailable),
             CacheLookup::Refreshable => {}
         }
+        // Only the lock holder's fetch runs as its own task, and it keeps the
+        // lock until it finishes, so a request cancelled by its timeout or a
+        // client disconnect cannot abandon a fetch before the cooldown is
+        // recorded. Waiting misses stay with their requests, so at most one
+        // such task exists.
+        let verifier = self.clone();
+        let key_id = key_id.to_owned();
+        tokio::spawn(async move {
+            let _guard = guard;
+            verifier.fetch_and_store(&key_id).await
+        })
+        .await
+        .map_err(|_| IdentityError::Unavailable)?
+    }
+
+    async fn fetch_and_store(&self, key_id: &str) -> Result<jsonwebtoken::jwk::Jwk, IdentityError> {
         // Every attempt arms the cooldown, and a fetched set is stored
         // whether or not it carries the requested key: neither an unknown
         // kid nor a failing JWKS endpoint may drive one remote fetch per
@@ -361,6 +380,71 @@ impl IdentityVerifier {
     }
 }
 
+#[derive(Debug, Deserialize)]
+struct AuthentikClaims {
+    sub: String,
+    act: ActorClaim,
+}
+
+/// Verifies Authentik access tokens exchanged by Tyk for this server.
+///
+/// It reuses the bounded, cached key fetcher of [`IdentityVerifier`] with
+/// Authentik's key URL, issuer, actor, and audience, and accepts only RS256
+/// signatures from RSA keys.
+#[derive(Clone)]
+pub struct AuthentikVerifier {
+    keys: IdentityVerifier,
+}
+
+impl AuthentikVerifier {
+    /// Construct a verifier for one Authentik provider.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error for an unsafe key URL, an empty issuer, an invalid
+    /// actor or audience, or a client construction failure.
+    pub fn new(settings: IdentityVerifierSettings) -> Result<Self, AuthConfigError> {
+        Ok(Self {
+            keys: IdentityVerifier::new(settings)?,
+        })
+    }
+
+    async fn verify(&self, token: &str) -> Result<IdentityPrincipal, IdentityError> {
+        let header = decode_header(token).map_err(|_| IdentityError::Invalid)?;
+        if header.alg != Algorithm::RS256 {
+            return Err(IdentityError::Invalid);
+        }
+        let key_id = header.kid.ok_or(IdentityError::Invalid)?;
+        let key = self.keys.key(&key_id).await?;
+        if !matches!(key.algorithm, AlgorithmParameters::RSA(_))
+            || key
+                .common
+                .key_algorithm
+                .is_some_and(|algorithm| algorithm != KeyAlgorithm::RS256)
+        {
+            return Err(IdentityError::Invalid);
+        }
+        let decoding = DecodingKey::from_jwk(&key).map_err(|_| IdentityError::Invalid)?;
+        let settings = &self.keys.settings;
+        let mut validation = Validation::new(Algorithm::RS256);
+        validation.set_issuer(&[settings.issuer.as_str()]);
+        validation.set_audience(&[settings.audience.as_str()]);
+        validation.set_required_spec_claims(&["exp", "iss", "aud", "sub"]);
+        validation.validate_nbf = true;
+        validation.leeway = CLOCK_SKEW_SECONDS.unsigned_abs();
+        let claims = decode::<AuthentikClaims>(token, &decoding, &validation)
+            .map_err(|_| IdentityError::Invalid)?
+            .claims;
+        if claims.sub.is_empty() || claims.act.sub != settings.actor {
+            return Err(IdentityError::Invalid);
+        }
+        Ok(IdentityPrincipal {
+            subject: claims.sub,
+            groups: Vec::new(),
+        })
+    }
+}
+
 fn validate_jwks_url(url: &Url) -> Result<(), AuthConfigError> {
     if url.username().is_empty()
         && url.password().is_none()
@@ -395,6 +479,7 @@ pub struct IngressAuth {
     verifier: IdentityVerifier,
     allowed_hosts: Arc<[String]>,
     allowed_origins: Arc<[String]>,
+    authentik: Option<AuthentikVerifier>,
 }
 
 impl IngressAuth {
@@ -410,7 +495,15 @@ impl IngressAuth {
             verifier,
             allowed_hosts: allowed_hosts.into(),
             allowed_origins: allowed_origins.into(),
+            authentik: None,
         }
+    }
+
+    /// Also accept Authentik access tokens that do not match a static bearer.
+    #[must_use]
+    pub fn with_authentik(mut self, authentik: Option<AuthentikVerifier>) -> Self {
+        self.authentik = authentik;
+        self
     }
 }
 
@@ -463,7 +556,7 @@ async fn authenticate(
         .and_then(|value| value.strip_prefix("Bearer "))
         .ok_or(())?;
     if !auth.bearers.accepts(bearer.as_bytes()) {
-        return Err(());
+        return authenticate_authentik(auth, headers, bearer).await;
     }
     let identity = headers
         .get(IDENTITY_HEADER)
@@ -471,6 +564,24 @@ async fn authenticate(
         .ok_or(())?;
     auth.verifier.verify(identity).await.map_err(|_| ())
 }
+
+/// Accept a bearer that is not a static gateway bearer only when it is a
+/// valid Authentik token and no gateway identity header competes with it.
+async fn authenticate_authentik(
+    auth: &IngressAuth,
+    headers: &axum::http::HeaderMap,
+    bearer: &str,
+) -> Result<IdentityPrincipal, ()> {
+    let authentik = auth.authentik.as_ref().ok_or(())?;
+    if headers.contains_key(IDENTITY_HEADER) {
+        return Err(());
+    }
+    authentik.verify(bearer).await.map_err(|_| ())
+}
+
+#[cfg(test)]
+#[path = "../tests/support/test_rsa.rs"]
+mod test_rsa;
 
 #[cfg(test)]
 mod tests {
@@ -488,9 +599,9 @@ mod tests {
     };
 
     use super::{
-        AuthConfigError, GatewayBearers, IdentityError, IdentityVerifier, IdentityVerifierSettings,
-        IngressAuth, MAXIMUM_IDENTITY_ACTOR_BYTES, MAXIMUM_JWKS_BYTES, authenticate,
-        unix_timestamp,
+        AuthConfigError, AuthentikVerifier, GatewayBearers, IdentityError, IdentityVerifier,
+        IdentityVerifierSettings, IngressAuth, MAXIMUM_IDENTITY_ACTOR_BYTES, MAXIMUM_JWKS_BYTES,
+        authenticate, unix_timestamp,
     };
 
     const CURRENT_BEARER: &str = "0123456789abcdef0123456789abcdef";
@@ -597,6 +708,42 @@ mod tests {
             ));
         }
         drop(server);
+    }
+
+    #[tokio::test]
+    async fn cancelled_jwks_fetch_still_arms_the_cooldown() {
+        let server = MockServer::start().await;
+        Mock::given(method("GET"))
+            .respond_with(ResponseTemplate::new(503).set_delay(Duration::from_secs(1)))
+            .expect(1)
+            .mount(&server)
+            .await;
+        let verifier = IdentityVerifier::new(IdentityVerifierSettings {
+            jwks_url: Url::parse(&server.uri()).expect("URL"),
+            issuer: "https://gateway.test".into(),
+            actor: EXPECTED_ACTOR.into(),
+            audience: "unifi".into(),
+            request_timeout: Duration::from_secs(10),
+            cache_ttl: Duration::from_mins(1),
+        })
+        .expect("verifier");
+        // An outer request timeout drops the caller before the fetch finishes;
+        // the fetch still completes and arms the cooldown, and a concurrent
+        // miss waits for it instead of failing early or fetching again.
+        assert!(
+            tokio::time::timeout(Duration::from_millis(200), verifier.key("first"))
+                .await
+                .is_err()
+        );
+        assert!(matches!(
+            verifier.key("second").await,
+            Err(IdentityError::Unavailable | IdentityError::KeyUnavailable)
+        ));
+        assert!(matches!(
+            verifier.key("third").await,
+            Err(IdentityError::KeyUnavailable)
+        ));
+        assert_eq!(server.received_requests().await.unwrap().len(), 1);
     }
 
     #[tokio::test]
@@ -1019,5 +1166,257 @@ mod tests {
             invalid.remove(missing);
             assert!(authenticate(&auth, &invalid).await.is_err());
         }
+    }
+
+    const AUTHENTIK_ISSUER: &str = "https://auth.example.test/application/o/tyk-upstream-unifi/";
+    const AUTHENTIK_AUDIENCE: &str = "http://unifi-mcp:8000/mcp";
+    const AUTHENTIK_ACTOR: &str = "tyk-exchange";
+    const AUTHENTIK_KEY_ID: &str = "authentik-rsa";
+
+    use super::test_rsa::test_rsa_key;
+
+    fn authentik_claims() -> serde_json::Value {
+        let now = unix_timestamp().expect("timestamp");
+        serde_json::json!({
+            "iss": AUTHENTIK_ISSUER,
+            "aud": [AUTHENTIK_AUDIENCE, "another-audience"],
+            "sub": "authentik-subject",
+            "iat": now,
+            "exp": now + 240,
+            "act": {"sub": AUTHENTIK_ACTOR, "act": {"sub": "nested-actor-is-ignored"}}
+        })
+    }
+
+    fn authentik_token(claims: &serde_json::Value) -> String {
+        authentik_token_with_header(claims, Algorithm::RS256, Some(AUTHENTIK_KEY_ID))
+    }
+
+    fn authentik_token_with_header(
+        claims: &serde_json::Value,
+        algorithm: Algorithm,
+        key_id: Option<&str>,
+    ) -> String {
+        if algorithm == Algorithm::RS256 {
+            return test_rsa_key().sign(claims, key_id);
+        }
+        let mut header = Header::new(algorithm);
+        header.kid = key_id.map(str::to_owned);
+        let key = match algorithm {
+            Algorithm::HS256 => EncodingKey::from_secret(test_rsa_key().modulus.as_bytes()),
+            Algorithm::EdDSA => {
+                EncodingKey::from_ed_der(signing_key().to_pkcs8_der().expect("PKCS#8").as_bytes())
+            }
+            other => panic!("unsupported test algorithm {other:?}"),
+        };
+        encode(&header, claims, &key).expect("Authentik token")
+    }
+
+    fn authentik_settings(jwks_url: &str, audience: &str) -> IdentityVerifierSettings {
+        IdentityVerifierSettings {
+            jwks_url: Url::parse(jwks_url).expect("JWKS URL"),
+            issuer: AUTHENTIK_ISSUER.into(),
+            actor: AUTHENTIK_ACTOR.into(),
+            audience: audience.into(),
+            request_timeout: Duration::from_secs(2),
+            cache_ttl: Duration::from_mins(1),
+        }
+    }
+
+    async fn authentik_verifier() -> (AuthentikVerifier, MockServer) {
+        let rsa = test_rsa_key();
+        let server = MockServer::start().await;
+        Mock::given(method("GET"))
+            .and(path("/jwks/"))
+            .respond_with(ResponseTemplate::new(200).set_body_json(serde_json::json!({
+                "keys": [
+                    {"kty": "RSA", "use": "sig", "alg": "RS256", "kid": AUTHENTIK_KEY_ID,
+                        "n": rsa.modulus, "e": rsa.exponent},
+                    {"kty": "OKP", "crv": "Ed25519", "kid": "okp-key",
+                        "x": URL_SAFE_NO_PAD.encode(signing_key().verifying_key().as_bytes())}
+                ]
+            })))
+            .expect(1)
+            .mount(&server)
+            .await;
+        let verifier = AuthentikVerifier::new(authentik_settings(
+            &format!("{}/jwks/", server.uri()),
+            AUTHENTIK_AUDIENCE,
+        ))
+        .expect("Authentik verifier");
+        (verifier, server)
+    }
+
+    #[test]
+    fn authentik_audience_must_be_exact_text() {
+        for audience in [
+            "",
+            " http://unifi-mcp:8000/mcp",
+            "http://unifi-mcp:8000/mcp\n",
+        ] {
+            assert!(matches!(
+                AuthentikVerifier::new(authentik_settings(
+                    "https://auth.example.test/jwks/",
+                    audience
+                )),
+                Err(AuthConfigError::InvalidIdentitySettings)
+            ));
+        }
+    }
+
+    #[tokio::test]
+    async fn authentik_token_is_verified_against_pinned_claims_and_cached_keys() {
+        let (verifier, server) = authentik_verifier().await;
+        for _ in 0..3 {
+            let principal = verifier
+                .verify(&authentik_token(&authentik_claims()))
+                .await
+                .expect("valid Authentik token");
+            assert_eq!(principal.subject, "authentik-subject");
+            assert!(principal.groups.is_empty());
+        }
+        let mut single_audience = authentik_claims();
+        single_audience["aud"] = AUTHENTIK_AUDIENCE.into();
+        assert!(
+            verifier
+                .verify(&authentik_token(&single_audience))
+                .await
+                .is_ok()
+        );
+        assert_eq!(server.received_requests().await.unwrap().len(), 1);
+
+        let now = unix_timestamp().expect("timestamp");
+        let mut invalid = Vec::new();
+        for (claim, value) in [
+            (
+                "iss",
+                serde_json::json!("https://auth.example.test/application/o/other/"),
+            ),
+            (
+                "iss",
+                serde_json::json!(AUTHENTIK_ISSUER.trim_end_matches('/')),
+            ),
+            (
+                "aud",
+                serde_json::json!("http://unifi-protect-mcp:8000/mcp"),
+            ),
+            ("aud", serde_json::json!(["unifi"])),
+            ("exp", serde_json::json!(now - 120)),
+            ("nbf", serde_json::json!(now + 120)),
+            ("sub", serde_json::json!("")),
+            ("act", serde_json::json!({"sub": "tyk"})),
+            (
+                "act",
+                serde_json::json!({"sub": "other", "act": {"sub": AUTHENTIK_ACTOR}}),
+            ),
+            ("act", serde_json::json!("tyk-exchange")),
+        ] {
+            let mut claims = authentik_claims();
+            claims[claim] = value;
+            invalid.push(authentik_token(&claims));
+        }
+        for missing in ["iss", "aud", "exp", "sub", "act"] {
+            let mut claims = authentik_claims();
+            claims.as_object_mut().expect("claims").remove(missing);
+            invalid.push(authentik_token(&claims));
+        }
+        invalid.push(authentik_token_with_header(
+            &authentik_claims(),
+            Algorithm::HS256,
+            Some(AUTHENTIK_KEY_ID),
+        ));
+        invalid.push(authentik_token_with_header(
+            &authentik_claims(),
+            Algorithm::EdDSA,
+            Some("okp-key"),
+        ));
+        invalid.push(authentik_token_with_header(
+            &authentik_claims(),
+            Algorithm::RS256,
+            None,
+        ));
+        invalid.push(authentik_token_with_header(
+            &authentik_claims(),
+            Algorithm::RS256,
+            Some("okp-key"),
+        ));
+        for (index, token) in invalid.iter().enumerate() {
+            let result = verifier.verify(token).await;
+            assert!(
+                matches!(result, Err(IdentityError::Invalid)),
+                "token {index} should be refused as invalid: {result:?}"
+            );
+        }
+        assert_eq!(server.received_requests().await.unwrap().len(), 1);
+    }
+
+    #[tokio::test]
+    async fn ingress_accepts_either_static_path_or_authentik_token_but_not_both() {
+        let (gateway_verifier, signing, _gateway_server) = verifier().await;
+        let (authentik, _authentik_server) = authentik_verifier().await;
+        let bearers = Arc::new(GatewayBearers::new(CURRENT_BEARER.into(), None).expect("bearers"));
+        let hosts = vec!["unifi-mcp:8000".into()];
+        let without_authentik = IngressAuth::new(
+            Arc::clone(&bearers),
+            gateway_verifier.clone(),
+            hosts.clone(),
+            Vec::new(),
+        );
+        let with_authentik = IngressAuth::new(bearers, gateway_verifier, hosts, Vec::new())
+            .with_authentik(Some(authentik));
+
+        let mut static_path = HeaderMap::new();
+        static_path.insert(header::HOST, HeaderValue::from_static("unifi-mcp:8000"));
+        static_path.insert(
+            header::AUTHORIZATION,
+            HeaderValue::from_str(&format!("Bearer {CURRENT_BEARER}")).expect("authorization"),
+        );
+        static_path.insert(
+            "x-mcp-identity",
+            HeaderValue::from_str(&token(&signing, &valid_claims())).expect("identity"),
+        );
+        for auth in [&without_authentik, &with_authentik] {
+            let principal = authenticate(auth, &static_path).await.expect("static path");
+            assert_eq!(principal.subject, "user:codex");
+            assert_eq!(principal.groups, ["unifi"]);
+            let mut missing_identity = static_path.clone();
+            missing_identity.remove("x-mcp-identity");
+            assert!(authenticate(auth, &missing_identity).await.is_err());
+        }
+
+        let mut exchanged = HeaderMap::new();
+        exchanged.insert(header::HOST, HeaderValue::from_static("unifi-mcp:8000"));
+        exchanged.insert(
+            header::AUTHORIZATION,
+            HeaderValue::from_str(&format!("Bearer {}", authentik_token(&authentik_claims())))
+                .expect("authorization"),
+        );
+        let principal = authenticate(&with_authentik, &exchanged)
+            .await
+            .expect("Authentik path");
+        assert_eq!(principal.subject, "authentik-subject");
+        assert!(principal.groups.is_empty());
+        assert!(authenticate(&without_authentik, &exchanged).await.is_err());
+
+        let mut both = exchanged.clone();
+        both.insert(
+            "x-mcp-identity",
+            HeaderValue::from_str(&token(&signing, &valid_claims())).expect("identity"),
+        );
+        assert!(authenticate(&with_authentik, &both).await.is_err());
+
+        let mut wrong_host = exchanged.clone();
+        wrong_host.insert(header::HOST, HeaderValue::from_static("other:8000"));
+        assert!(authenticate(&with_authentik, &wrong_host).await.is_err());
+
+        let mut unknown_bearer = exchanged;
+        unknown_bearer.insert(
+            header::AUTHORIZATION,
+            HeaderValue::from_static("Bearer fedcba9876543210fedcba9876543210"),
+        );
+        assert!(
+            authenticate(&with_authentik, &unknown_bearer)
+                .await
+                .is_err()
+        );
     }
 }

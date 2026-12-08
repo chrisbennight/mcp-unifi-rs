@@ -15,8 +15,8 @@ retains its existing SDK compatibility behavior.
 
 Stdio trusts the operating-system user who starts the process. Direct HTTP
 requires a dedicated bearer configured by that operator. Gateway mode checks
-its bearer and verified identity; gateway policy classifies tools and controls
-caller access. Tool responses contain the selected controller values.
+its bearer and verified identity, or, when configured, a verified Authentik
+token on its own; gateway policy classifies tools and controls caller access. Tool responses contain the selected controller values.
 
 | Setting | Default | Effect in stdio and direct HTTP |
 |---|---|---|
@@ -130,7 +130,9 @@ the controller. It does not prove that credentials or permissions work.
 ## Gateway
 
 `--transport gateway` requires the existing rotating gateway bearer and verified
-gateway identity JWT described in [configuration](configuration.md).
+gateway identity JWT described in [configuration](configuration.md), or, when
+[Authentik tokens](configuration.md#authentik-tokens-optional) are enabled, a
+verified Authentik access token as the only bearer.
 The gateway owns group authorization and rate limiting. Tool metadata marks
 actions and sensitive results so gateway policy can make those decisions.
 
@@ -140,7 +142,7 @@ actions and sensitive results so gateway policy can make those decisions.
 |---|---|
 | Missing controller configuration | Select Network or Protect and supply that surface's environment variables |
 | TLS failure on the first read | Configure a trusted CA or verify and pin the console certificate; see configuration |
-| HTTP 401 | Supply the dedicated direct bearer; gateway mode also requires its verified identity JWT |
+| HTTP 401 | Supply the dedicated direct bearer; gateway mode also requires its verified identity JWT, or a valid Authentik token without `X-MCP-Identity` when that path is enabled |
 | HTTP 403 | Check Host and Origin against the explicit allowlists |
 | HTTP 400 HeaderMismatch | Use a current client and matching method, name, and version headers/body metadata |
 | HTTP 405 on GET or DELETE | Use current Streamable HTTP POST requests, without legacy session setup |

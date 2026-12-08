@@ -26,6 +26,9 @@ pub struct Settings {
     pub max_body_bytes: usize,
     pub bearers: Arc<GatewayBearers>,
     pub identity: IdentityVerifierSettings,
+    /// Optional acceptance of Authentik tokens exchanged by Tyk; `None` keeps
+    /// only the static bearer and gateway identity path.
+    pub authentik: Option<IdentityVerifierSettings>,
     pub runtime: RuntimeSettings,
 }
 
@@ -202,6 +205,7 @@ impl Settings {
                 identity.validate()?;
                 identity
             },
+            authentik: authentik_settings(environment)?,
             runtime: match surface {
                 ToolSurface::Network => {
                     RuntimeSettings::Network(controller_from_environment(environment)?)
@@ -230,6 +234,85 @@ impl Settings {
             host: value_or(environment, "UNIFI_MCP_HOST", "0.0.0.0"),
             port: parse_number(environment, "UNIFI_MCP_PORT", 8000_u16, 1, u16::MAX)?,
         })
+    }
+}
+
+const AUTHENTIK_VARIABLES: [&str; 4] = [
+    "UNIFI_MCP_AUTHENTIK_ISSUER",
+    "UNIFI_MCP_AUTHENTIK_JWKS_URL",
+    "UNIFI_MCP_AUTHENTIK_AUDIENCE",
+    "UNIFI_MCP_AUTHENTIK_ACTOR",
+];
+
+/// Read the Authentik token settings, which must be all set or all unset so a
+/// half-configured deployment refuses to start instead of silently ignoring them.
+fn authentik_settings(
+    environment: &EnvironmentLookup<'_>,
+) -> Result<Option<IdentityVerifierSettings>, SettingsError> {
+    // Values are trust anchors, so they are read exactly as supplied: a padded
+    // value is refused rather than normalized, and an unreadable value is an
+    // error rather than an absent setting.
+    let mut values = Vec::with_capacity(AUTHENTIK_VARIABLES.len());
+    for variable in AUTHENTIK_VARIABLES {
+        values.push(match environment(variable) {
+            Ok(value) if value.is_empty() => None,
+            Ok(value) => Some(value),
+            Err(env::VarError::NotPresent) => None,
+            Err(env::VarError::NotUnicode(_)) => {
+                return Err(SettingsError::Invalid {
+                    variable,
+                    message: "value is not valid Unicode".into(),
+                });
+            }
+        });
+    }
+    let invalid = |variable, message: &str| SettingsError::Invalid {
+        variable,
+        message: message.into(),
+    };
+    match <[Option<String>; 4]>::try_from(values).expect("four Authentik settings") {
+        [None, None, None, None] => Ok(None),
+        [Some(issuer), Some(jwks_url), Some(audience), Some(actor)] => {
+            if issuer.trim() != issuer {
+                return Err(invalid(
+                    AUTHENTIK_VARIABLES[0],
+                    "must not have surrounding whitespace",
+                ));
+            }
+            if jwks_url.trim() != jwks_url {
+                return Err(invalid(
+                    AUTHENTIK_VARIABLES[1],
+                    "must not have surrounding whitespace",
+                ));
+            }
+            let jwks_url = parse_url(AUTHENTIK_VARIABLES[1], &jwks_url)?;
+            // This key set alone authorizes a bearer-only request, so it is
+            // fetched only over HTTPS, never plain HTTP on a private network.
+            if jwks_url.scheme() != "https" {
+                return Err(invalid(AUTHENTIK_VARIABLES[1], "must use HTTPS"));
+            }
+            let settings = IdentityVerifierSettings {
+                jwks_url,
+                issuer,
+                actor,
+                audience,
+                request_timeout: Duration::from_secs(3),
+                cache_ttl: Duration::from_mins(5),
+            };
+            settings.validate()?;
+            Ok(Some(settings))
+        }
+        values => {
+            let missing = AUTHENTIK_VARIABLES
+                .into_iter()
+                .zip(values)
+                .find_map(|(variable, value)| value.is_none().then_some(variable))
+                .unwrap_or(AUTHENTIK_VARIABLES[0]);
+            Err(invalid(
+                missing,
+                "set all four UNIFI_MCP_AUTHENTIK_* settings or none of them",
+            ))
+        }
     }
 }
 
@@ -649,6 +732,7 @@ pub(crate) mod test_support {
                 request_timeout: Duration::from_secs(1),
                 cache_ttl: Duration::from_mins(1),
             },
+            authentik: None,
             runtime: RuntimeSettings::Network(controller()),
         }
     }
@@ -704,6 +788,100 @@ mod tests {
             }
             complete_environment(variable)
         }
+    }
+
+    #[test]
+    fn authentik_settings_are_all_or_nothing() {
+        assert!(
+            Settings::from_environment(&complete_environment)
+                .expect("Authentik disabled")
+                .authentik
+                .is_none()
+        );
+        let complete = [
+            (
+                "UNIFI_MCP_AUTHENTIK_ISSUER",
+                "https://auth.example.test/application/o/tyk-upstream-unifi-protect/",
+            ),
+            (
+                "UNIFI_MCP_AUTHENTIK_JWKS_URL",
+                "https://auth.example.test/application/o/tyk-upstream-unifi-protect/jwks/",
+            ),
+            (
+                "UNIFI_MCP_AUTHENTIK_AUDIENCE",
+                "http://unifi-protect-mcp:8000/mcp",
+            ),
+            ("UNIFI_MCP_AUTHENTIK_ACTOR", "tyk-exchange"),
+            ("UNIFI_MCP_SURFACE", "protect"),
+            ("UNIFI_MCP_PROTECT_URL", "https://192.0.2.66"),
+            ("UNIFI_MCP_PROTECT_API_KEY", "protect-api-key"),
+        ];
+        let settings = Settings::from_environment(&environment_with(&complete))
+            .expect("complete Authentik settings");
+        let authentik = settings.authentik.expect("Authentik enabled");
+        assert_eq!(authentik.audience, "http://unifi-protect-mcp:8000/mcp");
+        assert_eq!(authentik.actor, "tyk-exchange");
+        assert_eq!(
+            authentik.issuer,
+            "https://auth.example.test/application/o/tyk-upstream-unifi-protect/"
+        );
+        // The gateway identity path keeps the surface audience.
+        assert_eq!(settings.identity.audience, "unifi-protect");
+
+        for (missing, _) in &complete[..4] {
+            let partial: Vec<_> = complete
+                .iter()
+                .map(|(name, value)| (*name, if name == missing { "" } else { *value }))
+                .collect();
+            assert!(matches!(
+                Settings::from_environment(&environment_with(&partial)),
+                Err(SettingsError::Invalid { variable, .. }) if variable == *missing
+            ));
+        }
+
+        // Trust anchors are not normalized, and the key set must use HTTPS.
+        for (name, value) in [
+            (
+                "UNIFI_MCP_AUTHENTIK_ISSUER",
+                " https://auth.example.test/application/o/tyk-upstream-unifi-protect/",
+            ),
+            (
+                "UNIFI_MCP_AUTHENTIK_AUDIENCE",
+                "http://unifi-protect-mcp:8000/mcp ",
+            ),
+            ("UNIFI_MCP_AUTHENTIK_ACTOR", " tyk-exchange"),
+            (
+                "UNIFI_MCP_AUTHENTIK_JWKS_URL",
+                "https://auth.example.test/application/o/tyk-upstream-unifi-protect/jwks/ ",
+            ),
+            (
+                "UNIFI_MCP_AUTHENTIK_JWKS_URL",
+                "http://authentik:9000/application/o/tyk-upstream-unifi-protect/jwks/",
+            ),
+        ] {
+            let changed: Vec<_> = complete
+                .iter()
+                .map(|(n, v)| (*n, if *n == name { value } else { *v }))
+                .collect();
+            assert!(
+                Settings::from_environment(&environment_with(&changed)).is_err(),
+                "{name}={value:?} must be refused"
+            );
+        }
+        let unreadable = |variable: &'static str| {
+            if variable == "UNIFI_MCP_AUTHENTIK_ISSUER" {
+                Err(env::VarError::NotUnicode(std::ffi::OsString::new()))
+            } else {
+                complete_environment(variable)
+            }
+        };
+        assert!(matches!(
+            Settings::from_environment(&unreadable),
+            Err(SettingsError::Invalid {
+                variable: "UNIFI_MCP_AUTHENTIK_ISSUER",
+                ..
+            })
+        ));
     }
 
     #[test]

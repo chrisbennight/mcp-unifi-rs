@@ -135,7 +135,9 @@ Add an entry there when overriding another setting from the tables above.
 
 These settings apply only to `--transport gateway`, which remains the default.
 Every gateway `/mcp` request requires both the rotating bearer and a verified
-identity JWT. Network membership alone grants no access.
+identity JWT, or, when [Authentik tokens](#authentik-tokens-optional) are
+enabled, a verified Authentik access token in place of both. Network
+membership alone grants no access.
 
 | Variable | Requirement | Meaning |
 | --- | --- | --- |
@@ -151,6 +153,33 @@ defaults are the selected service name (`unifi-mcp` or `unifi-protect-mcp`), tha
 name with port 8000, localhost, and 127.0.0.1. Override
 `UNIFI_MCP_ALLOWED_HOSTS` when the Host header differs. The Origin allowlist is
 empty by default in both HTTP modes.
+
+### Authentik tokens (optional)
+
+A gateway such as Tyk can exchange the caller's token at Authentik and send the
+resulting access token as the bearer, with no `X-MCP-Identity` header. Set all
+four variables to accept such tokens, or none of them to keep only the gateway
+bearer and identity JWT path. A partial set, a value with surrounding
+whitespace, or an unreadable value stops the server at startup. The
+same variables apply to both surfaces; each deployment sets its own values.
+
+| Variable | Requirement | Meaning |
+| --- | --- | --- |
+| `UNIFI_MCP_AUTHENTIK_ISSUER` | Optional | Exact `iss`, including any trailing slash |
+| `UNIFI_MCP_AUTHENTIK_JWKS_URL` | Optional | Authentik provider JWKS URL; HTTPS only, with no user information, query, or fragment |
+| `UNIFI_MCP_AUTHENTIK_AUDIENCE` | Optional | Value the token's `aud` must contain, normally this deployment's canonical MCP URL |
+| `UNIFI_MCP_AUTHENTIK_ACTOR` | Optional | Exact outermost `act.sub` |
+
+A bearer that exactly matches a configured gateway bearer always takes the
+existing path, including the surface audience check on `X-MCP-Identity`. Any
+other bearer is accepted only when it is an RS256 token signed by an RSA key
+from the Authentik JWKS, has the exact issuer, an audience containing the
+configured value, an unexpired `exp` (with thirty seconds of clock allowance;
+`nbf` is checked when present), a nonempty `sub`, and the configured outermost
+`act.sub`. A request that also sends `X-MCP-Identity` is refused. The verified
+`sub` becomes the caller, as the identity JWT's `sub` does on the existing
+path. The Authentik JWKS uses the same fetch timeout, cache, size, and refresh
+limits as the identity JWKS.
 
 Operators own deployment-specific gateway policy and secret-provider settings.
 This repository supplies the executable, examples, and the manifest scaffold
