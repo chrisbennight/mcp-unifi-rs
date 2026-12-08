@@ -580,6 +580,10 @@ async fn authenticate_authentik(
 }
 
 #[cfg(test)]
+#[path = "../tests/support/test_rsa.rs"]
+mod test_rsa;
+
+#[cfg(test)]
 mod tests {
     use std::{sync::Arc, time::Duration};
 
@@ -1169,25 +1173,7 @@ mod tests {
     const AUTHENTIK_ACTOR: &str = "tyk-exchange";
     const AUTHENTIK_KEY_ID: &str = "authentik-rsa";
 
-    struct TestRsaKey {
-        private_der: Vec<u8>,
-        modulus: String,
-        exponent: String,
-    }
-
-    fn test_rsa_key() -> TestRsaKey {
-        let fixture: serde_json::Value =
-            serde_json::from_str(include_str!("../testdata/authentik-test-rsa-key.json"))
-                .expect("RSA fixture");
-        let field = |name: &str| fixture[name].as_str().expect("fixture field").to_owned();
-        TestRsaKey {
-            private_der: base64::engine::general_purpose::STANDARD
-                .decode(field("private_key_pkcs1_der_base64"))
-                .expect("RSA DER"),
-            modulus: field("n"),
-            exponent: field("e"),
-        }
-    }
+    use super::test_rsa::test_rsa_key;
 
     fn authentik_claims() -> serde_json::Value {
         let now = unix_timestamp().expect("timestamp");
@@ -1210,10 +1196,12 @@ mod tests {
         algorithm: Algorithm,
         key_id: Option<&str>,
     ) -> String {
+        if algorithm == Algorithm::RS256 {
+            return test_rsa_key().sign(claims, key_id);
+        }
         let mut header = Header::new(algorithm);
         header.kid = key_id.map(str::to_owned);
         let key = match algorithm {
-            Algorithm::RS256 => EncodingKey::from_rsa_der(&test_rsa_key().private_der),
             Algorithm::HS256 => EncodingKey::from_secret(test_rsa_key().modulus.as_bytes()),
             Algorithm::EdDSA => {
                 EncodingKey::from_ed_der(signing_key().to_pkcs8_der().expect("PKCS#8").as_bytes())

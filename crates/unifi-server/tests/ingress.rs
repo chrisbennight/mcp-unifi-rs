@@ -368,34 +368,23 @@ async fn verified_identities_reach_dispatch_without_a_local_group_gate() {
     }
 }
 
+#[path = "support/test_rsa.rs"]
+mod test_rsa;
+
 fn authentik_token(claims: &serde_json::Value) -> String {
-    let fixture: serde_json::Value =
-        serde_json::from_str(include_str!("../testdata/authentik-test-rsa-key.json"))
-            .expect("RSA fixture");
-    let der = base64::engine::general_purpose::STANDARD
-        .decode(
-            fixture["private_key_pkcs1_der_base64"]
-                .as_str()
-                .expect("key"),
-        )
-        .expect("RSA DER");
-    let mut header = Header::new(Algorithm::RS256);
-    header.kid = Some("authentik-rsa".into());
-    encode(&header, claims, &EncodingKey::from_rsa_der(&der)).expect("Authentik token")
+    test_rsa::test_rsa_key().sign(claims, Some("authentik-rsa"))
 }
 
 #[tokio::test]
 async fn router_accepts_an_authentik_token_only_without_a_gateway_identity() {
     let signing = signing_key();
     let jwks = jwks_server(&signing).await;
-    let fixture: serde_json::Value =
-        serde_json::from_str(include_str!("../testdata/authentik-test-rsa-key.json"))
-            .expect("RSA fixture");
+    let rsa = test_rsa::test_rsa_key();
     Mock::given(method("GET"))
         .and(path("/authentik/jwks/"))
         .respond_with(ResponseTemplate::new(200).set_body_json(serde_json::json!({
             "keys": [{"kty": "RSA", "alg": "RS256", "kid": "authentik-rsa",
-                "n": fixture["n"], "e": fixture["e"]}]
+                "n": rsa.modulus, "e": rsa.exponent}]
         })))
         .mount(&jwks)
         .await;
