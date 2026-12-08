@@ -279,6 +279,12 @@ fn authentik_settings(
                     "must not have surrounding whitespace",
                 ));
             }
+            if jwks_url.trim() != jwks_url {
+                return Err(invalid(
+                    AUTHENTIK_VARIABLES[1],
+                    "must not have surrounding whitespace",
+                ));
+            }
             let jwks_url = parse_url(AUTHENTIK_VARIABLES[1], &jwks_url)?;
             // This key set alone authorizes a bearer-only request, so it is
             // fetched only over HTTPS, never plain HTTP on a private network.
@@ -844,6 +850,10 @@ mod tests {
                 "http://unifi-protect-mcp:8000/mcp ",
             ),
             ("UNIFI_MCP_AUTHENTIK_ACTOR", " tyk-exchange"),
+            (
+                "UNIFI_MCP_AUTHENTIK_JWKS_URL",
+                "https://auth.example.test/application/o/tyk-upstream-unifi-protect/jwks/ ",
+            ),
             (
                 "UNIFI_MCP_AUTHENTIK_JWKS_URL",
                 "http://authentik:9000/application/o/tyk-upstream-unifi-protect/jwks/",

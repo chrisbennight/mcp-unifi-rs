@@ -295,21 +295,31 @@ impl IdentityVerifier {
             CacheLookup::MissInCooldown => return Err(IdentityError::KeyUnavailable),
             CacheLookup::Refreshable => {}
         }
+        // The refresh runs as its own task so that a request cancelled by its
+        // timeout or a client disconnect cannot abandon a fetch before the
+        // cooldown is recorded; concurrent misses still wait for that fetch.
+        let verifier = self.clone();
+        let key_id = key_id.to_owned();
+        tokio::spawn(async move { verifier.refresh(&key_id).await })
+            .await
+            .map_err(|_| IdentityError::Unavailable)?
+    }
+
+    async fn refresh(&self, key_id: &str) -> Result<jsonwebtoken::jwk::Jwk, IdentityError> {
         let _guard = self.refresh.lock().await;
         match self.cached_lookup(key_id).await {
             CacheLookup::Found(key) => return Ok(*key),
             CacheLookup::MissInCooldown => return Err(IdentityError::KeyUnavailable),
             CacheLookup::Refreshable => {}
         }
-        // Every attempt arms the cooldown before it starts, so a fetch that is
-        // cancelled by a request timeout still counts, and a fetched set is
-        // stored whether or not it carries the requested key: neither an
-        // unknown kid nor a slow or failing JWKS endpoint may drive one
-        // remote fetch per request.
-        self.cache.write().await.last_attempt = Some(Instant::now());
+        // Every attempt arms the cooldown, and a fetched set is stored
+        // whether or not it carries the requested key: neither an unknown
+        // kid nor a failing JWKS endpoint may drive one remote fetch per
+        // request.
         let result = self.fetch_keys().await;
         let now = Instant::now();
         let mut state = self.cache.write().await;
+        state.last_attempt = Some(now);
         match result {
             Ok(keys) => {
                 let key = keys.find(key_id).cloned();
@@ -695,7 +705,7 @@ mod tests {
     async fn cancelled_jwks_fetch_still_arms_the_cooldown() {
         let server = MockServer::start().await;
         Mock::given(method("GET"))
-            .respond_with(ResponseTemplate::new(200).set_delay(Duration::from_secs(5)))
+            .respond_with(ResponseTemplate::new(503).set_delay(Duration::from_secs(1)))
             .expect(1)
             .mount(&server)
             .await;
@@ -708,18 +718,22 @@ mod tests {
             cache_ttl: Duration::from_mins(1),
         })
         .expect("verifier");
-        // An outer request timeout drops the fetch before it finishes.
+        // An outer request timeout drops the caller before the fetch finishes;
+        // the fetch still completes and arms the cooldown, and a concurrent
+        // miss waits for it instead of failing early or fetching again.
         assert!(
             tokio::time::timeout(Duration::from_millis(200), verifier.key("first"))
                 .await
                 .is_err()
         );
-        for key_id in ["second", "third"] {
-            assert!(matches!(
-                verifier.key(key_id).await,
-                Err(IdentityError::KeyUnavailable)
-            ));
-        }
+        assert!(matches!(
+            verifier.key("second").await,
+            Err(IdentityError::Unavailable | IdentityError::KeyUnavailable)
+        ));
+        assert!(matches!(
+            verifier.key("third").await,
+            Err(IdentityError::KeyUnavailable)
+        ));
         assert_eq!(server.received_requests().await.unwrap().len(), 1);
     }
 

@@ -367,3 +367,86 @@ async fn verified_identities_reach_dispatch_without_a_local_group_gate() {
         );
     }
 }
+
+fn authentik_token(claims: &serde_json::Value) -> String {
+    let fixture: serde_json::Value =
+        serde_json::from_str(include_str!("../testdata/authentik-test-rsa-key.json"))
+            .expect("RSA fixture");
+    let der = base64::engine::general_purpose::STANDARD
+        .decode(
+            fixture["private_key_pkcs1_der_base64"]
+                .as_str()
+                .expect("key"),
+        )
+        .expect("RSA DER");
+    let mut header = Header::new(Algorithm::RS256);
+    header.kid = Some("authentik-rsa".into());
+    encode(&header, claims, &EncodingKey::from_rsa_der(&der)).expect("Authentik token")
+}
+
+#[tokio::test]
+async fn router_accepts_an_authentik_token_only_without_a_gateway_identity() {
+    let signing = signing_key();
+    let jwks = jwks_server(&signing).await;
+    let fixture: serde_json::Value =
+        serde_json::from_str(include_str!("../testdata/authentik-test-rsa-key.json"))
+            .expect("RSA fixture");
+    Mock::given(method("GET"))
+        .and(path("/authentik/jwks/"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(serde_json::json!({
+            "keys": [{"kty": "RSA", "alg": "RS256", "kid": "authentik-rsa",
+                "n": fixture["n"], "e": fixture["e"]}]
+        })))
+        .mount(&jwks)
+        .await;
+    let mut configured = settings(&jwks);
+    configured.authentik = Some(IdentityVerifierSettings {
+        jwks_url: Url::parse(&format!("{}/authentik/jwks/", jwks.uri())).expect("JWKS URL"),
+        issuer: "https://auth.example.test/application/o/tyk-upstream-unifi/".into(),
+        actor: "tyk-exchange".into(),
+        audience: "http://unifi-mcp:8000/mcp".into(),
+        request_timeout: Duration::from_secs(2),
+        cache_ttl: Duration::from_mins(1),
+    });
+    let cancellation = CancellationToken::new();
+    let router = build_router(&configured, handler(), &cancellation).expect("router");
+    let now = i64::try_from(
+        SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .expect("timestamp")
+            .as_secs(),
+    )
+    .expect("timestamp range");
+    let token = authentik_token(&serde_json::json!({
+        "iss": "https://auth.example.test/application/o/tyk-upstream-unifi/",
+        "aud": "http://unifi-mcp:8000/mcp",
+        "sub": "authentik-subject",
+        "iat": now,
+        "exp": now + 240,
+        "act": {"sub": "tyk-exchange"}
+    }));
+    let bearer = (header::AUTHORIZATION, format!("Bearer {token}"));
+
+    let response = router
+        .clone()
+        .oneshot(mcp_request(
+            tools_list_body(),
+            std::slice::from_ref(&bearer),
+        ))
+        .await
+        .expect("response");
+    assert_eq!(response.status(), StatusCode::OK);
+
+    let both = [
+        bearer,
+        (
+            header::HeaderName::from_static("x-mcp-identity"),
+            identity_token(&signing),
+        ),
+    ];
+    let response = router
+        .oneshot(mcp_request(tools_list_body(), &both))
+        .await
+        .expect("response");
+    assert_eq!(response.status(), StatusCode::UNAUTHORIZED);
+}
