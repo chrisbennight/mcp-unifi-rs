@@ -391,8 +391,8 @@ impl Default for AuthentikRefresh {
             interval: Duration::from_mins(5),
             early_refresh_spacing: JWKS_REFRESH_COOLDOWN,
             first_retry: Duration::from_secs(1),
-            // One missed refresh is tolerated; after that the path refuses.
-            max_key_age: Duration::from_mins(10),
+            // Two missed refreshes are tolerated; after that the path refuses.
+            max_key_age: Duration::from_mins(15),
         }
     }
 }
@@ -536,6 +536,7 @@ async fn refresh_authentik_keys(
     cancellation: tokio_util::sync::CancellationToken,
 ) {
     let mut retry = refresh.first_retry;
+    let mut loaded = false;
     loop {
         let attempted_at = tokio::time::Instant::now();
         early_refresh
@@ -553,10 +554,15 @@ async fn refresh_authentik_keys(
             .store(false, std::sync::atomic::Ordering::Release);
         let wait = if let Ok(set) = result {
             keys.send_replace(Some((Arc::new(set), tokio::time::Instant::now())));
+            if !loaded {
+                tracing::info!("Authentik key set loaded");
+            }
+            loaded = true;
             retry = refresh.first_retry;
             refresh.interval
         } else {
             tracing::warn!("Authentik key set is unavailable; retrying in the background");
+            loaded = false;
             let wait = retry;
             retry = retry.saturating_mul(2).min(refresh.interval);
             wait
@@ -569,10 +575,12 @@ async fn refresh_authentik_keys(
                 () = tokio::time::sleep_until(scheduled) => break,
                 () = early_refresh.notify.notified() => {
                     // A wake-up stored before the last fetch finished is
-                    // stale: that fetch already answered it.
-                    if !early_refresh
-                        .requested
-                        .load(std::sync::atomic::Ordering::Acquire)
+                    // stale: that fetch already answered it. While fetches
+                    // fail, the backoff retry alone decides the next attempt.
+                    if !loaded
+                        || !early_refresh
+                            .requested
+                            .load(std::sync::atomic::Ordering::Acquire)
                     {
                         continue;
                     }
@@ -1549,6 +1557,37 @@ mod tests {
             verifier.verify(&authentik_token(&authentik_claims())),
             Err(IdentityError::KeyUnavailable)
         ));
+    }
+
+    #[tokio::test]
+    async fn misses_do_not_shorten_the_backoff_while_fetches_fail() {
+        let server = MockServer::start().await;
+        Mock::given(method("GET"))
+            .respond_with(ResponseTemplate::new(503))
+            .mount(&server)
+            .await;
+        let verifier = AuthentikVerifier::start_with_refresh(
+            authentik_settings(&format!("{}/jwks/", server.uri()), AUTHENTIK_AUDIENCE),
+            AuthentikRefresh {
+                interval: Duration::from_hours(1),
+                early_refresh_spacing: Duration::from_millis(50),
+                first_retry: Duration::from_millis(600),
+                max_key_age: Duration::from_hours(1),
+            },
+            CancellationToken::new(),
+        )
+        .expect("Authentik verifier");
+        wait_for_fetches(&server, 1).await;
+        for _ in 0..5 {
+            assert!(
+                verifier
+                    .verify(&authentik_token(&authentik_claims()))
+                    .is_err()
+            );
+        }
+        tokio::time::sleep(Duration::from_millis(300)).await;
+        assert_eq!(fetch_count(&server).await, 1);
+        wait_for_fetches(&server, 2).await;
     }
 
     #[tokio::test]

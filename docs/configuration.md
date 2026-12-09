@@ -167,7 +167,7 @@ same variables apply to both surfaces; each deployment sets its own values.
 | --- | --- | --- |
 | `UNIFI_MCP_AUTHENTIK_ISSUER` | Optional | Exact `iss`, including any trailing slash |
 | `UNIFI_MCP_AUTHENTIK_JWKS_URL` | Optional | Authentik provider JWKS URL; HTTPS only, with no user information, query, or fragment |
-| `UNIFI_MCP_AUTHENTIK_AUDIENCE` | Optional | Value the token's `aud` must contain, normally this deployment's canonical MCP URL |
+| `UNIFI_MCP_AUTHENTIK_AUDIENCE` | Optional | Value the token's `aud` must contain: the Authentik provider's client ID, which the intended setup sets to this deployment's canonical MCP URL |
 | `UNIFI_MCP_AUTHENTIK_ACTOR` | Optional | Exact outermost `act.sub` |
 
 A bearer that exactly matches a configured gateway bearer always takes the
@@ -178,7 +178,9 @@ configured value, an unexpired `exp` (with thirty seconds of clock allowance;
 `nbf` is checked when present), a nonempty `sub`, and the configured outermost
 `act.sub`. A request that also sends `X-MCP-Identity` is refused. The verified
 `sub` becomes the caller, as the identity JWT's `sub` does on the existing
-path.
+path. Enable these settings only when Authentik's `sub` for a user is the same
+value the gateway identity JWT carries for that user, as it is when both come
+from one Authentik with the same subject mode.
 
 Requests never fetch Authentik keys. When the four settings are present, a
 background task loads the Authentik JWKS at startup and refreshes it every five
@@ -186,11 +188,12 @@ minutes, using the same three-second timeout and 64 KiB limit as the identity
 JWKS. If a fetch fails, the server keeps running with the last key set it has
 (none before the first success), retries with delays doubling from one second
 up to five minutes, and the static bearer path is unaffected. A key set more
-than ten minutes old is no longer trusted, so if fetches keep failing for ten
-minutes after the last success, the Authentik path refuses tokens until a fetch
+than fifteen minutes old is no longer trusted, so if fetches keep failing for
+fifteen minutes after the last success, the Authentik path refuses tokens until a fetch
 succeeds. A token that
 names an unknown key is refused and asks for one early refresh; early refreshes
-start at least thirty seconds after the previous fetch attempt.
+start at least thirty seconds after the previous fetch attempt, and while
+fetches are failing only the retry schedule starts a fetch.
 
 Operators own deployment-specific gateway policy and secret-provider settings.
 This repository supplies the executable, examples, and the manifest scaffold
