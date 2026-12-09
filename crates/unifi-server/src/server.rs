@@ -122,7 +122,7 @@ pub fn build_router(
     let authentik = settings
         .authentik
         .clone()
-        .map(AuthentikVerifier::new)
+        .map(|settings| AuthentikVerifier::start(settings, cancellation.child_token()))
         .transpose()?;
     let auth = IngressAuth::new(
         Arc::clone(&settings.bearers),
