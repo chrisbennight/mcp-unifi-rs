@@ -1365,14 +1365,18 @@ mod tests {
         server.received_requests().await.unwrap_or_default().len()
     }
 
-    async fn wait_for_fetches(server: &MockServer, count: usize) {
+    async fn wait_for_fetch_count(server: &MockServer, count: usize) {
         tokio::time::timeout(Duration::from_secs(5), async {
             while fetch_count(server).await < count {
-                tokio::time::sleep(Duration::from_millis(10)).await;
+                tokio::time::sleep(Duration::from_millis(5)).await;
             }
         })
         .await
         .expect("expected key fetches");
+    }
+
+    async fn wait_for_fetches(server: &MockServer, count: usize) {
+        wait_for_fetch_count(server, count).await;
         // Let the refresh task publish what it fetched.
         tokio::time::sleep(Duration::from_millis(50)).await;
     }
@@ -1442,9 +1446,11 @@ mod tests {
             verifier.verify(&authentik_token(&authentik_claims())),
             Err(IdentityError::KeyUnavailable)
         ));
-        wait_for_fetches(&server, 3).await;
-        // Two failed fetches wait 50 ms and then a doubled 100 ms.
+        wait_for_fetch_count(&server, 3).await;
+        // Two failed fetches wait 50 ms and then a doubled 100 ms; constant
+        // 50 ms delays would reach the third fetch after about 100 ms.
         assert!(started.elapsed() >= Duration::from_millis(150));
+        tokio::time::sleep(Duration::from_millis(50)).await;
         assert!(
             verifier
                 .verify(&authentik_token(&authentik_claims()))
@@ -1515,7 +1521,7 @@ mod tests {
             CancellationToken::new(),
         )
         .expect("Authentik verifier");
-        wait_for_fetches(&server, 3).await;
+        wait_for_fetch_count(&server, 3).await;
         // The second and third fetches each wait one full interval.
         assert!(started.elapsed() >= Duration::from_millis(400));
     }
