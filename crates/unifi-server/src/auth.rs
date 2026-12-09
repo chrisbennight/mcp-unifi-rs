@@ -380,6 +380,9 @@ struct AuthentikRefresh {
     early_refresh_spacing: Duration,
     /// First retry delay after a failed fetch; it doubles up to `interval`.
     first_retry: Duration,
+    /// Age after which a fetched key set is no longer trusted, so a key that
+    /// Authentik has removed stops working even while refreshes are failing.
+    max_key_age: Duration,
 }
 
 impl Default for AuthentikRefresh {
@@ -388,6 +391,8 @@ impl Default for AuthentikRefresh {
             interval: Duration::from_mins(5),
             early_refresh_spacing: JWKS_REFRESH_COOLDOWN,
             first_retry: Duration::from_secs(1),
+            // One missed refresh is tolerated; after that the path refuses.
+            max_key_age: Duration::from_mins(10),
         }
     }
 }
@@ -411,18 +416,23 @@ impl EarlyRefresh {
     }
 }
 
+/// A fetched key set and when it was fetched.
+type FetchedKeys = Option<(Arc<JwkSet>, tokio::time::Instant)>;
+
 /// Verifies Authentik access tokens exchanged by Tyk for this server.
 ///
 /// Requests never fetch keys. A background task loads the Authentik key set at
 /// startup, retries with backoff while it is unavailable, refreshes it on a
 /// fixed interval, and performs at most one early refresh per spacing period
-/// when a token names an unknown key. Verification uses only the cached set and
-/// accepts only RS256 signatures from RSA keys.
+/// when a token names an unknown key. Verification uses only the cached set,
+/// stops trusting it once it is older than the maximum key age, and accepts
+/// only RS256 signatures from RSA keys.
 #[derive(Clone)]
 pub struct AuthentikVerifier {
     settings: Arc<IdentityVerifierSettings>,
-    keys: tokio::sync::watch::Receiver<Option<Arc<JwkSet>>>,
+    keys: tokio::sync::watch::Receiver<FetchedKeys>,
     early_refresh: Arc<EarlyRefresh>,
+    max_key_age: Duration,
 }
 
 impl AuthentikVerifier {
@@ -463,6 +473,7 @@ impl AuthentikVerifier {
             settings: Arc::new(settings),
             keys,
             early_refresh,
+            max_key_age: refresh.max_key_age,
         })
     }
 
@@ -470,7 +481,8 @@ impl AuthentikVerifier {
         self.keys
             .borrow()
             .as_ref()
-            .and_then(|keys| keys.find(key_id))
+            .filter(|(_, fetched_at)| fetched_at.elapsed() <= self.max_key_age)
+            .and_then(|(keys, _)| keys.find(key_id))
             .cloned()
     }
 
@@ -518,7 +530,7 @@ impl AuthentikVerifier {
 /// and retries with doubling delays; it never affects the static bearer path.
 async fn refresh_authentik_keys(
     fetcher: IdentityVerifier,
-    keys: tokio::sync::watch::Sender<Option<Arc<JwkSet>>>,
+    keys: tokio::sync::watch::Sender<FetchedKeys>,
     early_refresh: Arc<EarlyRefresh>,
     refresh: AuthentikRefresh,
     cancellation: tokio_util::sync::CancellationToken,
@@ -534,8 +546,13 @@ async fn refresh_authentik_keys(
             () = keys.closed() => return,
             result = fetcher.fetch_keys() => result,
         };
+        // Misses recorded before or during this fetch are answered by it; a
+        // key that is still missing is requested again by its next request.
+        early_refresh
+            .requested
+            .store(false, std::sync::atomic::Ordering::Release);
         let wait = if let Ok(set) = result {
-            keys.send_replace(Some(Arc::new(set)));
+            keys.send_replace(Some((Arc::new(set), tokio::time::Instant::now())));
             retry = refresh.first_retry;
             refresh.interval
         } else {
@@ -545,17 +562,27 @@ async fn refresh_authentik_keys(
             wait
         };
         let scheduled = tokio::time::Instant::now() + wait;
-        tokio::select! {
-            () = cancellation.cancelled() => return,
-            () = keys.closed() => return,
-            () = tokio::time::sleep_until(scheduled) => {}
-            () = early_refresh.notify.notified() => {
-                // An early refresh never delays a sooner scheduled retry.
-                let early = (attempted_at + refresh.early_refresh_spacing).min(scheduled);
-                tokio::select! {
-                    () = cancellation.cancelled() => return,
-                    () = keys.closed() => return,
-                    () = tokio::time::sleep_until(early) => {}
+        loop {
+            tokio::select! {
+                () = cancellation.cancelled() => return,
+                () = keys.closed() => return,
+                () = tokio::time::sleep_until(scheduled) => break,
+                () = early_refresh.notify.notified() => {
+                    // A wake-up stored before the last fetch finished is
+                    // stale: that fetch already answered it.
+                    if !early_refresh
+                        .requested
+                        .load(std::sync::atomic::Ordering::Acquire)
+                    {
+                        continue;
+                    }
+                    // An early refresh never delays a sooner scheduled retry.
+                    let early = (attempted_at + refresh.early_refresh_spacing).min(scheduled);
+                    tokio::select! {
+                        () = cancellation.cancelled() => return,
+                        () = keys.closed() => return,
+                        () = tokio::time::sleep_until(early) => break,
+                    }
                 }
             }
         }
@@ -1322,6 +1349,7 @@ mod tests {
             interval,
             early_refresh_spacing: Duration::from_millis(300),
             first_retry: Duration::from_millis(50),
+            max_key_age: Duration::from_hours(1),
         }
     }
 
@@ -1395,6 +1423,7 @@ mod tests {
             .mount(&server)
             .await;
         let cancellation = CancellationToken::new();
+        let started = tokio::time::Instant::now();
         let verifier = AuthentikVerifier::start_with_refresh(
             authentik_settings(&format!("{}/jwks/", server.uri()), AUTHENTIK_AUDIENCE),
             quick_refresh(Duration::from_hours(1)),
@@ -1406,6 +1435,8 @@ mod tests {
             Err(IdentityError::KeyUnavailable)
         ));
         wait_for_fetches(&server, 3).await;
+        // Two failed fetches wait 50 ms and then a doubled 100 ms.
+        assert!(started.elapsed() >= Duration::from_millis(150));
         assert!(
             verifier
                 .verify(&authentik_token(&authentik_claims()))
@@ -1469,6 +1500,7 @@ mod tests {
             )
             .mount(&server)
             .await;
+        let started = tokio::time::Instant::now();
         let _verifier = AuthentikVerifier::start_with_refresh(
             authentik_settings(&format!("{}/jwks/", server.uri()), AUTHENTIK_AUDIENCE),
             quick_refresh(Duration::from_millis(200)),
@@ -1476,6 +1508,82 @@ mod tests {
         )
         .expect("Authentik verifier");
         wait_for_fetches(&server, 3).await;
+        // The second and third fetches each wait one full interval.
+        assert!(started.elapsed() >= Duration::from_millis(400));
+    }
+
+    #[tokio::test]
+    async fn authentik_keys_expire_when_refreshes_keep_failing() {
+        let server = MockServer::start().await;
+        Mock::given(method("GET"))
+            .respond_with(
+                ResponseTemplate::new(200).set_body_json(authentik_jwks(AUTHENTIK_KEY_ID)),
+            )
+            .up_to_n_times(1)
+            .with_priority(1)
+            .mount(&server)
+            .await;
+        Mock::given(method("GET"))
+            .respond_with(ResponseTemplate::new(503))
+            .mount(&server)
+            .await;
+        let verifier = AuthentikVerifier::start_with_refresh(
+            authentik_settings(&format!("{}/jwks/", server.uri()), AUTHENTIK_AUDIENCE),
+            AuthentikRefresh {
+                interval: Duration::from_millis(200),
+                early_refresh_spacing: Duration::from_millis(300),
+                first_retry: Duration::from_millis(50),
+                max_key_age: Duration::from_millis(400),
+            },
+            CancellationToken::new(),
+        )
+        .expect("Authentik verifier");
+        wait_for_fetches(&server, 1).await;
+        assert!(
+            verifier
+                .verify(&authentik_token(&authentik_claims()))
+                .is_ok()
+        );
+        tokio::time::sleep(Duration::from_millis(500)).await;
+        assert!(matches!(
+            verifier.verify(&authentik_token(&authentik_claims())),
+            Err(IdentityError::KeyUnavailable)
+        ));
+    }
+
+    #[tokio::test]
+    async fn a_miss_answered_by_the_next_fetch_does_not_cause_another() {
+        let server = MockServer::start().await;
+        Mock::given(method("GET"))
+            .respond_with(
+                ResponseTemplate::new(200)
+                    .set_body_json(authentik_jwks(AUTHENTIK_KEY_ID))
+                    .set_delay(Duration::from_millis(200)),
+            )
+            .mount(&server)
+            .await;
+        let verifier = AuthentikVerifier::start_with_refresh(
+            authentik_settings(&format!("{}/jwks/", server.uri()), AUTHENTIK_AUDIENCE),
+            quick_refresh(Duration::from_hours(1)),
+            CancellationToken::new(),
+        )
+        .expect("Authentik verifier");
+        // A miss while the startup fetch is still running is answered by it.
+        tokio::time::sleep(Duration::from_millis(50)).await;
+        assert!(
+            verifier
+                .verify(&authentik_token(&authentik_claims()))
+                .is_err()
+        );
+        wait_for_fetches(&server, 1).await;
+        tokio::time::sleep(Duration::from_millis(250)).await;
+        assert!(
+            verifier
+                .verify(&authentik_token(&authentik_claims()))
+                .is_ok()
+        );
+        tokio::time::sleep(Duration::from_millis(400)).await;
+        assert_eq!(fetch_count(&server).await, 1);
     }
 
     #[tokio::test]

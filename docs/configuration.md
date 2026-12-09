@@ -185,7 +185,10 @@ background task loads the Authentik JWKS at startup and refreshes it every five
 minutes, using the same three-second timeout and 64 KiB limit as the identity
 JWKS. If a fetch fails, the server keeps running with the last key set it has
 (none before the first success), retries with delays doubling from one second
-up to five minutes, and the static bearer path is unaffected. A token that
+up to five minutes, and the static bearer path is unaffected. A key set more
+than ten minutes old is no longer trusted, so if fetches keep failing for ten
+minutes after the last success, the Authentik path refuses tokens until a fetch
+succeeds. A token that
 names an unknown key is refused and asks for one early refresh; early refreshes
 start at least thirty seconds after the previous fetch attempt.
 
