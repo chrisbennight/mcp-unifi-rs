@@ -416,15 +416,27 @@ async fn router_accepts_an_authentik_token_only_without_a_gateway_identity() {
     }));
     let bearer = (header::AUTHORIZATION, format!("Bearer {token}"));
 
-    let response = router
-        .clone()
-        .oneshot(mcp_request(
-            tools_list_body(),
-            std::slice::from_ref(&bearer),
-        ))
-        .await
-        .expect("response");
-    assert_eq!(response.status(), StatusCode::OK);
+    // Keys load in the background at startup; requests never fetch them, so
+    // the first requests may be refused until the load completes.
+    let status = tokio::time::timeout(Duration::from_secs(5), async {
+        loop {
+            let response = router
+                .clone()
+                .oneshot(mcp_request(
+                    tools_list_body(),
+                    std::slice::from_ref(&bearer),
+                ))
+                .await
+                .expect("response");
+            if response.status() != StatusCode::UNAUTHORIZED {
+                return response.status();
+            }
+            tokio::time::sleep(Duration::from_millis(20)).await;
+        }
+    })
+    .await
+    .expect("Authentik keys load in the background");
+    assert_eq!(status, StatusCode::OK);
 
     let both = [
         bearer,

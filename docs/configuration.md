@@ -178,8 +178,16 @@ configured value, an unexpired `exp` (with thirty seconds of clock allowance;
 `nbf` is checked when present), a nonempty `sub`, and the configured outermost
 `act.sub`. A request that also sends `X-MCP-Identity` is refused. The verified
 `sub` becomes the caller, as the identity JWT's `sub` does on the existing
-path. The Authentik JWKS uses the same fetch timeout, cache, size, and refresh
-limits as the identity JWKS.
+path.
+
+Requests never fetch Authentik keys. When the four settings are present, a
+background task loads the Authentik JWKS at startup and refreshes it every five
+minutes, using the same three-second timeout and 64 KiB limit as the identity
+JWKS. If a fetch fails, the server keeps running with the last key set it has
+(none before the first success), retries with delays doubling from one second
+up to five minutes, and the static bearer path is unaffected. A token that
+names an unknown key is refused and asks for one early refresh; early refreshes
+start at least thirty seconds after the previous fetch attempt.
 
 Operators own deployment-specific gateway policy and secret-provider settings.
 This repository supplies the executable, examples, and the manifest scaffold
