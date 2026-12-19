@@ -146,8 +146,12 @@ membership alone grants no access.
 | `UNIFI_MCP_IDENTITY_JWKS_URL` | Required | Signing-key endpoint; HTTPS or permitted local/private HTTP |
 | `UNIFI_MCP_IDENTITY_ISSUER` | Required | Exact trusted issuer |
 | `UNIFI_MCP_IDENTITY_ACTOR` | Required | Exact expected actor; whitespace is significant |
+| `UNIFI_MCP_IDENTITY_AUDIENCE` | Optional | Exact expected JWT audience; absent or empty means the surface name; whitespace is significant |
 
-The selected surface determines the JWT audience: `unifi` or `unifi-protect`.
+The selected surface determines the default JWT audience: `unifi` or
+`unifi-protect`. The gateway sets the audience to the name of the server entry
+it dials, so a second deployment of the same surface, registered under another
+name such as `unifi_parents`, sets `UNIFI_MCP_IDENTITY_AUDIENCE` to that name.
 Signing keys are fetched lazily with a bounded timeout and cache. Gateway Host
 defaults are the selected service name (`unifi-mcp` or `unifi-protect-mcp`), that
 name with port 8000, localhost, and 127.0.0.1. Override
@@ -171,7 +175,8 @@ same variables apply to both surfaces; each deployment sets its own values.
 | `UNIFI_MCP_AUTHENTIK_ACTOR` | Optional | Exact outermost `act.sub` |
 
 A bearer that exactly matches a configured gateway bearer always takes the
-existing path, including the surface audience check on `X-MCP-Identity`. Any
+existing path, including the identity audience check on `X-MCP-Identity`
+(the surface name unless `UNIFI_MCP_IDENTITY_AUDIENCE` overrides it). Any
 other bearer is accepted only when it is an RS256 token signed by an RSA key
 from the Authentik JWKS, has the exact issuer, an audience containing the
 configured value, an unexpired `exp` (with thirty seconds of clock allowance;
