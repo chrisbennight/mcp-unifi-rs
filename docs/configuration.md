@@ -146,8 +146,12 @@ membership alone grants no access.
 | `UNIFI_MCP_IDENTITY_JWKS_URL` | Required | Signing-key endpoint; HTTPS or permitted local/private HTTP |
 | `UNIFI_MCP_IDENTITY_ISSUER` | Required | Exact trusted issuer |
 | `UNIFI_MCP_IDENTITY_ACTOR` | Required | Exact expected actor; whitespace is significant |
+| `UNIFI_MCP_IDENTITY_AUDIENCE` | Optional | Expected JWT audience; defaults to the surface name |
 
-The selected surface determines the JWT audience: `unifi` or `unifi-protect`.
+The selected surface determines the default JWT audience: `unifi` or
+`unifi-protect`. The gateway sets the audience to the name of the server entry
+it dials, so a second deployment of the same surface, registered under another
+name such as `unifi_parents`, sets `UNIFI_MCP_IDENTITY_AUDIENCE` to that name.
 Signing keys are fetched lazily with a bounded timeout and cache. Gateway Host
 defaults are the selected service name (`unifi-mcp` or `unifi-protect-mcp`), that
 name with port 8000, localhost, and 127.0.0.1. Override

@@ -197,7 +197,15 @@ impl Settings {
                     jwks_url,
                     issuer: required(environment, "UNIFI_MCP_IDENTITY_ISSUER")?,
                     actor: required_unmodified(environment, "UNIFI_MCP_IDENTITY_ACTOR")?,
-                    audience: surface.server_name().to_owned(),
+                    // The gateway names the audience after the server entry it
+                    // dials, so a second deployment of a surface registered
+                    // under another name sets that name here. Unset keeps the
+                    // surface's own name.
+                    audience: value_or(
+                        environment,
+                        "UNIFI_MCP_IDENTITY_AUDIENCE",
+                        surface.server_name(),
+                    ),
                     request_timeout: Duration::from_secs(3),
                     cache_ttl: Duration::from_mins(5),
                 };
@@ -990,6 +998,21 @@ mod tests {
         assert!(settings.allowed_origins.is_empty());
         assert_eq!(settings.max_concurrent_requests, 32);
         assert_eq!(settings.identity.audience, "unifi");
+    }
+
+    #[test]
+    fn identity_audience_override_replaces_the_surface_name() {
+        let renamed = environment_with(&[("UNIFI_MCP_IDENTITY_AUDIENCE", "unifi_parents")]);
+        let settings = Settings::from_environment(&renamed).expect("settings");
+        assert_eq!(settings.identity.audience, "unifi_parents");
+
+        // An empty value is treated as unset rather than as an empty audience.
+        let empty = environment_with(&[("UNIFI_MCP_IDENTITY_AUDIENCE", "  ")]);
+        let settings = Settings::from_environment(&empty).expect("settings");
+        assert_eq!(settings.identity.audience, "unifi");
+
+        let control = environment_with(&[("UNIFI_MCP_IDENTITY_AUDIENCE", "unifi\u{7}parents")]);
+        assert!(Settings::from_environment(&control).is_err());
     }
 
     #[test]
