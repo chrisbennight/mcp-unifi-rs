@@ -1032,7 +1032,8 @@ mod tests {
             " unifi_parents",
             "  ",
         ] {
-            let environment = environment_with(&[("UNIFI_MCP_IDENTITY_AUDIENCE", malformed)]);
+            let overrides = [("UNIFI_MCP_IDENTITY_AUDIENCE", malformed)];
+            let environment = environment_with(&overrides);
             assert!(
                 Settings::from_environment(&environment).is_err(),
                 "{malformed:?} must be refused"
