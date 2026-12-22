@@ -174,7 +174,7 @@ async fn arm_profile_operations_use_documented_routes_and_preserve_accepted_body
                 serde_json::from_slice::<Value>(&requests[0].body).expect("request JSON"),
                 body
             ),
-            None => assert!(requests[0].body.is_empty()),
+            None => assert_eq!(requests[0].body, [] as [u8; 0]),
         }
         server.verify().await;
     }
@@ -210,7 +210,7 @@ async fn alarm_actions_use_documented_routes_and_no_request_body() {
         assert!(result.get("responseBody").is_none());
         let requests = server.received_requests().await.expect("requests");
         assert_eq!(requests.len(), 1);
-        assert!(requests[0].body.is_empty());
+        assert_eq!(requests[0].body, [] as [u8; 0]);
         server.verify().await;
     }
 }

@@ -2648,7 +2648,7 @@ async fn a_vpn_snapshot_keeps_every_stored_property_and_a_matching_fingerprint()
         .vpn_network_snapshot("default", "vpn-1")
         .await
         .expect("second snapshot");
-    assert!(fingerprint.changed_properties(&again).is_empty());
+    assert_eq!(fingerprint.changed_properties(&again), [] as [String; 0]);
 }
 
 #[tokio::test]

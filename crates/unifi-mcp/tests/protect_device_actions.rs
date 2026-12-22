@@ -95,7 +95,7 @@ async fn documented_device_actions_use_only_their_fixed_routes_and_wire_bodies()
                 serde_json::from_slice::<Value>(&requests[0].body).expect("request JSON"),
                 body
             ),
-            None => assert!(requests[0].body.is_empty()),
+            None => assert_eq!(requests[0].body, [] as [u8; 0]),
         }
         server.verify().await;
     }

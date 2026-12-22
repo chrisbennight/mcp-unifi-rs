@@ -1639,7 +1639,7 @@ mod tests {
                 .verify(&authentik_token(&authentik_claims()))
                 .expect("valid Authentik token");
             assert_eq!(principal.subject, "authentik-subject");
-            assert!(principal.groups.is_empty());
+            assert_eq!(principal.groups, [] as [String; 0]);
         }
         let mut single_audience = authentik_claims();
         single_audience["aud"] = AUTHENTIK_AUDIENCE.into();
@@ -1756,7 +1756,7 @@ mod tests {
             .await
             .expect("Authentik path");
         assert_eq!(principal.subject, "authentik-subject");
-        assert!(principal.groups.is_empty());
+        assert_eq!(principal.groups, [] as [String; 0]);
         assert!(authenticate(&without_authentik, &exchanged).await.is_err());
 
         let mut both = exchanged.clone();

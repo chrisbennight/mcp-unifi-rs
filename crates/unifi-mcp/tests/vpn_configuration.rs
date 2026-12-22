@@ -1580,7 +1580,10 @@ async fn a_delete_preview_shows_the_record_and_what_references_it_without_deleti
     );
     assert_eq!(dependents["firewallPolicies"]["matchCount"], 1);
     assert_eq!(dependents["trafficRoutes"]["matchCount"], 1);
-    assert!(!output["warnings"].as_array().expect("warnings").is_empty());
+    assert_ne!(
+        output["warnings"].as_array().expect("warnings").as_slice(),
+        [] as [Value; 0]
+    );
 }
 
 #[tokio::test]
@@ -1673,7 +1676,10 @@ async fn a_controller_generated_record_carries_a_warning_in_the_delete_preview()
     let output = call(&server, &json!({"operation": "delete", "id": id})).await;
 
     assert_eq!(output["controllerGenerated"], true, "{output}");
-    assert!(!output["warnings"].as_array().expect("warnings").is_empty());
+    assert_ne!(
+        output["warnings"].as_array().expect("warnings").as_slice(),
+        [] as [Value; 0]
+    );
 }
 
 #[tokio::test]
