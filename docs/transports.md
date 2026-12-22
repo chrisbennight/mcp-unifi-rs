@@ -30,7 +30,7 @@ mutation may have taken effect: inspect controller state before acting again.
 
 ## Stdio
 
-Build and install from a checkout with the pinned Rust 1.98.1 toolchain:
+Build and install from a checkout with the pinned Rust 1.100.1 toolchain:
 
 ```sh
 cargo install --locked --path crates/unifi-server

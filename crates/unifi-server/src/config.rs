@@ -1009,7 +1009,7 @@ mod tests {
         assert_eq!(settings.port, 8000);
         assert_eq!(settings.log_level, "info");
         assert!(settings.allowed_hosts.contains(&"unifi-mcp".to_owned()));
-        assert!(settings.allowed_origins.is_empty());
+        assert_eq!(settings.allowed_origins, [] as [String; 0]);
         assert_eq!(settings.max_concurrent_requests, 32);
         assert_eq!(settings.identity.audience, "unifi");
     }
@@ -1401,6 +1401,6 @@ mod tests {
             parse_csv(" UniFi-MCP, ,LOCALHOST,unifi-mcp:8000 "),
             ["unifi-mcp", "localhost", "unifi-mcp:8000"]
         );
-        assert!(parse_csv(" , ").is_empty());
+        assert_eq!(parse_csv(" , "), [] as [String; 0]);
     }
 }

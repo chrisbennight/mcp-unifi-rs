@@ -334,12 +334,7 @@ async fn an_abrupt_disconnect_keeps_the_messages_received_before_failure() {
         output["messages"][0]["payload"],
         "upstream message before disconnect"
     );
-    assert!(
-        !output["error"]
-            .as_str()
-            .expect("stream diagnostic")
-            .is_empty()
-    );
+    assert_ne!(output["error"].as_str().expect("stream diagnostic"), "");
     assert_eq!(result.is_error, Some(true));
     task.await.expect("fake server");
 }
