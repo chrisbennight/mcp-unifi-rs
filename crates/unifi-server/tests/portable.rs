@@ -49,7 +49,7 @@ async fn binary_validates_limits_without_printing_secret_configuration() {
     ] {
         let output = binary().env(variable, value).output().await.unwrap();
         assert!(!output.status.success(), "{variable}");
-        assert!(output.stdout.is_empty());
+        assert_eq!(output.stdout, [] as [u8; 0]);
         let stderr = String::from_utf8(output.stderr).unwrap();
         assert!(stderr.contains(variable));
         assert!(!stderr.contains("fake-controller-key"));
@@ -120,7 +120,7 @@ async fn stdio_closes_on_oversized_input_without_dispatching() {
         .await
         .unwrap()
         .unwrap();
-    assert!(output.stdout.is_empty());
+    assert_eq!(output.stdout, [] as [u8; 0]);
     assert!(
         String::from_utf8(output.stderr)
             .unwrap()
