@@ -197,7 +197,7 @@ impl Settings {
                     jwks_url,
                     issuer: required(environment, "UNIFI_MCP_IDENTITY_ISSUER")?,
                     actor: required_unmodified(environment, "UNIFI_MCP_IDENTITY_ACTOR")?,
-                    audience: surface.server_name().to_owned(),
+                    audience: identity_audience(environment, surface)?,
                     request_timeout: Duration::from_secs(3),
                     cache_ttl: Duration::from_mins(5),
                 };
@@ -627,6 +627,28 @@ fn required_unmodified(
     environment(variable).map_err(|_| SettingsError::Missing(variable))
 }
 
+/// The gateway names the identity audience after the server entry it dials,
+/// so a second deployment of a surface registered under another name sets
+/// that name. Absent or empty keeps the surface's own name. Any other value is
+/// a trust anchor and is used exactly as given, so padding or control
+/// characters fail validation at load instead of being silently repaired, and
+/// an unreadable value refuses to start rather than falling back.
+fn identity_audience(
+    environment: &EnvironmentLookup<'_>,
+    surface: ToolSurface,
+) -> Result<String, SettingsError> {
+    const VARIABLE: &str = "UNIFI_MCP_IDENTITY_AUDIENCE";
+    match environment(VARIABLE) {
+        Err(env::VarError::NotPresent) => Ok(surface.server_name().to_owned()),
+        Err(env::VarError::NotUnicode(_)) => Err(SettingsError::Invalid {
+            variable: VARIABLE,
+            message: "value is not valid Unicode".into(),
+        }),
+        Ok(value) if value.is_empty() => Ok(surface.server_name().to_owned()),
+        Ok(value) => Ok(value),
+    }
+}
+
 fn optional(environment: &EnvironmentLookup<'_>, variable: &'static str) -> Option<String> {
     environment(variable)
         .ok()
@@ -990,6 +1012,49 @@ mod tests {
         assert!(settings.allowed_origins.is_empty());
         assert_eq!(settings.max_concurrent_requests, 32);
         assert_eq!(settings.identity.audience, "unifi");
+    }
+
+    #[test]
+    fn identity_audience_override_replaces_the_surface_name() {
+        let renamed = environment_with(&[("UNIFI_MCP_IDENTITY_AUDIENCE", "unifi_parents")]);
+        let settings = Settings::from_environment(&renamed).expect("settings");
+        assert_eq!(settings.identity.audience, "unifi_parents");
+
+        // An empty value is treated as unset rather than as an empty audience.
+        let empty = environment_with(&[("UNIFI_MCP_IDENTITY_AUDIENCE", "")]);
+        let settings = Settings::from_environment(&empty).expect("settings");
+        assert_eq!(settings.identity.audience, "unifi");
+
+        // Anything else is a trust anchor: it is never trimmed or repaired.
+        for malformed in [
+            "unifi\u{7}parents",
+            "unifi_parents\n",
+            " unifi_parents",
+            "  ",
+        ] {
+            let overrides = [("UNIFI_MCP_IDENTITY_AUDIENCE", malformed)];
+            let environment = environment_with(&overrides);
+            assert!(
+                Settings::from_environment(&environment).is_err(),
+                "{malformed:?} must be refused"
+            );
+        }
+
+        // An unreadable value refuses to start instead of falling back to the
+        // surface audience.
+        let unreadable = |variable: &'static str| match variable {
+            "UNIFI_MCP_IDENTITY_AUDIENCE" => Err(env::VarError::NotUnicode(
+                std::ffi::OsString::from("unifi_parents"),
+            )),
+            other => complete_environment(other),
+        };
+        assert!(matches!(
+            Settings::from_environment(&unreadable),
+            Err(SettingsError::Invalid {
+                variable: "UNIFI_MCP_IDENTITY_AUDIENCE",
+                ..
+            })
+        ));
     }
 
     #[test]
