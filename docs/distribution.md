@@ -83,9 +83,9 @@ Checksums detect a mismatched download but do not authenticate its author.
 Inventories are not vulnerability scans or signed attestations. Preserve them
 before Actions retention expires if you need a longer record.
 
-GitHub build attestations were considered but are not enabled. For private
-repositories they require an eligible Enterprise Cloud plan; access has not
-been established here. The tested-image transfer currently uses `docker save`
+CI attests each published image with a GitHub build attestation, and a release
+needs one from `main`. A private repository needs an eligible Enterprise Cloud
+plan for this. The tested-image transfer currently uses `docker save`
 and `docker load`, so it does not claim to preserve BuildKit attestations. See
 [GitHub's availability and verification requirements](https://docs.github.com/en/actions/how-tos/secure-your-work/use-artifact-attestations/use-artifact-attestations).
 
