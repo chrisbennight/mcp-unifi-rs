@@ -40,7 +40,8 @@ not build, does not move `latest`, and fails if there is no such image or `main`
 Each attempt pushes its image under a temporary `candidate-<run ID>-<attempt>` tag. The commit
 tag is assigned last, after the attestation and the publication record. If a run fails before
 that, re-run its failed jobs within a day, while the tested image is still stored; later, re-run
-all jobs. A run for a commit that already has its tag publishes nothing and succeeds. Someone with package access
+all jobs. A new run for a commit that already has its tag builds nothing and succeeds. If another
+run publishes the commit first, a re-run of the failed jobs fails and the published image stays. Someone with package access
 can still move a tag, so use a registry digest for a repeatable deployment. Package visibility and pull permissions are separate
 from repository visibility.
 
@@ -72,7 +73,8 @@ the scanner could not determine them.
 The checksum for `image.tar` describes the saved Docker archive, available for
 one day on publishing runs. The attempt-specific `tested-image` artifact also
 contains `tested-image.json`, which binds the archive and configuration digests
-to the source workflow and attempt. These digests differ from a registry
+to the source workflow and the attempt that tested the image. If only the publishing job
+is repeated, its publication record has a later attempt number. These digests differ from a registry
 manifest digest.
 
 After the pushed image verifies against the tested configuration, CI retains
