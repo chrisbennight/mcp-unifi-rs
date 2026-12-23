@@ -21,13 +21,13 @@ case "$1 $2 $3" in
     if [ ! -f "$tag" ]; then echo "$4: not found" >&2; exit 1; fi
     cat "$tag" ;;
   "buildx imagetools create") echo "$*" >> "$STATE/created" ;;
-  "pull --quiet "*)
-    if [ -f "$STATE/registry-down" ]; then echo "connection refused" >&2; exit 1; fi
-    if [ ! -f "$STATE/tags/latest" ]; then echo "manifest unknown" >&2; exit 1; fi ;;
+  "pull --quiet "*) test ! -f "$STATE/pull-fails" ;;
   "image inspect "*) cat "$STATE/tags/latest" ;;
 esac
 """
 GH = """#!/bin/sh
+query="repos/$GITHUB_REPOSITORY/actions/workflows/build.yml/runs?head_sha=$GITHUB_SHA&branch=main&event=push&status=success"
+[ "$1 $2 $3 $4" = "api $query --jq .total_count" ] || exit 1
 cat "$STATE/successful-runs"
 """
 
@@ -115,9 +115,19 @@ class WorkflowStepTests(unittest.TestCase):
                 self.assertEqual(len(self.created()), int(moves))
 
     def test_latest_stays_when_the_registry_cannot_be_read(self):
-        (self.state / "registry-down").touch()
-        self.assertNotEqual(self.run_step("build.yml", "Move latest forward").returncode, 0)
-        self.assertEqual(self.created(), [])
+        (self.state / "tags/latest").write_text(COMMIT)
+        for failure in ("registry-down", "pull-fails"):
+            with self.subTest(failure=failure):
+                (self.state / failure).touch()
+                self.assertNotEqual(self.run_step("build.yml", "Move latest forward").returncode, 0)
+                (self.state / failure).unlink()
+                self.assertEqual(self.created(), [])
+
+    def test_a_release_tag_is_a_version(self):
+        for tag, valid in {"v1.2.3": True, "v1.2.3-rc.1": True, "v1.2": False, "v1.2.3-": False, "vnext": False}.items():
+            with self.subTest(tag=tag):
+                result = self.run_step("release.yml", "Validate release tag", GITHUB_REF_NAME=tag)
+                self.assertEqual(result.returncode == 0, valid)
 
 
 if __name__ == "__main__":
