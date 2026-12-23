@@ -72,7 +72,7 @@ contains `tested-image.json`, which binds the archive and configuration digests
 to the source workflow and attempt. These digests differ from a registry
 manifest digest.
 
-After every intended tag verifies against the tested configuration, CI retains
+After the commit tag verifies against the tested configuration, CI retains
 `unifi-publication.json` in `unifi-publication-<run ID>-<run attempt>`. It records
 the canonical source repository, full revision, source ref, designated workflow,
 run and attempt, verified revision tag, immutable manifest digest, and platform.

@@ -3,35 +3,52 @@ name: release
 # A version tag names the image that main already published for the tagged commit.
 on:
   push:
-    tags: ["v*.*.*"]
+    tags: ["v*"]
 
 permissions: {}
 
 jobs:
   tag:
-    if: github.repository_owner == 'chrisbennight'
+    if: github.repository == 'chrisbennight/mcp-unifi-rs'
     runs-on: ubuntu-latest
     timeout-minutes: 10
     permissions:
+      actions: read
       packages: write
     steps:
       - name: Validate release tag
         run: |
-          if [[ ! "$GITHUB_REF_NAME" =~ ^v(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)(-[0-9A-Za-z]+([.-][0-9A-Za-z]+)*)?$ ]]; then
+          if [[ ! "$GITHUB_REF_NAME" =~ ^v[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z][0-9A-Za-z.-]*)?$ ]]; then
             echo "release tag must be vMAJOR.MINOR.PATCH with an optional prerelease" >&2
             exit 2
           fi
 
-      # Main pushes an image only after its checks pass, so a published image is a tested one.
+      # Require a successful run on main, because a run can push the image and then fail to verify it.
+      # A version never moves to another image.
       - name: Add the version to the published image
         env:
+          GH_TOKEN: ${{ github.token }}
           GHCR_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
+          runs="$(gh api "repos/$GITHUB_REPOSITORY/actions/workflows/build.yml/runs?head_sha=$GITHUB_SHA&branch=main&event=push&status=success" --jq .total_count)"
+          if [[ "$runs" == 0 ]]; then
+            echo "no build.yml run on main has succeeded for this commit" >&2
+            exit 1
+          fi
           image="ghcr.io/${GITHUB_REPOSITORY,,}"
           printf '%s' "$GHCR_TOKEN" | docker login ghcr.io --username "$GITHUB_ACTOR" --password-stdin
           trap 'docker logout ghcr.io' EXIT
           if ! digest="$(docker buildx imagetools inspect "${image}:sha-${GITHUB_SHA}" --format '{{.Manifest.Digest}}')"; then
-            echo "main has not published this commit; tag the commit of a successful publish run" >&2
+            echo "cannot read the image of this commit; main may not have published it" >&2
+            exit 1
+          fi
+          if existing="$(docker buildx imagetools inspect "${image}:${GITHUB_REF_NAME}" --format '{{.Manifest.Digest}}' 2> inspect.err)"; then
+            if [[ "$existing" != "$digest" ]]; then
+              echo "${GITHUB_REF_NAME} already names another image" >&2
+              exit 1
+            fi
+          elif ! grep -qi 'not found' inspect.err; then
+            cat inspect.err >&2
             exit 1
           fi
           docker buildx imagetools create --prefer-index=false \

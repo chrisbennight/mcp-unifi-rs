@@ -201,11 +201,16 @@ jobs:
           image=ghcr.io/chrisbennight/mcp-unifi-rs
           printf '%s' "$GHCR_TOKEN" | docker login ghcr.io --username "$GITHUB_ACTOR" --password-stdin
           trap 'docker logout ghcr.io' EXIT
-          docker pull --quiet "$image:latest"
-          current="$(docker image inspect --format '{{index .Config.Labels "org.opencontainers.image.revision"}}' "$image:latest")"
-          git cat-file -e "$current^{commit}"
-          if git merge-base --is-ancestor "$GITHUB_SHA" "$current"; then
-            echo "latest already names $current"
+          current=""
+          if docker pull --quiet "$image:latest" 2> pull.err; then
+            current="$(docker image inspect --format '{{index .Config.Labels "org.opencontainers.image.revision"}}' "$image:latest")"
+            git cat-file -e "$current^{commit}"
+          elif ! grep -qiE 'not found|manifest unknown' pull.err; then
+            cat pull.err >&2
+            exit 1
+          fi
+          if [[ -n "$current" ]] && ! git merge-base --is-ancestor "$current" "$GITHUB_SHA"; then
+            echo "latest stays on $current, because this commit does not come after it"
           else
             docker buildx imagetools create --prefer-index=false --tag "$image:latest" "$image:sha-$GITHUB_SHA"
           fi
