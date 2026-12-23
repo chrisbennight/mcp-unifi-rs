@@ -192,11 +192,13 @@ class ImagePublicationTests(unittest.TestCase):
             with self.subTest(published=published), tempfile.TemporaryDirectory() as directory:
                 root = Path(directory)
                 boundary, patched = self.fixture(root)
-                boundary.environment.update(GITHUB_EVENT_NAME="workflow_dispatch", ALREADY_PUBLISHED=published)
+                boundary.environment.update(GITHUB_EVENT_NAME="workflow_dispatch", ALREADY_PUBLISHED=published,
+                    GITHUB_OUTPUT=str(root / "output"))
                 with patched:
                     publication.record(root, boundary.environment)
                     publication.publish(root, boundary.environment)
-                self.assertTrue((root / "unifi-publication.json").is_file())
+                recorded = json.loads((root / "unifi-publication.json").read_text())["images"][0]["digest"]
+                self.assertIn(f"digest={recorded}\n", (root / "output").read_text())
                 self.assertEqual(sum(argv[:2] == ["docker", "push"] for argv in boundary.calls), pushes)
 
     def test_a_manual_run_on_another_branch_cannot_publish(self):

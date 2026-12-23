@@ -170,7 +170,15 @@ jobs:
     permissions:
       contents: read
       packages: write
+      id-token: write
+      attestations: write
+    outputs:
+      digest: ${{ steps.publish.outputs.digest }}
     steps:
+      # GitHub ignores case when its conditions compare a branch name, so check the exact name.
+      - name: Require the main branch
+        run: test "$GITHUB_REF" = refs/heads/main
+
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
@@ -190,6 +198,14 @@ jobs:
           GHCR_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           ALREADY_PUBLISHED: ${{ needs.image.outputs.published }}
         run: python3 scripts/image_publication.py publish "$RUNNER_TEMP/tested-image"
+
+      - name: Attest the verified image
+        uses: actions/attest@1e69f48acb82d1966a394da916b4c1698aa569d6 # v4.2.2
+        with:
+          subject-name: ghcr.io/chrisbennight/mcp-unifi-rs
+          subject-digest: ${{ steps.publish.outputs.digest }}
+          push-to-registry: false
+          create-storage-record: false
 
       - name: Retain verified publication record
         if: steps.publish.outcome == 'success'
@@ -221,6 +237,7 @@ jobs:
 
       - name: Move latest forward
         env:
+          IMAGE_DIGEST: ${{ needs.publish.outputs.digest }}
           GHCR_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
           image=ghcr.io/chrisbennight/mcp-unifi-rs
@@ -238,5 +255,5 @@ jobs:
           if [[ -n "$current" ]] && ! git merge-base --is-ancestor "$current" "$GITHUB_SHA"; then
             echo "latest stays on $current, because this commit does not come after it"
           else
-            docker buildx imagetools create --prefer-index=false --tag "$image:latest" "$image:sha-$GITHUB_SHA"
+            docker buildx imagetools create --prefer-index=false --tag "$image:latest" "$image@$IMAGE_DIGEST"
           fi

@@ -184,6 +184,9 @@ def publish(directory: Path, environment: dict[str, str]) -> None:
     output.write_text(json.dumps({"schema_version": 1, **source,
         "images": [{"repository": IMAGE, "tag": tag, "digest": published, "platforms": ["linux/amd64"]}],
     }, sort_keys=True) + "\n")
+    if step_output := environment.get("GITHUB_OUTPUT"):
+        with open(step_output, "a", encoding="utf-8") as stream:
+            stream.write(f"digest={published}\n")
 
 
 def main() -> None:

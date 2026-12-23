@@ -30,10 +30,8 @@ case "$1 $2 $3" in
 esac
 """
 GH = """#!/bin/sh
-query="repos/$GITHUB_REPOSITORY/actions/workflows/build.yml/runs?head_sha=$GITHUB_SHA&branch=main"
-[ "$1 $2 $3" = "api $query --jq" ] || exit 1
-[ "$4" = '[.workflow_runs[] | select(.event != "pull_request")][0].conclusion' ] || exit 1
-cat "$STATE/newest-run"
+echo "$*" >> "$STATE/verified"
+test -f "$STATE/attested"
 """
 
 
@@ -69,8 +67,9 @@ class WorkflowStepTests(unittest.TestCase):
         log = self.state / "created"
         return log.read_text().splitlines() if log.exists() else []
 
-    def release(self, *, run="success", image=DIGEST, version=None):
-        (self.state / "newest-run").write_text(run)
+    def release(self, *, attested=True, image=DIGEST, version=None):
+        if attested:
+            (self.state / "attested").touch()
         for tag, digest in {"sha-" + COMMIT: image, "v1.2.3": version}.items():
             if digest:
                 (self.state / "tags" / tag).write_text(digest)
@@ -85,11 +84,11 @@ class WorkflowStepTests(unittest.TestCase):
                 self.assertEqual(self.created().pop(),
                                  f"buildx imagetools create --prefer-index=false --tag {image}:v1.2.3 {image}@{DIGEST}")
 
-    def test_a_version_needs_a_successful_run_on_main(self):
-        for run in ("failure", "null", ""):
-            with self.subTest(run=run):
-                self.assertNotEqual(self.release(run=run).returncode, 0)
-                self.assertEqual(self.created(), [])
+    def test_a_version_needs_an_image_main_attested(self):
+        self.assertNotEqual(self.release(attested=False).returncode, 0)
+        self.assertEqual(self.created(), [])
+        self.assertIn(f"@{DIGEST} --repo chrisbennight/mcp-unifi-rs --source-ref refs/heads/main "
+                      f"--source-digest {COMMIT}", (self.state / "verified").read_text())
 
     def test_a_version_needs_a_published_image(self):
         self.assertNotEqual(self.release(image=None).returncode, 0)
@@ -139,9 +138,11 @@ class WorkflowStepTests(unittest.TestCase):
                 (self.state / "tags/latest").unlink(missing_ok=True)
                 if current:
                     (self.state / "tags/latest").write_text(current)
-                result = self.run_step("build.yml", "Move latest forward", GITHUB_SHA=commit)
+                result = self.run_step("build.yml", "Move latest forward", GITHUB_SHA=commit, IMAGE_DIGEST=DIGEST)
                 self.assertEqual(result.returncode, 0, result.stderr)
                 self.assertEqual(len(self.created()), int(moves))
+                if moves:
+                    self.assertTrue(self.created()[0].endswith("@" + DIGEST))
 
     def test_latest_stays_when_the_registry_cannot_be_read(self):
         subprocess.run(["git", "init", "--quiet"], cwd=self.state, check=True)
