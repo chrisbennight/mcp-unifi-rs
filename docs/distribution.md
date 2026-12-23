@@ -32,13 +32,13 @@ The smoke test uses the image tagged for that commit and disables registry pulls
 If the locally built image is missing, validation fails rather than testing a
 different image downloaded under the same tag.
 
-Every push to `main` with image inputs publishes `sha-<full-commit>` and then moves
+Every push to `main` with image inputs, and every manual run on `main`, publishes `sha-<full-commit>` and then moves
 `latest` forward; `latest` never moves back to an older commit. A version tag such
 as `v1.2.3` runs the [release workflow](../.github/workflows/release.yml), which adds
 that version to the image `main` already published for the tagged commit. It does
 not build, does not move `latest`, and fails if there is no such image.
-A rebuilt tag can identify different bytes, so use a registry digest for a
-repeatable deployment. Package visibility and pull permissions are separate
+A repeated run keeps the image a commit already has. Someone with package access
+can still move a tag, so use a registry digest for a repeatable deployment. Package visibility and pull permissions are separate
 from repository visibility.
 
 ## Verify and retain a deployment

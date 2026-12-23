@@ -18,17 +18,22 @@ case "$1 $2 $3" in
   "buildx imagetools inspect")
     tag="$STATE/tags/${4##*:}"
     if [ -f "$STATE/registry-down" ]; then echo "connection refused" >&2; exit 1; fi
-    if [ ! -f "$tag" ]; then echo "$4: not found" >&2; exit 1; fi
+    if [ -f "$STATE/unreadable/${4##*:}" ]; then
+      echo "ERROR: $4: not found" >&2; echo "ERROR: connection refused" >&2; exit 1
+    fi
+    if [ ! -f "$tag" ]; then echo "ERROR: $4: not found" >&2; exit 1; fi
     cat "$tag" ;;
   "buildx imagetools create") echo "$*" >> "$STATE/created" ;;
+  "pull ghcr.io/"*) echo pull >> "$STATE/pulled" ;;
   "pull --quiet "*) test ! -f "$STATE/pull-fails" ;;
   "image inspect "*) cat "$STATE/tags/latest" ;;
 esac
 """
 GH = """#!/bin/sh
-query="repos/$GITHUB_REPOSITORY/actions/workflows/build.yml/runs?head_sha=$GITHUB_SHA&branch=main&event=push&status=success"
-[ "$1 $2 $3 $4" = "api $query --jq .total_count" ] || exit 1
-cat "$STATE/successful-runs"
+query="repos/$GITHUB_REPOSITORY/actions/workflows/build.yml/runs?head_sha=$GITHUB_SHA&branch=main"
+[ "$1 $2 $3" = "api $query --jq" ] || exit 1
+[ "$4" = '[.workflow_runs[] | select(.event != "pull_request")][0].conclusion' ] || exit 1
+cat "$STATE/newest-run"
 """
 
 
@@ -45,6 +50,7 @@ class WorkflowStepTests(unittest.TestCase):
         self.state = Path(directory.name)
         (self.state / "tags").mkdir()
         (self.state / "bin").mkdir()
+        (self.state / "unreadable").mkdir()
         for name, source in {"docker": DOCKER, "gh": GH}.items():
             (self.state / "bin" / name).write_text(source)
             (self.state / "bin" / name).chmod(0o755)
@@ -63,8 +69,8 @@ class WorkflowStepTests(unittest.TestCase):
         log = self.state / "created"
         return log.read_text().splitlines() if log.exists() else []
 
-    def release(self, *, runs="1", image=DIGEST, version=None):
-        (self.state / "successful-runs").write_text(runs)
+    def release(self, *, run="success", image=DIGEST, version=None):
+        (self.state / "newest-run").write_text(run)
         for tag, digest in {"sha-" + COMMIT: image, "v1.2.3": version}.items():
             if digest:
                 (self.state / "tags" / tag).write_text(digest)
@@ -80,16 +86,39 @@ class WorkflowStepTests(unittest.TestCase):
                                  f"buildx imagetools create --prefer-index=false --tag {image}:v1.2.3 {image}@{DIGEST}")
 
     def test_a_version_needs_a_successful_run_on_main(self):
-        self.assertNotEqual(self.release(runs="0").returncode, 0)
-        self.assertEqual(self.created(), [])
+        for run in ("failure", "null", ""):
+            with self.subTest(run=run):
+                self.assertNotEqual(self.release(run=run).returncode, 0)
+                self.assertEqual(self.created(), [])
 
     def test_a_version_needs_a_published_image(self):
         self.assertNotEqual(self.release(image=None).returncode, 0)
         self.assertEqual(self.created(), [])
 
+    def test_a_version_is_not_written_when_the_lookup_is_uncertain(self):
+        (self.state / "unreadable/v1.2.3").touch()
+        self.assertNotEqual(self.release().returncode, 0)
+        self.assertEqual(self.created(), [])
+
     def test_a_version_never_moves_to_another_image(self):
         self.assertNotEqual(self.release(version=OTHER).returncode, 0)
         self.assertEqual(self.created(), [])
+
+    def test_a_published_image_is_used_again(self):
+        output = self.state / "output"
+        step = "Look for a published image"
+        environment = {"IMAGE": "ghcr.io/chrisbennight/mcp-unifi-rs", "GITHUB_OUTPUT": str(output),
+                       "RUNNER_TEMP": str(self.state)}
+        self.assertEqual(self.run_step("build.yml", step, **environment).returncode, 0)
+        self.assertFalse(output.exists())
+        (self.state / "unreadable" / ("sha-" + COMMIT)).touch()
+        self.assertNotEqual(self.run_step("build.yml", step, **environment).returncode, 0)
+        self.assertFalse(output.exists())
+        (self.state / "unreadable" / ("sha-" + COMMIT)).unlink()
+        (self.state / "tags" / ("sha-" + COMMIT)).write_text(DIGEST)
+        self.assertEqual(self.run_step("build.yml", step, **environment).returncode, 0)
+        self.assertEqual(output.read_text(), "published=true\n")
+        self.assertTrue((self.state / "pulled").exists())
 
     def commit(self, message):
         git = ["git", "-c", "user.name=synthetic", "-c", "user.email=synthetic@example.invalid",
@@ -115,11 +144,14 @@ class WorkflowStepTests(unittest.TestCase):
                 self.assertEqual(len(self.created()), int(moves))
 
     def test_latest_stays_when_the_registry_cannot_be_read(self):
-        (self.state / "tags/latest").write_text(COMMIT)
+        subprocess.run(["git", "init", "--quiet"], cwd=self.state, check=True)
+        # Without the failure, latest would move from the first commit to the second.
+        (self.state / "tags/latest").write_text(self.commit("first"))
+        second = self.commit("second")
         for failure in ("registry-down", "pull-fails"):
             with self.subTest(failure=failure):
                 (self.state / failure).touch()
-                self.assertNotEqual(self.run_step("build.yml", "Move latest forward").returncode, 0)
+                self.assertNotEqual(self.run_step("build.yml", "Move latest forward", GITHUB_SHA=second).returncode, 0)
                 (self.state / failure).unlink()
                 self.assertEqual(self.created(), [])
 

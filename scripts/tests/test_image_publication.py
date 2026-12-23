@@ -187,6 +187,30 @@ class ImagePublicationTests(unittest.TestCase):
                 self.assertEqual(len(pushes), 1)
                 self.assertTrue(all(not path.exists() for path in boundary.configurations))
 
+    def test_a_manual_run_on_main_publishes_and_keeps_an_existing_image(self):
+        for published, pushes in (("", 1), ("true", 0)):
+            with self.subTest(published=published), tempfile.TemporaryDirectory() as directory:
+                root = Path(directory)
+                boundary, patched = self.fixture(root)
+                boundary.environment.update(GITHUB_EVENT_NAME="workflow_dispatch", ALREADY_PUBLISHED=published)
+                with patched:
+                    publication.record(root, boundary.environment)
+                    publication.publish(root, boundary.environment)
+                self.assertTrue((root / "unifi-publication.json").is_file())
+                self.assertEqual(sum(argv[:2] == ["docker", "push"] for argv in boundary.calls), pushes)
+
+    def test_a_manual_run_on_another_branch_cannot_publish(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            boundary, patched = self.fixture(root)
+            boundary.environment.update(GITHUB_EVENT_NAME="workflow_dispatch", GITHUB_REF="refs/heads/topic",
+                GITHUB_WORKFLOW_REF=publication.REPOSITORY + "/" + publication.WORKFLOW + "@refs/heads/topic")
+            with patched:
+                publication.record(root, boundary.environment)
+                with self.assertRaises(publication.PublicationError):
+                    publication.publish(root, boundary.environment)
+            self.assertFalse(any(argv[:2] == ["docker", "push"] for argv in boundary.calls))
+
     def test_a_version_tag_cannot_publish_a_build(self):
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)

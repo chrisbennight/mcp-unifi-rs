@@ -67,8 +67,8 @@ def context(environment: dict[str, str], *, publishing=False) -> dict:
         if not re.fullmatch(r"[1-9][0-9]{0,19}", environment.get(key, "")):
             raise PublicationError("image evidence requires a complete workflow run and attempt")
     if publishing:
-        if repository != REPOSITORY or environment.get("GITHUB_EVENT_NAME") != "push" or ref != "refs/heads/main":
-            raise PublicationError("publication requires a push to main in the canonical repository")
+        if repository != REPOSITORY or environment.get("GITHUB_EVENT_NAME") not in {"push", "workflow_dispatch"} or ref != "refs/heads/main":
+            raise PublicationError("publication requires a push or a manual run on main in the canonical repository")
     return {"source_repository": repository, "source_commit": sha, "source_ref": ref, "workflow": WORKFLOW,
             "run_id": int(environment["GITHUB_RUN_ID"]), "run_attempt": int(environment["GITHUB_RUN_ATTEMPT"])}
 
@@ -177,7 +177,9 @@ def publish(directory: Path, environment: dict[str, str]) -> None:
         command(["docker", "login", "ghcr.io", "--username", actor, "--password-stdin"], child, input=token.encode())
         reference = IMAGE + ":" + tag
         command(["docker", "tag", identity, reference], child)
-        command(["docker", "push", reference], child)
+        # A commit keeps its first image. The check below still compares it with the tested one.
+        if environment.get("ALREADY_PUBLISHED") != "true":
+            command(["docker", "push", reference], child)
         published = registry_digest(tag, expected, child, Path(configuration) / "config.json")
     output.write_text(json.dumps({"schema_version": 1, **source,
         "images": [{"repository": IMAGE, "tag": tag, "digest": published, "platforms": ["linux/amd64"]}],
