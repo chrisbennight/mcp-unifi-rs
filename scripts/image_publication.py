@@ -123,12 +123,24 @@ def verify(directory: Path, environment: dict[str, str]) -> dict:
     return expected
 
 
-def registry_digest(tag: str, expected: dict, environment: dict[str, str], authfile: Path) -> str:
+def pushed_digest(reference: str, environment: dict[str, str]) -> str:
+    """Return the digest Docker recorded for its own push, because someone else could move the tag."""
+    raw = command(["docker", "image", "inspect", "--format", "{{json .RepoDigests}}", reference], environment, capture=True)
+    try:
+        recorded = json.loads(raw)
+    except (ValueError, UnicodeDecodeError):
+        recorded = None
+    prefix = IMAGE + "@"
+    digests = [item.removeprefix(prefix) for item in recorded or [] if isinstance(item, str) and item.startswith(prefix)]
+    if len(digests) != 1 or DIGEST.fullmatch(digests[0]) is None:
+        raise PublicationError("Docker did not record one digest for the pushed image")
+    return digests[0]
+
+
+def verify_registry(identity: str, expected: dict, environment: dict[str, str], authfile: Path) -> None:
     def raw(reference: str) -> bytes:
         return command(["skopeo", "inspect", "--authfile", str(authfile), "--raw", "docker://" + reference], environment, capture=True)
 
-    root = raw(IMAGE + ":" + tag)
-    identity = digest(root)
     pinned = raw(IMAGE + "@" + identity)
     if digest(pinned) != identity:
         raise PublicationError("registry did not return the published immutable manifest")
@@ -162,7 +174,6 @@ def registry_digest(tag: str, expected: dict, environment: dict[str, str], authf
             or config.get("digest") != expected["config_digest"] or type(config.get("size")) is not int
             or config.get("size") != expected["config_size"]):
         raise PublicationError("published manifest differs from the tested image configuration")
-    return identity
 
 
 def publish(directory: Path, environment: dict[str, str]) -> None:
@@ -184,7 +195,8 @@ def publish(directory: Path, environment: dict[str, str]) -> None:
         reference = IMAGE + ":" + candidate
         command(["docker", "tag", identity, reference], child)
         command(["docker", "push", reference], child)
-        published = registry_digest(candidate, expected, child, Path(configuration) / "config.json")
+        published = pushed_digest(reference, child)
+        verify_registry(published, expected, child, Path(configuration) / "config.json")
     output.write_text(json.dumps({"schema_version": 1, **source,
         "images": [{"repository": IMAGE, "tag": tag, "digest": published, "platforms": ["linux/amd64"]}],
     }, sort_keys=True) + "\n")

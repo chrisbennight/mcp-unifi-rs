@@ -81,7 +81,8 @@ After the pushed image verifies against the tested configuration, CI retains
 `unifi-publication.json` in `unifi-publication-<run ID>-<run attempt>`. It records
 the canonical source repository, full revision, source ref, designated workflow,
 run and attempt, the commit tag that is assigned next, immutable manifest digest, and platform.
-Failed or skipped publication cannot upload this record; stale outputs are
+A record is uploaded only after the pushed image is verified and attested, but before the commit
+tag is assigned; if the run fails after that, the tag may name another run's image. Stale outputs are
 removed before validation. Consumers must authenticate the designated successful
 workflow run and its artifact. The unsigned record grants no deployment authority.
 Checksums detect a mismatched download but do not authenticate its author.

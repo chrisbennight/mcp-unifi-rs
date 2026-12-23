@@ -31,6 +31,7 @@ class DockerRegistryBoundary:
                                     "digest": publication.digest(self.config), "size": len(self.config)}, "layers": []}
         self.index = index
         self.index_change = None
+        self.recorded = None
         self.calls = []
         self.configurations = []
         self.fail = None
@@ -54,7 +55,10 @@ class DockerRegistryBoundary:
         if self.fail and self.fail(argv):
             return subprocess.CompletedProcess(argv, 1, stdout=b"", stderr=b"fixture-secret")
         output = b""
-        if argv[:3] == ["docker", "image", "inspect"]:
+        if argv[:3] == ["docker", "image", "inspect"] and argv[4] == "{{json .RepoDigests}}":
+            recorded = [publication.IMAGE + "@" + publication.digest(self.registry()[0])]
+            output = json.dumps(recorded if self.recorded is None else self.recorded).encode()
+        elif argv[:3] == ["docker", "image", "inspect"]:
             output = json.dumps(self.image_id).encode()
         elif argv[:2] == ["docker", "login"]:
             directory = Path(options["env"]["DOCKER_CONFIG"])
@@ -70,11 +74,13 @@ class DockerRegistryBoundary:
                 authfile = Path(argv[argv.index("--authfile") + 1])
                 if not authfile.is_file():
                     raise AssertionError("registry inspection omitted its private auth file")
-                root, documents = self.registry()
+                _, documents = self.registry()
                 reference = target.removeprefix("docker://" + publication.IMAGE)
-                if reference.startswith("@") and reference[1:] not in documents:
+                if not reference.startswith("@"):
+                    raise AssertionError("publication read a tag that someone else could move")
+                if reference[1:] not in documents:
                     return subprocess.CompletedProcess(argv, 1, stdout=b"", stderr=b"fixture-secret")
-                output = documents[reference[1:]] if reference.startswith("@") else root
+                output = documents[reference[1:]]
             else:
                 raise AssertionError("unexpected image evidence transport")
         elif argv[:2] not in (["docker", "load"], ["docker", "tag"], ["docker", "push"]):
@@ -188,6 +194,19 @@ class ImagePublicationTests(unittest.TestCase):
                 pushes = [argv[-1] for argv in boundary.calls if argv[:2] == ["docker", "push"]]
                 self.assertEqual(len(pushes), 1)
                 self.assertTrue(all(not path.exists() for path in boundary.configurations))
+
+    def test_only_the_digest_of_its_own_push_is_published(self):
+        other = "ghcr.io/someone/else@sha256:" + "e" * 64
+        for recorded in ([], [other], ["bad"], [publication.IMAGE + "@sha256:" + character * 64 for character in "ab"]):
+            with self.subTest(recorded=recorded), tempfile.TemporaryDirectory() as directory:
+                root = Path(directory)
+                boundary, patched = self.fixture(root)
+                boundary.recorded = recorded
+                with patched:
+                    publication.record(root, boundary.environment)
+                    with self.assertRaises(publication.PublicationError):
+                        publication.publish(root, boundary.environment)
+                self.assertFalse((root / "unifi-publication.json").exists())
 
     def test_a_later_attempt_publishes_the_image_an_earlier_one_tested(self):
         with tempfile.TemporaryDirectory() as directory:
