@@ -38,7 +38,7 @@ as `v1.2.3` runs the [release workflow](../.github/workflows/release.yml), which
 that version to the image `main` already published for the tagged commit. It does
 not build, does not move `latest`, and fails if there is no such image or `main` did not attest it.
 Each attempt pushes its image under a temporary `candidate-<run ID>-<attempt>` tag. The commit
-tag is assigned last, after the attestation and the publication record. If a run fails before
+tag is assigned last, after the attestation. If a run fails before
 that, re-run its failed jobs within a day, while the tested image is still stored; later, re-run
 all jobs. A new run for a commit that already has its tag builds nothing and succeeds. If another
 run publishes the commit first, a re-run of the failed jobs fails and the published image stays. Someone with package access
@@ -73,18 +73,9 @@ the scanner could not determine them.
 The checksum for `image.tar` describes the saved Docker archive, available for
 one day on publishing runs. The attempt-specific `tested-image` artifact also
 contains `tested-image.json`, which binds the archive and configuration digests
-to the source workflow and the attempt that tested the image. If only the publishing job
-is repeated, its publication record has a later attempt number. These digests differ from a registry
+to the source workflow and the attempt that tested the image. These digests differ from a registry
 manifest digest.
 
-After the pushed image verifies against the tested configuration, CI retains
-`unifi-publication.json` in `unifi-publication-<run ID>-<run attempt>`. It records
-the canonical source repository, full revision, source ref, designated workflow,
-run and attempt, the commit tag that is assigned next, immutable manifest digest, and platform.
-A record is uploaded only after the pushed image is verified and attested, but before the commit
-tag is assigned; if the run fails after that, the tag may name another run's image. Stale outputs are
-removed before validation. Consumers must authenticate the designated successful
-workflow run and its artifact. The unsigned record grants no deployment authority.
 Checksums detect a mismatched download but do not authenticate its author.
 Inventories are not vulnerability scans or signed attestations. Preserve them
 before Actions retention expires if you need a longer record.

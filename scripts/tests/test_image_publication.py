@@ -21,7 +21,7 @@ class DockerRegistryBoundary:
             GITHUB_REPOSITORY=publication.REPOSITORY, GITHUB_SHA="a" * 40,
             GITHUB_REF="refs/heads/main", GITHUB_EVENT_NAME="push", GITHUB_RUN_ID="123", GITHUB_RUN_ATTEMPT="1",
             GITHUB_WORKFLOW_REF=publication.REPOSITORY + "/" + publication.WORKFLOW + "@refs/heads/main",
-            GITHUB_ACTOR="release-bot[bot]", GHCR_TOKEN="fixture-secret")
+            GITHUB_ACTOR="release-bot[bot]", GHCR_TOKEN="fixture-secret", GITHUB_OUTPUT=str(root / "output"))
         self.config = json.dumps({"os": "linux", "architecture": "amd64", "config": {
             "Labels": {"org.opencontainers.image.revision": "a" * 40}, "Env": ["TOKEN=fixture-secret"]}}).encode()
         self.loaded_config = None
@@ -116,11 +116,8 @@ class ImagePublicationTests(unittest.TestCase):
                     tested = json.loads((root / "tested-image.json").read_text())
                     self.assertEqual(boundary.image_id == tested["config_digest"], not index)
                     publication.publish(root, boundary.environment)
-                record = json.loads((root / "unifi-publication.json").read_text())
-                self.assertEqual(record, {"schema_version": 1, **publication.context(boundary.environment), "images": [{
-                    "repository": publication.IMAGE, "tag": "sha-" + "a" * 40,
-                    "digest": publication.digest(boundary.registry()[0]), "platforms": ["linux/amd64"]}]})
-                self.assertNotIn("fixture-secret", json.dumps(tested) + json.dumps(record))
+                self.assertEqual((root / "output").read_text(), f"digest={publication.digest(boundary.registry()[0])}\n")
+                self.assertNotIn("fixture-secret", json.dumps(tested))
                 pushes = [argv[-1] for argv in boundary.calls if argv[:2] == ["docker", "push"]]
                 self.assertEqual(pushes, [publication.IMAGE + ":candidate-123-1"])
                 self.assertTrue(all(not path.exists() for path in boundary.configurations))
@@ -159,13 +156,12 @@ class ImagePublicationTests(unittest.TestCase):
                         key, value = {"attempt": ("GITHUB_RUN_ATTEMPT", "1"), "run": ("GITHUB_RUN_ID", "124"), "repository": ("GITHUB_REPOSITORY", "other/fork"),
                                       "workflow": ("GITHUB_WORKFLOW_REF", "wrong workflow"), "event": ("GITHUB_EVENT_NAME", "pull_request")}[defect]
                         boundary.environment[key] = value
-                    (root / "unifi-publication.json").write_text("stale receipt")
                     with self.assertRaises(publication.PublicationError):
                         publication.publish(root, boundary.environment)
-                self.assertFalse((root / "unifi-publication.json").exists())
+                self.assertFalse((root / "output").exists())
                 self.assertFalse(any(argv[:2] == ["docker", "push"] for argv in boundary.calls))
 
-    def test_failed_push_or_registry_proof_never_emits_a_receipt_and_never_retries_pushes(self):
+    def test_failed_push_or_registry_proof_never_reports_a_digest_and_never_retries_pushes(self):
         for defect in ("push", "config", "child-size", "child-platform", "ambiguous", "extended-duplicate"):
             with self.subTest(defect=defect), tempfile.TemporaryDirectory() as directory:
                 root = Path(directory)
@@ -190,7 +186,7 @@ class ImagePublicationTests(unittest.TestCase):
                     with self.assertRaises(publication.PublicationError) as error:
                         publication.publish(root, boundary.environment)
                 self.assertNotIn("fixture-secret", str(error.exception))
-                self.assertFalse((root / "unifi-publication.json").exists())
+                self.assertFalse((root / "output").exists())
                 pushes = [argv[-1] for argv in boundary.calls if argv[:2] == ["docker", "push"]]
                 self.assertEqual(len(pushes), 1)
                 self.assertTrue(all(not path.exists() for path in boundary.configurations))
@@ -206,20 +202,18 @@ class ImagePublicationTests(unittest.TestCase):
                     publication.record(root, boundary.environment)
                     with self.assertRaises(publication.PublicationError):
                         publication.publish(root, boundary.environment)
-                self.assertFalse((root / "unifi-publication.json").exists())
+                self.assertFalse((root / "output").exists())
 
     def test_a_later_attempt_publishes_the_image_an_earlier_one_tested(self):
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
             boundary, patched = self.fixture(root)
-            boundary.environment.update(GITHUB_EVENT_NAME="workflow_dispatch", GITHUB_OUTPUT=str(root / "output"))
+            boundary.environment.update(GITHUB_EVENT_NAME="workflow_dispatch")
             with patched:
                 publication.record(root, boundary.environment)
                 boundary.environment["GITHUB_RUN_ATTEMPT"] = "2"
                 publication.publish(root, boundary.environment)
-            record = json.loads((root / "unifi-publication.json").read_text())
-            self.assertEqual(record["run_attempt"], 2)
-            self.assertIn(f"digest={record['images'][0]['digest']}\n", (root / "output").read_text())
+            self.assertEqual((root / "output").read_text(), f"digest={publication.digest(boundary.registry()[0])}\n")
             pushes = [argv[-1] for argv in boundary.calls if argv[:2] == ["docker", "push"]]
             self.assertEqual(pushes, [publication.IMAGE + ":candidate-123-2"])
 
@@ -268,11 +262,6 @@ class ImagePublicationTests(unittest.TestCase):
         self.assertIn("attempt: ${{ github.run_attempt }}", workflow)
         self.assertIn("name: tested-image-${{ github.run_id }}-${{ needs.image.outputs.attempt }}", workflow)
         self.assertIn("steps.tested.outcome == 'success'", workflow)
-        retained = workflow.split("      - name: Retain verified publication record\n", 1)[1]
-        self.assertIn("if: steps.publish.outcome == 'success'", retained)
-        self.assertIn("name: unifi-publication-${{ github.run_id }}-${{ github.run_attempt }}", retained)
-        self.assertIn("path: ${{ runner.temp }}/tested-image/unifi-publication.json", retained)
-        self.assertIn("if-no-files-found: error", retained)
 
 
 if __name__ == "__main__":

@@ -177,10 +177,7 @@ def verify_registry(identity: str, expected: dict, environment: dict[str, str], 
 
 
 def publish(directory: Path, environment: dict[str, str]) -> None:
-    output = directory / "unifi-publication.json"
-    output.unlink(missing_ok=True)
     source = context(environment, publishing=True)
-    tag = "sha-" + source["source_commit"]
     actor, token = environment.get("GITHUB_ACTOR", ""), environment.get("GHCR_TOKEN", "")
     if not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9_\[\]-]{0,99}", actor) or not token:
         raise PublicationError("publication requires its workflow actor and registry credential")
@@ -197,9 +194,6 @@ def publish(directory: Path, environment: dict[str, str]) -> None:
         command(["docker", "push", reference], child)
         published = pushed_digest(reference, child)
         verify_registry(published, expected, child, Path(configuration) / "config.json")
-    output.write_text(json.dumps({"schema_version": 1, **source,
-        "images": [{"repository": IMAGE, "tag": tag, "digest": published, "platforms": ["linux/amd64"]}],
-    }, sort_keys=True) + "\n")
     if step_output := environment.get("GITHUB_OUTPUT"):
         with open(step_output, "a", encoding="utf-8") as stream:
             stream.write(f"digest={published}\n")

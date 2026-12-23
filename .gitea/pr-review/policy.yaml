@@ -25,7 +25,6 @@ intent_requirements:
     - .py
 review:
   llm_required: true
-  max_diff_chars: 80000
   max_comment_chars: 16000
   agent_enabled: true
   agent_max_steps: 15
@@ -42,7 +41,7 @@ sensitive_paths:
   - scripts/smoke_image.py
   - scripts/image_publication.py
   - .github/workflows/**
-  - .github/pr-review/**
+  - .gitea/pr-review/**
 impact_map:
   crates/unifi-api/**: "UniFi controller credential, request, response-bound, and capability-detection boundary"
   crates/unifi-mcp/**: "Model-visible schemas, tool dispatch, annotations, response fidelity, and gateway classification registry"
@@ -55,7 +54,7 @@ impact_map:
   scripts/smoke_image.py: "Isolated source-image startup and liveness tests"
   scripts/image_publication.py: "Commit image identity and GHCR publication checks"
   .github/workflows/**: "CI, tested image transfer, and GHCR publication boundary"
-  .github/pr-review/**: "AERB review and security policy"
+  .gitea/pr-review/**: "AERB review and security policy"
 research:
   enabled: true
   max_collect_steps: 15
