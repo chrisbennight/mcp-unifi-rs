@@ -11,7 +11,6 @@ case "${GITHUB_EVENT_NAME:?event is required}" in
   workflow_dispatch|schedule) full=true ;;
   push|pull_request)
     full=false
-    if [[ "$GITHUB_EVENT_NAME" == push && "${GITHUB_REF:-}" == refs/tags/* ]]; then full=true; fi
     ;;
   *) echo 'Unsupported CI event' >&2; exit 1 ;;
 esac
@@ -38,7 +37,7 @@ else
       crates/unifi-server/src/collector/tests.rs|crates/*/tests/*|crates/*/benches/*) rust=true ;;
       crates/*/*.md) docs=true ;;
       crates/*) rust=true; image=true ;;
-      Dockerfile|.dockerignore|scripts/check_build_context.py|scripts/smoke_image.py|scripts/image_tags.py|scripts/image_publication.py|scripts/qualify_*|scripts/build*|LICENSE|THIRD_PARTY_NOTICES.md)
+      Dockerfile|.dockerignore|scripts/check_build_context.py|scripts/smoke_image.py|scripts/image_publication.py|scripts/qualify_*|scripts/build*|LICENSE|THIRD_PARTY_NOTICES.md)
         image=true ;;
       compose*.yml|.env*.example) compose=true ;;
     esac
@@ -53,6 +52,8 @@ else
     esac
     case "$path" in
       crates/unifi-server/src/collector/tests.rs|crates/*/tests/*|crates/*/benches/*|crates/*/*.md) ;;
+      # This workflow decides how the published image is built.
+      .github/workflows/build.yml) publish=true ;;
       Cargo.toml|Cargo.lock|rust-toolchain.toml|rust-toolchain|.cargo/*|crates/*|Dockerfile|.dockerignore|LICENSE|THIRD_PARTY_NOTICES.md) publish=true ;;
     esac
     if [[ ! -e "$path" ]]; then docs=true; fi

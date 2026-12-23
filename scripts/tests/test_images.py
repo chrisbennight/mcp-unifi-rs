@@ -15,33 +15,7 @@ def load(name):
     return module
 
 
-tags = load("image_tags")
 smoke = load("smoke_image")
-
-
-class ImageTagsTests(unittest.TestCase):
-    def test_main_updates_latest_and_full_source_tag(self):
-        self.assertEqual(tags.image_tags("a" * 40, "refs/heads/main"), ["sha-" + "a" * 40, "latest"])
-
-    def test_version_push_never_updates_latest(self):
-        for version in ("v1.2.3", "v1.2.3-rc.1"):
-            self.assertEqual(tags.image_tags("b" * 40, "refs/tags/" + version), ["sha-" + "b" * 40, version])
-
-    def test_rejects_untrusted_or_unpublishable_inputs(self):
-        for sha in ("a" * 12, "A" * 40, "$(id)", "a" * 40 + "\n"):
-            with self.subTest(sha=sha), self.assertRaises(ValueError):
-                tags.image_tags(sha, "refs/heads/main")
-        for ref in ("refs/pull/1/merge", "refs/heads/feature", "refs/tags/latest", "refs/tags/v1.2.3\nlatest", "refs/tags/v1.2.3-$(id)", "refs/tags/v1.2.3-" + "x" * 128):
-            with self.subTest(ref=ref), self.assertRaises(ValueError):
-                tags.image_tags("a" * 40, ref)
-
-    def test_invalid_cli_input_emits_no_tags(self):
-        result = subprocess.run(
-            ["python3", str(SCRIPTS / "image_tags.py"), "--sha", "a" * 40, "--ref", "refs/pull/1/merge"],
-            capture_output=True, text=True,
-        )
-        self.assertNotEqual(result.returncode, 0)
-        self.assertEqual(result.stdout, "")
 
 
 class ImageSmokeTests(unittest.TestCase):

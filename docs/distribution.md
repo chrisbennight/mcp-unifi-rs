@@ -24,7 +24,7 @@ do not require Skopeo.
 Checks select the changed inputs. Markdown runs documentation checks; Rust tests
 run without building an image. Runtime and image packaging changes select the
 image, while Compose examples select their configuration check. The tracked
-source secret scan runs for every candidate. Manual runs and version tags select
+source secret scan runs for every candidate. Manual runs select
 all checks; missing Git history fails selection. Existing check names remain
 required even when their costly steps are skipped.
 
@@ -32,16 +32,22 @@ The smoke test uses the image tagged for that commit and disables registry pulls
 If the locally built image is missing, validation fails rather than testing a
 different image downloaded under the same tag.
 
-Each publication gets `sha-<full-commit>`. A push to `main` with image inputs also updates `latest`;
-a version tag such as `v1.2.3` publishes that version without moving `latest`.
-Version tags must match the format enforced by [image_tags.py](../scripts/image_tags.py).
-A rebuilt tag can identify different bytes, so use a registry digest for a
-repeatable deployment. Package visibility and pull permissions are separate
+Every push to `main` with image inputs, and every manual run on `main`, publishes its newest commit as
+`sha-<full-commit>` and then moves `latest` forward; `latest` never moves back to an older commit. A version tag such
+as `v1.2.3` runs the [release workflow](../.github/workflows/release.yml), which adds
+that version to the image `main` already published for the tagged commit. It does
+not build, does not move `latest`, and fails if there is no such image or `main` did not attest it.
+Each attempt pushes its image under a temporary `candidate-<run ID>-<attempt>` tag. The commit
+tag is assigned last, after the attestation and the publication record. If a run fails before
+that, re-run its failed jobs within a day, while the tested image is still stored; later, re-run
+all jobs. A new run for a commit that already has its tag builds nothing and succeeds. If another
+run publishes the commit first, a re-run of the failed jobs fails and the published image stays. Someone with package access
+can still move a tag, so use a registry digest for a repeatable deployment. Package visibility and pull permissions are separate
 from repository visibility.
 
 ## Verify and retain a deployment
 
-1. Select a successful main or version-tag build that completed image publication in
+1. Select a successful main build that completed image publication in
    [GitHub Actions](https://github.com/chrisbennight/mcp-unifi-rs/actions/workflows/build.yml)
    and record its full source revision.
 2. Pull the corresponding `sha-<full-commit>` image, authenticating to GHCR if
@@ -67,23 +73,25 @@ the scanner could not determine them.
 The checksum for `image.tar` describes the saved Docker archive, available for
 one day on publishing runs. The attempt-specific `tested-image` artifact also
 contains `tested-image.json`, which binds the archive and configuration digests
-to the source workflow and attempt. These digests differ from a registry
+to the source workflow and the attempt that tested the image. If only the publishing job
+is repeated, its publication record has a later attempt number. These digests differ from a registry
 manifest digest.
 
-After every intended tag verifies against the tested configuration, CI retains
+After the pushed image verifies against the tested configuration, CI retains
 `unifi-publication.json` in `unifi-publication-<run ID>-<run attempt>`. It records
 the canonical source repository, full revision, source ref, designated workflow,
-run and attempt, verified revision tag, immutable manifest digest, and platform.
-Failed or skipped publication cannot upload this record; stale outputs are
+run and attempt, the commit tag that is assigned next, immutable manifest digest, and platform.
+A record is uploaded only after the pushed image is verified and attested, but before the commit
+tag is assigned; if the run fails after that, the tag may name another run's image. Stale outputs are
 removed before validation. Consumers must authenticate the designated successful
 workflow run and its artifact. The unsigned record grants no deployment authority.
 Checksums detect a mismatched download but do not authenticate its author.
 Inventories are not vulnerability scans or signed attestations. Preserve them
 before Actions retention expires if you need a longer record.
 
-GitHub build attestations were considered but are not enabled. For private
-repositories they require an eligible Enterprise Cloud plan; access has not
-been established here. The tested-image transfer currently uses `docker save`
+CI attests each published image with a GitHub build attestation, and a release
+needs one from `main`. A private repository needs an eligible Enterprise Cloud
+plan for this. The tested-image transfer currently uses `docker save`
 and `docker load`, so it does not claim to preserve BuildKit attestations. See
 [GitHub's availability and verification requirements](https://docs.github.com/en/actions/how-tos/secure-your-work/use-artifact-attestations/use-artifact-attestations).
 

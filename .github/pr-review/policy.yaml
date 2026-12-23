@@ -39,8 +39,8 @@ sensitive_paths:
   - crates/unifi-server/src/main.rs
   - crates/unifi-server/src/server.rs
   - Dockerfile
-  - scripts/image_tags.py
   - scripts/smoke_image.py
+  - scripts/image_publication.py
   - .github/workflows/**
   - .github/pr-review/**
 impact_map:
@@ -52,8 +52,8 @@ impact_map:
   crates/unifi-server/src/main.rs: "Transport selection and payload-safe application logging"
   crates/unifi-server/src/server.rs: "Gateway ingress and request limits"
   Dockerfile: "Published non-root service image and build supply chain"
-  scripts/image_tags.py: "Validation of image publication tags"
   scripts/smoke_image.py: "Isolated source-image startup and liveness tests"
+  scripts/image_publication.py: "Commit image identity and GHCR publication checks"
   .github/workflows/**: "CI, tested image transfer, and GHCR publication boundary"
   .github/pr-review/**: "AERB review and security policy"
 research:
