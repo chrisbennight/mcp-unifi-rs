@@ -32,13 +32,15 @@ The smoke test uses the image tagged for that commit and disables registry pulls
 If the locally built image is missing, validation fails rather than testing a
 different image downloaded under the same tag.
 
-Every push to `main` with image inputs, and every manual run on `main`, publishes `sha-<full-commit>` and then moves
-`latest` forward; `latest` never moves back to an older commit. A version tag such
+Every push to `main` with image inputs, and every manual run on `main`, publishes its newest commit as
+`sha-<full-commit>` and then moves `latest` forward; `latest` never moves back to an older commit. A version tag such
 as `v1.2.3` runs the [release workflow](../.github/workflows/release.yml), which adds
 that version to the image `main` already published for the tagged commit. It does
 not build, does not move `latest`, and fails if there is no such image or `main` did not attest it.
-A repeated run keeps the image a commit already has, and only if `main` attested it.
-If the attestation failed, re-run the failed jobs of that run. Someone with package access
+Each attempt pushes its image under a temporary `candidate-<run ID>-<attempt>` tag. The commit
+tag is assigned last, after the attestation and the publication record. If a run fails before
+that, re-run its failed jobs within a day, while the tested image is still stored; later, re-run
+all jobs. A run for a commit that already has its tag publishes nothing and succeeds. Someone with package access
 can still move a tag, so use a registry digest for a repeatable deployment. Package visibility and pull permissions are separate
 from repository visibility.
 
@@ -73,10 +75,10 @@ contains `tested-image.json`, which binds the archive and configuration digests
 to the source workflow and attempt. These digests differ from a registry
 manifest digest.
 
-After the commit tag verifies against the tested configuration, CI retains
+After the pushed image verifies against the tested configuration, CI retains
 `unifi-publication.json` in `unifi-publication-<run ID>-<run attempt>`. It records
 the canonical source repository, full revision, source ref, designated workflow,
-run and attempt, verified revision tag, immutable manifest digest, and platform.
+run and attempt, the commit tag that is assigned next, immutable manifest digest, and platform.
 Failed or skipped publication cannot upload this record; stale outputs are
 removed before validation. Consumers must authenticate the designated successful
 workflow run and its artifact. The unsigned record grants no deployment authority.

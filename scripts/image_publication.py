@@ -114,6 +114,10 @@ def verify(directory: Path, environment: dict[str, str]) -> dict:
     with (directory / "tested-image.json").open("rb") as source:
         recorded = json_object(source.read(MAX_JSON + 1))
     expected = {"schema_version": 1, **context(environment), **archive_identity(directory, environment)}
+    # A re-run of only the publishing job uses the image that an earlier attempt of this run tested.
+    attempt = recorded.get("run_attempt")
+    if type(attempt) is int and 0 < attempt <= expected["run_attempt"]:
+        expected["run_attempt"] = attempt
     if recorded != expected:
         raise PublicationError("tested image record is stale or differs from its source archive")
     return expected
@@ -175,12 +179,12 @@ def publish(directory: Path, environment: dict[str, str]) -> None:
         command(["docker", "load", "--input", str(directory / "image.tar")], child)
         identity = loaded_image(expected, child)
         command(["docker", "login", "ghcr.io", "--username", actor, "--password-stdin"], child, input=token.encode())
-        reference = IMAGE + ":" + tag
+        # The workflow assigns the commit tag after the evidence for this image is complete.
+        candidate = f"candidate-{source['run_id']}-{source['run_attempt']}"
+        reference = IMAGE + ":" + candidate
         command(["docker", "tag", identity, reference], child)
-        # A commit keeps its first image. The check below still compares it with the tested one.
-        if environment.get("ALREADY_PUBLISHED") != "true":
-            command(["docker", "push", reference], child)
-        published = registry_digest(tag, expected, child, Path(configuration) / "config.json")
+        command(["docker", "push", reference], child)
+        published = registry_digest(candidate, expected, child, Path(configuration) / "config.json")
     output.write_text(json.dumps({"schema_version": 1, **source,
         "images": [{"repository": IMAGE, "tag": tag, "digest": published, "platforms": ["linux/amd64"]}],
     }, sort_keys=True) + "\n")

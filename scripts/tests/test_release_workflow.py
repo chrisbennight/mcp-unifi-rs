@@ -1,5 +1,6 @@
 """Run the shell steps that move image tags, with stand-ins for the registry and GitHub."""
 
+from itertools import takewhile
 import os
 from pathlib import Path
 import subprocess
@@ -23,10 +24,13 @@ case "$1 $2 $3" in
     fi
     if [ ! -f "$tag" ]; then echo "ERROR: $4: not found" >&2; exit 1; fi
     cat "$tag" ;;
-  "buildx imagetools create") echo "$*" >> "$STATE/created" ;;
-  "pull ghcr.io/"*) echo pull >> "$STATE/pulled" ;;
+  "buildx imagetools create")
+    echo "$*" >> "$STATE/created"
+    printf '%s' "${7##*@}" > "$STATE/tags/${6##*:}" ;;
   "pull --quiet "*) test ! -f "$STATE/pull-fails" ;;
   "image inspect "*) cat "$STATE/tags/latest" ;;
+  "login ghcr.io --username"|"logout ghcr.io "|"pull ghcr.io/"*) ;;
+  *) echo "unexpected docker command: $*" >&2; exit 1 ;;
 esac
 """
 GH = """#!/bin/sh
@@ -38,7 +42,9 @@ test -f "$STATE/attested"
 def step_script(workflow, name):
     text = (ROOT / ".github/workflows" / workflow).read_text()
     step = text.split("      - name: " + name + "\n", 1)[1].split("\n      - ", 1)[0]
-    return textwrap.dedent(step.split("        run: |\n", 1)[1])
+    script = step.split("        run: |\n", 1)[1].splitlines(keepends=True)
+    # The last step of a job ends where the indentation does.
+    return textwrap.dedent("".join(takewhile(lambda line: line.startswith(" " * 10) or not line.strip(), script)))
 
 
 class WorkflowStepTests(unittest.TestCase):
@@ -103,24 +109,41 @@ class WorkflowStepTests(unittest.TestCase):
         self.assertNotEqual(self.release(version=OTHER).returncode, 0)
         self.assertEqual(self.created(), [])
 
-    def test_a_published_image_is_used_again(self):
-        output = self.state / "output"
-        step = "Look for a published image"
-        environment = {"IMAGE": "ghcr.io/chrisbennight/mcp-unifi-rs", "GITHUB_OUTPUT": str(output),
-                       "RUNNER_TEMP": str(self.state)}
-        self.assertEqual(self.run_step("build.yml", step, **environment).returncode, 0)
+    def test_a_run_publishes_only_a_commit_without_a_tag(self):
+        output, tag = self.state / "output", "sha-" + COMMIT
+        def look():
+            return self.run_step("build.yml", "Look for the commit tag", GITHUB_OUTPUT=str(output)).returncode
+        self.assertEqual(look(), 0)
         self.assertFalse(output.exists())
-        (self.state / "unreadable" / ("sha-" + COMMIT)).touch()
-        self.assertNotEqual(self.run_step("build.yml", step, **environment).returncode, 0)
+        (self.state / "unreadable" / tag).touch()
+        self.assertNotEqual(look(), 0)
         self.assertFalse(output.exists())
-        (self.state / "unreadable" / ("sha-" + COMMIT)).unlink()
-        (self.state / "tags" / ("sha-" + COMMIT)).write_text(DIGEST)
-        self.assertNotEqual(self.run_step("build.yml", step, **environment).returncode, 0, "main did not attest it")
-        self.assertFalse(output.exists())
-        (self.state / "attested").touch()
-        self.assertEqual(self.run_step("build.yml", step, **environment).returncode, 0)
+        (self.state / "unreadable" / tag).unlink()
+        (self.state / "tags" / tag).write_text(DIGEST)
+        self.assertEqual(look(), 0)
         self.assertEqual(output.read_text(), "published=true\n")
-        self.assertTrue((self.state / "pulled").exists())
+
+    def test_the_commit_tag_is_assigned_once(self):
+        image, tag = "ghcr.io/chrisbennight/mcp-unifi-rs", "sha-" + COMMIT
+        def assign():
+            return self.run_step("build.yml", "Assign the commit tag", IMAGE=image, IMAGE_DIGEST=DIGEST).returncode
+        (self.state / "unreadable" / tag).touch()
+        self.assertNotEqual(assign(), 0)
+        self.assertEqual(self.created(), [])
+        (self.state / "unreadable" / tag).unlink()
+        self.assertEqual(assign(), 0)
+        self.assertEqual((self.state / "tags" / tag).read_text(), DIGEST)
+        (self.state / "tags" / tag).write_text(OTHER)
+        self.assertEqual(assign(), 0)
+        self.assertEqual((self.state / "tags" / tag).read_text(), OTHER, "an existing image was replaced")
+        self.assertEqual(len(self.created()), 1)
+
+    def test_the_commit_tag_follows_the_evidence(self):
+        text = (ROOT / ".github/workflows/build.yml").read_text()
+        publish, tag = text.split("\n  publish:\n", 1)[1].split("\n  tag:\n", 1)
+        self.assertIn("needs.find.outputs.published != 'true'", publish.split("    steps:\n", 1)[0])
+        self.assertLess(publish.index("uses: actions/attest@"), publish.index("name: Retain verified publication record"))
+        self.assertTrue(tag.startswith("    needs: publish\n"))
 
     def commit(self, message):
         git = ["git", "-c", "user.name=synthetic", "-c", "user.email=synthetic@example.invalid",
