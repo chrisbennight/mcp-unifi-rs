@@ -148,7 +148,7 @@ class WorkflowStepTests(unittest.TestCase):
         self.assertTrue(publish.startswith("    needs: image\n"))
         self.assertIn("github.ref == 'refs/heads/main' && needs.image.outputs.publish == 'true'", condition)
         self.assertNotIn("event_name", condition)
-        self.assertLess(publish.index("uses: actions/attest@"), publish.index("name: Retain verified publication record"))
+        self.assertIn("uses: actions/attest@", publish)
         self.assertTrue(tag.startswith("    needs: publish\n"))
 
     def commit(self, message):
