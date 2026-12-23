@@ -10,8 +10,10 @@ on:
 permissions:
   contents: read
 
+# Runs for different commits of main never wait for or cancel each other. Runs for one commit take
+# turns, so that it gets one image.
 concurrency:
-  group: ${{ github.workflow }}-${{ github.event_name == 'pull_request' && github.ref || github.run_id }}
+  group: ${{ github.workflow }}-${{ github.event_name == 'pull_request' && github.ref || github.sha }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
@@ -74,7 +76,7 @@ jobs:
 
       # A commit is published once: a repeated run tests and records the image that already has the tag.
       - name: Look for a published image
-        if: github.ref == 'refs/heads/main' && steps.scope.outputs.publish == 'true'
+        if: github.repository == 'chrisbennight/mcp-unifi-rs' && github.ref == 'refs/heads/main' && steps.scope.outputs.publish == 'true'
         id: existing
         env:
           GHCR_TOKEN: ${{ secrets.GITHUB_TOKEN }}
