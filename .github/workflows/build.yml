@@ -14,7 +14,7 @@ permissions:
 # turns, so that it gets one image.
 concurrency:
   group: ${{ github.workflow }}-${{ github.ref == 'refs/heads/main' && github.sha || github.ref }}
-  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+  cancel-in-progress: ${{ github.ref != 'refs/heads/main' }}
 
 jobs:
   test:
@@ -29,6 +29,7 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 30
     permissions:
+      attestations: read
       contents: read
       packages: read
     env:
@@ -79,6 +80,7 @@ jobs:
         if: github.repository == 'chrisbennight/mcp-unifi-rs' && github.ref == 'refs/heads/main' && steps.scope.outputs.publish == 'true'
         id: existing
         env:
+          GH_TOKEN: ${{ github.token }}
           GHCR_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
           image="${IMAGE}:sha-${GITHUB_SHA}"
@@ -86,6 +88,9 @@ jobs:
           trap 'docker logout ghcr.io' EXIT
           if docker buildx imagetools inspect "$image" > /dev/null 2> "$RUNNER_TEMP/inspect.err"; then
             docker pull "$image"
+            # Only an image that main attested may be used again and attested by this run.
+            gh attestation verify "oci://$image" --repo "$GITHUB_REPOSITORY" \
+              --source-ref refs/heads/main --source-digest "$GITHUB_SHA"
             echo "published=true" >> "$GITHUB_OUTPUT"
           elif [[ "$(<"$RUNNER_TEMP/inspect.err")" != "ERROR: $image: not found" ]]; then
             cat "$RUNNER_TEMP/inspect.err" >&2

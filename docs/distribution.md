@@ -37,7 +37,8 @@ Every push to `main` with image inputs, and every manual run on `main`, publishe
 as `v1.2.3` runs the [release workflow](../.github/workflows/release.yml), which adds
 that version to the image `main` already published for the tagged commit. It does
 not build, does not move `latest`, and fails if there is no such image or `main` did not attest it.
-A repeated run keeps the image a commit already has. Someone with package access
+A repeated run keeps the image a commit already has, and only if `main` attested it.
+If the attestation failed, re-run the failed jobs of that run. Someone with package access
 can still move a tag, so use a registry digest for a repeatable deployment. Package visibility and pull permissions are separate
 from repository visibility.
 
