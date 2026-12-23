@@ -31,7 +31,6 @@ class DockerRegistryBoundary:
                                     "digest": publication.digest(self.config), "size": len(self.config)}, "layers": []}
         self.index = index
         self.index_change = None
-        self.tag_change = None
         self.calls = []
         self.configurations = []
         self.fail = None
@@ -76,8 +75,6 @@ class DockerRegistryBoundary:
                 if reference.startswith("@") and reference[1:] not in documents:
                     return subprocess.CompletedProcess(argv, 1, stdout=b"", stderr=b"fixture-secret")
                 output = documents[reference[1:]] if reference.startswith("@") else root
-                if self.tag_change and reference == ":latest":
-                    output = self.tag_change(output)
             else:
                 raise AssertionError("unexpected image evidence transport")
         elif argv[:2] not in (["docker", "load"], ["docker", "tag"], ["docker", "push"]):
@@ -119,7 +116,7 @@ class ImagePublicationTests(unittest.TestCase):
                     "digest": publication.digest(boundary.registry()[0]), "platforms": ["linux/amd64"]}]})
                 self.assertNotIn("fixture-secret", json.dumps(tested) + json.dumps(record))
                 pushes = [argv[-1] for argv in boundary.calls if argv[:2] == ["docker", "push"]]
-                self.assertEqual(pushes, [publication.IMAGE + ":sha-" + "a" * 40, publication.IMAGE + ":latest"])
+                self.assertEqual(pushes, [publication.IMAGE + ":sha-" + "a" * 40])
                 self.assertTrue(all(not path.exists() for path in boundary.configurations))
 
     def test_invalid_archive_platform_revision_or_loaded_configuration_cannot_be_recorded(self):
@@ -161,7 +158,7 @@ class ImagePublicationTests(unittest.TestCase):
                 self.assertFalse(any(argv[:2] == ["docker", "push"] for argv in boundary.calls))
 
     def test_failed_push_or_registry_proof_never_emits_a_receipt_and_never_retries_pushes(self):
-        for defect in ("push", "config", "child-size", "child-platform", "ambiguous", "extended-duplicate", "tag-drift"):
+        for defect in ("push", "config", "child-size", "child-platform", "ambiguous", "extended-duplicate"):
             with self.subTest(defect=defect), tempfile.TemporaryDirectory() as directory:
                 root = Path(directory)
                 boundary, patched = self.fixture(root, index=defect in {"child-size", "child-platform", "ambiguous", "extended-duplicate"})
@@ -175,34 +172,31 @@ class ImagePublicationTests(unittest.TestCase):
                         boundary.index_change = lambda value: value["manifests"][0].update(size=1)
                     elif defect == "child-platform":
                         boundary.index_change = lambda value: value["manifests"][0]["platform"].update(architecture="arm64")
-                    elif defect in {"ambiguous", "extended-duplicate"}:
+                    else:
                         def duplicate(value):
                             other = copy.deepcopy(value["manifests"][0])
                             if defect == "extended-duplicate":
                                 other["platform"]["os.features"] = []
                             value["manifests"].append(other)
                         boundary.index_change = duplicate
-                    else:
-                        boundary.tag_change = lambda raw: raw + b" "
                     with self.assertRaises(publication.PublicationError) as error:
                         publication.publish(root, boundary.environment)
                 self.assertNotIn("fixture-secret", str(error.exception))
                 self.assertFalse((root / "unifi-publication.json").exists())
                 pushes = [argv[-1] for argv in boundary.calls if argv[:2] == ["docker", "push"]]
-                self.assertEqual(len(pushes), 1 if defect == "push" else 2)
-                self.assertEqual(len(pushes), len(set(pushes)))
+                self.assertEqual(len(pushes), 1)
                 self.assertTrue(all(not path.exists() for path in boundary.configurations))
 
-    def test_version_channel_preserves_alias_without_advancing_latest(self):
+    def test_a_version_tag_cannot_publish_a_build(self):
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
             boundary, patched = self.fixture(root)
             boundary.environment.update(GITHUB_REF="refs/tags/v1.2.3", GITHUB_WORKFLOW_REF=publication.REPOSITORY + "/" + publication.WORKFLOW + "@refs/tags/v1.2.3")
             with patched:
                 publication.record(root, boundary.environment)
-                publication.publish(root, boundary.environment)
-            self.assertEqual([argv[-1] for argv in boundary.calls if argv[:2] == ["docker", "push"]],
-                             [publication.IMAGE + ":sha-" + "a" * 40, publication.IMAGE + ":v1.2.3"])
+                with self.assertRaises(publication.PublicationError):
+                    publication.publish(root, boundary.environment)
+            self.assertFalse(any(argv[:2] == ["docker", "push"] for argv in boundary.calls))
 
     def test_pull_request_can_qualify_the_archive_without_publication_authority(self):
         with tempfile.TemporaryDirectory() as directory:

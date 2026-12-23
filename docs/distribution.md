@@ -24,7 +24,7 @@ do not require Skopeo.
 Checks select the changed inputs. Markdown runs documentation checks; Rust tests
 run without building an image. Runtime and image packaging changes select the
 image, while Compose examples select their configuration check. The tracked
-source secret scan runs for every candidate. Manual runs and version tags select
+source secret scan runs for every candidate. Manual runs select
 all checks; missing Git history fails selection. Existing check names remain
 required even when their costly steps are skipped.
 
@@ -32,16 +32,18 @@ The smoke test uses the image tagged for that commit and disables registry pulls
 If the locally built image is missing, validation fails rather than testing a
 different image downloaded under the same tag.
 
-Each publication gets `sha-<full-commit>`. A push to `main` with image inputs also updates `latest`;
-a version tag such as `v1.2.3` publishes that version without moving `latest`.
-Version tags must match the format enforced by [image_tags.py](../scripts/image_tags.py).
+Every push to `main` with image inputs publishes `sha-<full-commit>` and then moves
+`latest` forward; `latest` never moves back to an older commit. A version tag such
+as `v1.2.3` runs the [release workflow](../.github/workflows/release.yml), which adds
+that version to the image `main` already published for the tagged commit. It does
+not build, does not move `latest`, and fails if there is no such image.
 A rebuilt tag can identify different bytes, so use a registry digest for a
 repeatable deployment. Package visibility and pull permissions are separate
 from repository visibility.
 
 ## Verify and retain a deployment
 
-1. Select a successful main or version-tag build that completed image publication in
+1. Select a successful main build that completed image publication in
    [GitHub Actions](https://github.com/chrisbennight/mcp-unifi-rs/actions/workflows/build.yml)
    and record its full source revision.
 2. Pull the corresponding `sha-<full-commit>` image, authenticating to GHCR if

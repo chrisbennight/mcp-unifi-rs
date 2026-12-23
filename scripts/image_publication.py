@@ -12,8 +12,6 @@ import re
 import subprocess
 import tempfile
 
-from image_tags import image_tags
-
 REPOSITORY = "chrisbennight/mcp-unifi-rs"
 IMAGE = "ghcr.io/" + REPOSITORY
 WORKFLOW = ".github/workflows/build.yml"
@@ -69,9 +67,8 @@ def context(environment: dict[str, str], *, publishing=False) -> dict:
         if not re.fullmatch(r"[1-9][0-9]{0,19}", environment.get(key, "")):
             raise PublicationError("image evidence requires a complete workflow run and attempt")
     if publishing:
-        if repository != REPOSITORY or environment.get("GITHUB_EVENT_NAME") != "push":
-            raise PublicationError("publication requires a push to the canonical repository")
-        image_tags(sha, ref)
+        if repository != REPOSITORY or environment.get("GITHUB_EVENT_NAME") != "push" or ref != "refs/heads/main":
+            raise PublicationError("publication requires a push to main in the canonical repository")
     return {"source_repository": repository, "source_commit": sha, "source_ref": ref, "workflow": WORKFLOW,
             "run_id": int(environment["GITHUB_RUN_ID"]), "run_attempt": int(environment["GITHUB_RUN_ATTEMPT"])}
 
@@ -168,7 +165,7 @@ def publish(directory: Path, environment: dict[str, str]) -> None:
     output = directory / "unifi-publication.json"
     output.unlink(missing_ok=True)
     source = context(environment, publishing=True)
-    tags = image_tags(source["source_commit"], source["source_ref"])
+    tag = "sha-" + source["source_commit"]
     actor, token = environment.get("GITHUB_ACTOR", ""), environment.get("GHCR_TOKEN", "")
     if not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9_\[\]-]{0,99}", actor) or not token:
         raise PublicationError("publication requires its workflow actor and registry credential")
@@ -178,16 +175,12 @@ def publish(directory: Path, environment: dict[str, str]) -> None:
         command(["docker", "load", "--input", str(directory / "image.tar")], child)
         identity = loaded_image(expected, child)
         command(["docker", "login", "ghcr.io", "--username", actor, "--password-stdin"], child, input=token.encode())
-        for tag in tags:
-            reference = IMAGE + ":" + tag
-            command(["docker", "tag", identity, reference], child)
-            command(["docker", "push", reference], child)
-        verified = {registry_digest(tag, expected, child, Path(configuration) / "config.json") for tag in tags}
-        if len(verified) != 1:
-            raise PublicationError("published tags identify different manifests")
-        published = verified.pop()
+        reference = IMAGE + ":" + tag
+        command(["docker", "tag", identity, reference], child)
+        command(["docker", "push", reference], child)
+        published = registry_digest(tag, expected, child, Path(configuration) / "config.json")
     output.write_text(json.dumps({"schema_version": 1, **source,
-        "images": [{"repository": IMAGE, "tag": tags[0], "digest": published, "platforms": ["linux/amd64"]}],
+        "images": [{"repository": IMAGE, "tag": tag, "digest": published, "platforms": ["linux/amd64"]}],
     }, sort_keys=True) + "\n")
 
 
