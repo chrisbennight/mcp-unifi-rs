@@ -256,14 +256,18 @@ impl UnifiMcp {
                 None,
             ));
         }
-        // A preview must not describe a block when the native write would allow.
+        // Operators need to know which action will take effect immediately.
         let action = record
             .get("action")
             .and_then(|value| super::firewall_attribute_name(value, "type"))
             .ok_or_else(unknown)?;
-        if policy["action"] != action {
+        let enabled = record
+            .get("enabled")
+            .and_then(Value::as_bool)
+            .ok_or_else(unknown)?;
+        if policy["action"] != action || policy["enabled"] != enabled {
             return Err(McpError::invalid_params(
-                "policy action differs between reads, refresh before editing",
+                "policy action or enabled state differs between reads, refresh before editing",
                 None,
             ));
         }
