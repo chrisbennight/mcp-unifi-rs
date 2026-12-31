@@ -138,7 +138,7 @@ not a promise for every controller version.
 | Network version, sites, device inventory/detail/statistics | Network Integration API |
 | Guest authorization and its client ID resolution | Network Integration API |
 | Device restart and port power cycle | Network Integration API |
-| Zone-based firewall zones/policies and hotspot vouchers | Network Integration API |
+| Zone-based firewall zones/policies and hotspot vouchers | Network Integration API, plus native v2 for firewall device selections |
 | Official client and device inventory, networks, Wi-Fi broadcasts, ACL/DNS/traffic lists and lifecycle | Network Integration API |
 | Health, connected-client context and complete diagnostic source records | Network legacy API |
 | Wireless updates, client block/unblock/reconnect, device locate | Network legacy API |
@@ -219,6 +219,9 @@ Unknown properties survive that round trip. An external edit between the read
 and replacement can be overwritten; this implementation uses no conditional
 update. The preview warns about that window. Readback reports what persisted.
 Full policy authoring is available through `firewall_policies_configure`.
+For device membership the server uses the [native policy interface](https://github.com/ubiquiti-community/go-unifi/blob/main/unifi/firewall_policy.generated.go)
+and preserves [device selection](https://github.com/ubiquiti-community/terraform-provider-unifi/issues/575)
+through `source.client_macs`. A MAC replacement requires a verified source mode.
 
 ## VPN configuration
 

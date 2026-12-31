@@ -1378,3 +1378,209 @@ async fn a_request_that_changes_nothing_is_refused_before_any_controller_call() 
         unknown.message
     );
 }
+
+const NATIVE: &str = "/proxy/network/v2/api/site/default/firewall-policies";
+const ONE: &str = "02:00:00:00:00:01";
+const TWO: &str = "02:00:00:00:00:02";
+const THREE: &str = "02:00:00:00:00:03";
+
+fn native_policy() -> serde_json::Value {
+    serde_json::json!({"_id":"native-id","index":2000,"name":"allow iot to internet",
+        "enabled":true,"logging":false,"action":"BLOCK","extension":{"preserve":true},
+        "source":{"matching_target":"CLIENT","matching_target_type":"SPECIFIC",
+            "client_macs":[ONE,TWO],"zone_id":"native-zone"}})
+}
+
+async fn mount_sources(server: &MockServer, native: serde_json::Value, reads: u64) {
+    use serde_json::json;
+    mount_site(server).await;
+    let mut record = stored(true, "BLOCK");
+    record["source"]["trafficFilter"] =
+        json!({"type":"MAC_ADDRESS","macAddressFilter":{"macAddresses":[TWO,ONE]}});
+    Mock::given(method("GET"))
+        .and(path(format!(
+            "{INTEGRATION}/sites/{SITE_ID}/firewall/policies/{POLICY}"
+        )))
+        .respond_with(ResponseTemplate::new(200).set_body_json(record))
+        .mount(server)
+        .await;
+    Mock::given(method("POST"))
+        .and(path("/api/auth/login"))
+        .respond_with(
+            ResponseTemplate::new(200)
+                .insert_header("x-csrf-token", "fixture")
+                .set_body_json(json!({})),
+        )
+        .mount(server)
+        .await;
+    Mock::given(method("GET"))
+        .and(path(NATIVE))
+        .respond_with(ResponseTemplate::new(200).set_body_json(json!([native])))
+        .up_to_n_times(reads)
+        .mount(server)
+        .await;
+}
+
+#[tokio::test]
+async fn detail_distinguishes_named_devices_and_raw_macs_and_guards_replacement() {
+    use serde_json::json;
+    for raw in [false, true] {
+        let server = MockServer::start().await;
+        let mut native = native_policy();
+        if raw {
+            native["source"] =
+                json!({"matching_target":"MAC","matching_target_type":"SPECIFIC","macs":[ONE,TWO]});
+        }
+        mount_sources(&server, native, 2).await;
+        Mock::given(method("GET"))
+            .and(path("/proxy/network/api/s/default/stat/sta"))
+            .respond_with(
+                ResponseTemplate::new(200)
+                    .set_body_json(json!({"meta":{"rc":"ok"},"data":[{"mac":ONE,"name":"Lamp"}]})),
+            )
+            .mount(&server)
+            .await;
+        let handler = handler_for(&server);
+        let mut detail =
+            update(&json!({"id":POLICY,"kind":"firewallPolicies","includeSourceSelection":true}));
+        detail.name = "network_policy_detail".into();
+        let output = handler
+            .call(&detail, None)
+            .await
+            .unwrap()
+            .structured_content
+            .unwrap();
+        assert_eq!(
+            output["sourceSelection"],
+            json!({"mode":if raw {"macs"} else {"devices"},"members":[{"mac":ONE,"name":"Lamp"},{"mac":TWO,"name":null}]})
+        );
+        let mut replace = update(
+            &json!({"operation":"update","id":POLICY,"confirm":true,"policy":{
+            "name":"block","enabled":true,"loggingEnabled":false,"action":{"type":"BLOCK"},
+            "ipProtocolScope":{"ipVersion":"IPV4_AND_IPV6"},"destination":{"zoneId":"wan"},
+            "source":{"zoneId":"lan","trafficFilter":{"type":"MAC_ADDRESS","macAddressFilter":{"macAddresses":[ONE]}}}}}),
+        );
+        replace.name = "firewall_policies_configure".into();
+        if raw {
+            Mock::given(method("PUT"))
+                .and(path(format!(
+                    "{INTEGRATION}/sites/{SITE_ID}/firewall/policies/{POLICY}"
+                )))
+                .respond_with(ResponseTemplate::new(200).set_body_json(json!({"id":POLICY})))
+                .expect(1)
+                .mount(&server)
+                .await;
+            assert_eq!(
+                handler
+                    .call(&replace, None)
+                    .await
+                    .unwrap()
+                    .structured_content
+                    .unwrap()["submitted"],
+                true
+            );
+        } else {
+            let err = handler.call(&replace, None).await.unwrap_err();
+            assert!(err.message.contains("convert selected devices"), "{err}");
+        }
+    }
+}
+
+#[tokio::test]
+async fn native_edits_preserve_mode_and_settings_and_verify_full_membership() {
+    use serde_json::json;
+    for (mut arguments, members, verified) in [
+        (
+            json!({"device":{"operation":"add","mac":THREE}}),
+            json!([ONE, TWO, THREE]),
+            true,
+        ),
+        (
+            json!({"device":{"operation":"remove","mac":ONE}}),
+            json!([TWO]),
+            true,
+        ),
+        (
+            json!({"changes":{"enabled":false,"loggingEnabled":true}}),
+            json!([ONE, TWO]),
+            true,
+        ),
+        (
+            json!({"device":{"operation":"remove","mac":ONE}}),
+            json!([TWO]),
+            false,
+        ),
+    ] {
+        let server = MockServer::start().await;
+        let mut wanted = native_policy();
+        mount_sources(&server, wanted.clone(), 2).await;
+        wanted["source"]["client_macs"] = members;
+        if arguments.get("changes").is_some() {
+            wanted["enabled"] = json!(false);
+            wanted["logging"] = json!(true);
+        }
+        Mock::given(method("PUT"))
+            .and(path(format!("{NATIVE}/native-id")))
+            .and(wiremock::matchers::header("x-csrf-token", "fixture"))
+            .and(body_json(wanted.clone()))
+            .respond_with(ResponseTemplate::new(200).set_body_json(json!({})))
+            .expect(1)
+            .mount(&server)
+            .await;
+        wanted["source"]["client_macs"]
+            .as_array_mut()
+            .unwrap()
+            .reverse();
+        if !verified {
+            wanted["source"] =
+                json!({"matching_target":"MAC","matching_target_type":"SPECIFIC","macs":[TWO]});
+        }
+        Mock::given(method("GET"))
+            .and(path(NATIVE))
+            .respond_with(ResponseTemplate::new(200).set_body_json(json!([wanted])))
+            .expect(1)
+            .mount(&server)
+            .await;
+        let handler = handler_for(&server);
+        for confirm in [false, true] {
+            arguments["policy"] = json!(POLICY);
+            arguments["confirm"] = json!(confirm);
+            let out = handler
+                .call(&update(&arguments), None)
+                .await
+                .unwrap()
+                .structured_content
+                .unwrap();
+            assert_eq!(out["applied"], confirm);
+            if confirm {
+                assert_eq!(out["verified"], verified);
+            } else {
+                assert!(out["changes"].as_array().is_some_and(|c| !c.is_empty()));
+            }
+        }
+    }
+}
+
+#[tokio::test]
+async fn changing_membership_between_reads_stops_the_edit() {
+    use serde_json::json;
+    let server = MockServer::start().await;
+    let mut policy = native_policy();
+    policy["source"]["client_macs"] = json!([ONE, THREE]);
+    mount_sources(&server, policy, 1).await;
+    let arguments =
+        json!({"policy":POLICY,"device":{"operation":"remove","mac":ONE},"confirm":true});
+    let err = handler_for(&server)
+        .call(&update(&arguments), None)
+        .await
+        .unwrap_err();
+    assert!(err.message.contains("cannot uniquely verify"));
+    assert!(
+        !server
+            .received_requests()
+            .await
+            .unwrap()
+            .iter()
+            .any(|r| r.method == "PUT")
+    );
+}

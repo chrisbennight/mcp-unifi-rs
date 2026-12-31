@@ -825,7 +825,7 @@ pub const TOOL_REGISTRY: &[ToolSpec] = &[
     sensitive_read_spec(
         ToolKind::NetworkPolicyDetail,
         "network_policy_detail",
-        "Read one complete ACL rule, firewall zone, firewall policy, DNS policy, or traffic matching list by its official id and typed family selector.",
+        "Read one complete ACL rule, firewall zone, firewall policy, DNS policy, or traffic matching list by its official id and typed family selector. For firewallPolicies, includeSourceSelection distinguishes selected devices from raw MAC addresses and adds active client names.",
     ),
     write_spec(
         ToolKind::AclRulesConfigure,
@@ -1056,11 +1056,9 @@ pub const TOOL_REGISTRY: &[ToolSpec] = &[
     write_spec(
         ToolKind::FirewallPoliciesUpdate,
         "firewall_policies_update",
-        "Change enabled and/or loggingEnabled on one zone-based firewall policy. \
+        "Change enabled and/or loggingEnabled, or add or remove one selected source device by MAC on a zone-based firewall policy. \
          Previews unless confirm is true and checks persistence by reading back. \
-         Logging-only changes use the documented PATCH. Changing enabled sends \
-         the whole policy with only requested flags altered, preserving other \
-         controller fields; a concurrent edit can be overwritten. Use \
+         Logging-only changes use PATCH. Other changes resend the whole policy and can overwrite a concurrent edit. Use \
          firewall_policies_configure for full policy authoring.",
         // Setting a policy to the state it already holds leaves the same
         // state. The result reports the zones and ports a policy governs.
