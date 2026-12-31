@@ -6,10 +6,10 @@ use std::collections::BTreeSet;
 use super::{
     BoundedMessage, CallToolResult, Deserialize, FIREWALL_UPDATE_READBACK_BUDGET,
     FIREWALL_UPDATE_RESPONSE_RESERVE, FirewallPoliciesUpdateInput, FirewallPoliciesUpdateOutput,
-    FirewallPolicyChanges, JsonSchema, Map, McpError, NetworkPolicyCollection, UnifiMcp, Value,
-    api_error, bounded_policy_view, bounded_text, firewall_policy_warnings, firewall_update_result,
-    is_client_address, json, legacy_configuration, mutation, normalize_mac,
-    policy_view_from_record,
+    FirewallPolicyChanges, JsonSchema, Map, McpError, NetworkPolicyCollection, RecordFingerprint,
+    UnifiMcp, Value, api_error, bounded_policy_view, bounded_text, firewall_policy_warnings,
+    firewall_update_result, is_client_address, json, legacy_configuration, mutation, normalize_mac,
+    policy_view_from_record, unrequested_changes,
 };
 
 #[derive(Debug, Deserialize, JsonSchema)]
@@ -109,17 +109,49 @@ fn selection(source: &Value) -> Result<(&'static str, BTreeSet<String>), McpErro
     }
 }
 
-// A controller may reorder the selected clients. Only normalize that field,
-// leaving a change of source type or any other setting visible.
-fn persisted(wanted: &Value, mut after: Value) -> bool {
-    let Ok(("devices", observed)) = selection(&after["source"]) else {
-        return false;
-    };
-    if !addresses(&wanted["source"]["client_macs"]).is_ok_and(|expected| expected == observed) {
-        return false;
+fn report_readback(
+    output: &mut FirewallPoliciesUpdateOutput,
+    before: &Value,
+    requested: &Map<String, Value>,
+    wanted: &Value,
+    mut after: Value,
+) {
+    output.after_response = Some(after.to_string());
+    // Order is irrelevant, but any change to the selection mode must remain visible.
+    if let Ok(("devices", observed)) = selection(&after["source"])
+        && addresses(&wanted["source"]["client_macs"]).is_ok_and(|expected| expected == observed)
+    {
+        after["source"]["client_macs"] = wanted["source"]["client_macs"].clone();
     }
-    after["source"]["client_macs"] = wanted["source"]["client_macs"].clone();
-    after == *wanted
+    let actual = after.as_object().expect("identified native record");
+    let mut summary = policy_view_from_record(&output.policy.id, actual);
+    summary.id.clone_from(&output.policy.id);
+    summary.logging_enabled = after["logging"].as_bool();
+    // Native zone ids differ from official ids. Keep official fields only
+    // where the underlying settings survived the write.
+    if after["source"] == wanted["source"] {
+        summary.source_zone_id = output.policy.source_zone_id.take();
+        summary.source_port = output.policy.source_port.take();
+    }
+    if after["destination"] == wanted["destination"] {
+        summary.destination_zone_id = output.policy.destination_zone_id.take();
+        summary.destination_port = output.policy.destination_port.take();
+    }
+    if after["protocol"] == wanted["protocol"] && after["ip_version"] == wanted["ip_version"] {
+        summary.ip_protocol_scope = output.policy.ip_protocol_scope.take();
+    }
+    output.policy = bounded_policy_view(summary);
+    output.verified = Some(after == *wanted);
+    if !requested.contains_key("device") {
+        let flags = json!({"enabled":after["enabled"], "loggingEnabled":after["logging"]});
+        output.fields = Some(mutation::verify(requested, before, &flags));
+        output.unexpected_changes = Some(unrequested_changes(
+            &RecordFingerprint::from_properties(wanted.as_object().expect("native policy")),
+            &RecordFingerprint::from_properties(actual),
+            requested,
+            &[("enabled", "enabled"), ("loggingEnabled", "logging")],
+        ));
+    }
 }
 
 impl UnifiMcp {
@@ -157,7 +189,7 @@ impl UnifiMcp {
         Ok(policy)
     }
 
-    pub(super) async fn guard_mac_replacement(&self, id: &str) -> Result<(), McpError> {
+    pub(super) async fn guard_policy_replacement(&self, id: &str) -> Result<(), McpError> {
         let record = self
             .integration()
             .network_policy_detail(
@@ -177,7 +209,7 @@ impl UnifiMcp {
                 == "CLIENT"
         {
             return Err(McpError::invalid_params(
-                "replacement would convert selected devices to raw MACs, use firewall_policies_update with device",
+                "replacement would erase selected devices, use firewall_policies_update",
                 None,
             ));
         }
@@ -288,10 +320,7 @@ impl UnifiMcp {
         {
             Ok(Ok(rows)) => {
                 if let Some(after) = rows.into_iter().find(|p| p["_id"] == id) {
-                    output.policy.enabled = after["enabled"].as_bool();
-                    output.policy.logging_enabled = after["logging"].as_bool();
-                    output.after_response = Some(after.to_string());
-                    output.verified = Some(persisted(&wanted, after));
+                    report_readback(&mut output, &before, &requested, &wanted, after);
                 } else {
                     output.readback_error = Some("policy missing from native readback".into());
                 }

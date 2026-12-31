@@ -170,6 +170,12 @@ impl std::fmt::Debug for RecordFingerprint {
 }
 
 impl RecordFingerprint {
+    /// Compare complete native settings by value, including controller extensions.
+    #[must_use]
+    pub fn from_properties(record: &serde_json::Map<String, serde_json::Value>) -> Self {
+        Self(record.clone())
+    }
+
     /// Take a fingerprint of a record held as its original JSON text.
     ///
     /// Each property is compared as the bytes the controller sent, so two

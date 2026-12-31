@@ -1431,7 +1431,7 @@ async fn detail_distinguishes_named_devices_and_raw_macs_and_guards_replacement(
             native["source"] =
                 json!({"matching_target":"MAC","matching_target_type":"SPECIFIC","macs":[ONE,TWO]});
         }
-        mount_sources(&server, native, 2).await;
+        mount_sources(&server, native, 3).await;
         Mock::given(method("GET"))
             .and(path("/proxy/network/api/s/default/stat/sta"))
             .respond_with(
@@ -1481,7 +1481,11 @@ async fn detail_distinguishes_named_devices_and_raw_macs_and_guards_replacement(
             );
         } else {
             let err = handler.call(&replace, None).await.unwrap_err();
-            assert!(err.message.contains("convert selected devices"), "{err}");
+            assert!(err.message.contains("erase selected devices"), "{err}");
+            let args = replace.arguments.as_mut().unwrap();
+            args.get_mut("policy").unwrap()["source"] = json!({"zoneId":"lan"});
+            let err = handler.call(&replace, None).await.unwrap_err();
+            assert!(err.message.contains("erase selected devices"), "{err}");
         }
     }
 }
@@ -1504,6 +1508,11 @@ async fn native_edits_preserve_mode_and_settings_and_verify_full_membership() {
             json!({"changes":{"enabled":false,"loggingEnabled":true}}),
             json!([ONE, TWO]),
             true,
+        ),
+        (
+            json!({"changes":{"enabled":false,"loggingEnabled":true}}),
+            json!([ONE, TWO]),
+            false,
         ),
         (
             json!({"device":{"operation":"remove","mac":ONE}}),
@@ -1531,7 +1540,10 @@ async fn native_edits_preserve_mode_and_settings_and_verify_full_membership() {
             .as_array_mut()
             .unwrap()
             .reverse();
-        if !verified {
+        if !verified && arguments.get("changes").is_some() {
+            wanted["name"] = json!("Changed elsewhere");
+            wanted["action"] = json!("ALLOW");
+        } else if !verified {
             wanted["source"] =
                 json!({"matching_target":"MAC","matching_target_type":"SPECIFIC","macs":[TWO]});
         }
@@ -1554,6 +1566,12 @@ async fn native_edits_preserve_mode_and_settings_and_verify_full_membership() {
             assert_eq!(out["applied"], confirm);
             if confirm {
                 assert_eq!(out["verified"], verified);
+                if !verified && arguments.get("changes").is_some() {
+                    assert_eq!(out["policy"]["name"], "Changed elsewhere");
+                    assert_eq!(out["policy"]["action"], "ALLOW");
+                    assert_eq!(out["unexpectedChanges"], json!(["action", "name"]));
+                    assert_eq!(out["fields"][0]["status"], "persisted");
+                }
             } else {
                 assert!(out["changes"].as_array().is_some_and(|c| !c.is_empty()));
             }

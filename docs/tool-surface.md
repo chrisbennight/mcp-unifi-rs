@@ -331,8 +331,9 @@ from `network_inventory_list` with `kind: "countries"`. Cross-field validation
 belongs to the controller.
 Complete accepted records and readback errors use the shared policy response
 contract. Read full records with `network_policy_list` or `network_policy_detail` and
-`kind: "firewallPolicies"`. A replacement that would convert selected devices
-to raw MACs is refused. Use `firewall_policies_update` for device and flag edits.
+`kind: "firewallPolicies"`. Full replacements inspect the existing source and
+refuse to erase a device selection, even when the new source omits the filter.
+Use `firewall_policies_update` for device and flag edits.
 
 The compact `firewall_read` policy summary supports earlier string action and
 protocol fields and the current structured fields. It reports the original

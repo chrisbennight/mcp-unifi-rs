@@ -8268,13 +8268,8 @@ impl UnifiMcp {
             requested,
             input.confirm,
         )?;
-        if matches!(plan.operation, NetworkPolicyWriteOperation::Update)
-            && plan
-                .requested
-                .as_ref()
-                .is_some_and(|p| p["source"]["trafficFilter"]["type"] == "MAC_ADDRESS")
-        {
-            self.guard_mac_replacement(plan.id.as_deref().expect("validated id"))
+        if matches!(plan.operation, NetworkPolicyWriteOperation::Update) {
+            self.guard_policy_replacement(plan.id.as_deref().expect("validated id"))
                 .await?;
         }
         self.network_policy_write(plan).await
