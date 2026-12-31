@@ -3858,8 +3858,8 @@ struct FirewallPoliciesUpdateOutput {
     /// True when every requested field persisted and nothing else moved.
     #[serde(skip_serializing_if = "Option::is_none")]
     verified: Option<bool>,
-    /// The complete controller response when read-back did not identify the
-    /// policy that was changed.
+    /// A failed single-policy read retains the complete controller response.
+    /// A native list missing this policy reports its absence without other policies.
     #[serde(skip_serializing_if = "Option::is_none")]
     readback_error: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]

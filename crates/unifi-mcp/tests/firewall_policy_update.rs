@@ -1580,6 +1580,21 @@ async fn native_edits_preserve_mode_and_settings_and_verify_full_membership() {
 }
 
 #[tokio::test]
+async fn changed_action_cannot_produce_a_misleading_device_policy_preview() {
+    use serde_json::json;
+    let server = MockServer::start().await;
+    let mut policy = native_policy();
+    policy["action"] = json!("ALLOW");
+    mount_sources(&server, policy, 1).await;
+    let arguments = json!({"policy":POLICY,"changes":{"enabled":false}});
+    let err = handler_for(&server)
+        .call(&update(&arguments), None)
+        .await
+        .unwrap_err();
+    assert!(err.message.contains("action differs"));
+}
+
+#[tokio::test]
 async fn changing_membership_between_reads_stops_the_edit() {
     use serde_json::json;
     let server = MockServer::start().await;

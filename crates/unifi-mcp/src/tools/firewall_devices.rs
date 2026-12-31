@@ -256,6 +256,17 @@ impl UnifiMcp {
                 None,
             ));
         }
+        // A preview must not describe a block when the native write would allow.
+        let action = record
+            .get("action")
+            .and_then(|value| super::firewall_attribute_name(value, "type"))
+            .ok_or_else(unknown)?;
+        if policy["action"] != action {
+            return Err(McpError::invalid_params(
+                "policy action differs between reads, refresh before editing",
+                None,
+            ));
+        }
         let id = policy["_id"].as_str().ok_or_else(unknown)?;
         let mut wanted = policy.clone();
         let mut requested = Map::new();

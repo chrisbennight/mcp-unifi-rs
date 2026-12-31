@@ -1288,7 +1288,9 @@ There is no partial update that can flip a policy's switch: the API's `PATCH`
 accepts only the policy's logging flag, and its `PUT` requires the whole
 policy. Device edits and evaluation changes on device selections resend the
 native policy. Their `beforeResponse` and `afterResponse` contain the native
-records as JSON. Verification checks selection mode, membership regardless
+records as JSON. If the native list no longer contains this policy,
+`readbackError` reports that absence without returning unrelated policies.
+Verification checks selection mode, membership regardless
 of order and all remaining settings. For other sources, when `enabled` needs
 to change, this reads the Integration policy, alters the
 requested flags, and sends every other
