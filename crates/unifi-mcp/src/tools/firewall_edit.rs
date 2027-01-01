@@ -619,7 +619,10 @@ impl UnifiMcp {
                         output.verified = Some(
                             record["id"] == public_id
                                 && record["index"] == wanted["index"]
-                                && super::firewall_policy_request::matches(public_view, &record),
+                                && super::firewall_policy_request::matches(public_view, &record)
+                                && output.after.as_ref().is_some_and(|native| {
+                                    firewall::controls_match(&record, native)
+                                }),
                         );
                     }
                     result => {
@@ -677,6 +680,9 @@ fn native_matches(wanted: &Value, after: &Value, update: bool) -> bool {
     // Protocol, port modes and connection states are explicit on create.
     // Also verify restrictions the controller can supply when omitted.
     let mut defaults = vec![("match_ip_sec", json!(false))];
+    if wanted.get("schedule").is_none() || actual.get("schedule").is_none() {
+        defaults.push(("schedule", json!({"mode":"ALWAYS"})));
+    }
     if let Some(key) = firewall::icmp_field(wanted) {
         defaults.push((key, json!("ANY")));
     }

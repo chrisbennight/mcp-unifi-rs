@@ -481,7 +481,12 @@ fn selection_pair(devices: bool) -> (Value, Value) {
 
 #[tokio::test]
 async fn mode_switch_retains_offline_members_ports_and_unrelated_properties_in_both_directions() {
-    for (devices, dropped) in [(false, false), (true, false), (false, true)] {
+    for (devices, mismatch) in [
+        (false, "none"),
+        (true, "none"),
+        (false, "ipsec"),
+        (false, "destination"),
+    ] {
         let server = MockServer::start().await;
         mount_site(&server).await;
         native_login(&server).await;
@@ -492,6 +497,10 @@ async fn mode_switch_retains_offline_members_ports_and_unrelated_properties_in_b
             .unwrap()
             .push(json!({"type":"PORT_NUMBER","value":80}));
         record["ipsecFilter"] = json!("MATCH_NOT_ENCRYPTED");
+        if mismatch == "destination" {
+            record["destination"]["trafficFilter"] = json!({"type":"IP_ADDRESS","ipAddressFilter":{"type":"IP_ADDRESSES","matchOpposite":false,
+                "items":[{"type":"IP_ADDRESS","value":"192.0.2.1"}]}});
+        }
         Mock::given(method("GET"))
             .and(path(format!(
                 "{PREFIX}/sites/{SITE_ID}/firewall/policies/{POLICY_ID}"
@@ -504,7 +513,7 @@ async fn mode_switch_retains_offline_members_ports_and_unrelated_properties_in_b
             .as_array_mut()
             .unwrap()
             .reverse();
-        if dropped {
+        if mismatch == "ipsec" {
             record.as_object_mut().unwrap().remove("ipsecFilter");
         }
         official(&server, &record).await;
@@ -514,6 +523,7 @@ async fn mode_switch_retains_offline_members_ports_and_unrelated_properties_in_b
         expected["source"]["port"] = json!("443,80");
         after["source"]["port"] = json!("80,443");
         after["match_ip_sec"] = json!(false);
+        after.as_object_mut().unwrap().remove("schedule");
         after["destination"]["_class"] = json!("DESTINATION_ANY");
         expected["source"].as_object_mut().unwrap().remove("_class");
         Mock::given(method("PUT"))
@@ -541,7 +551,7 @@ async fn mode_switch_retains_offline_members_ports_and_unrelated_properties_in_b
         request["confirm"] = json!(true);
         let applied = configure(&handler, request).await;
         assert_eq!(applied["after"], after);
-        assert_eq!(applied["verified"], !dropped);
+        assert_eq!(applied["verified"], mismatch == "none", "{mismatch}");
     }
 }
 
