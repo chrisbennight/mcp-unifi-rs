@@ -216,6 +216,49 @@ impl<T: Serialize> Endpoint<T> {
 }
 
 impl Edit {
+    // The native record may differ from the earlier Integration snapshot.
+    // Select writes by caller intent, including explicit clears, never by
+    // equality to that snapshot. Unspecified references need no translation.
+    fn native_fields(&self, wanted: &Value) -> Result<Value, McpError> {
+        let fields = encode(self)?;
+        let mut patch = json!({"source":{}, "destination":{}});
+        for (key, value) in fields.as_object().expect("typed edit") {
+            if !value.is_null() && !matches!(key.as_str(), "source" | "destination" | "clear") {
+                patch[key] = wanted[key].clone();
+            }
+        }
+        for field in &self.clear {
+            if matches!(field, Clear::ProtocolFilter) {
+                patch["ipProtocolScope"] = wanted["ipProtocolScope"].clone();
+            } else {
+                patch[encode(field)?.as_str().expect("typed field")] = Value::Null;
+            }
+        }
+        for side in ["source", "destination"] {
+            let edit = &fields[side];
+            if !edit["zoneId"].is_null() {
+                patch[side]["zoneId"] = wanted[side]["zoneId"].clone();
+            }
+            let filter = &wanted[side]["trafficFilter"];
+            let selection = &mut patch[side]["trafficFilter"];
+            if side == "source" || !edit["trafficFilter"].is_null() || !edit["mode"].is_null() {
+                *selection = filter.clone();
+                if let Some(obj) = selection.as_object_mut() {
+                    obj.remove("portFilter");
+                } else {
+                    *selection = json!({"type":null});
+                }
+            }
+            if !edit["portFilter"].is_null()
+                || !edit["trafficFilter"]["portFilter"].is_null()
+                || edit["clearPorts"] == true
+            {
+                selection["portFilter"] = filter["portFilter"].clone();
+            }
+        }
+        Ok(patch)
+    }
+
     fn validate(&self, create: bool) -> Result<(), McpError> {
         if create
             && (self.action.is_none()
@@ -327,6 +370,7 @@ impl UnifiMcp {
             ));
         }
         edit.validate(id.is_none())?;
+        let started = tokio::time::Instant::now();
         let current = if let Some(id) = &id {
             legacy_configuration::validate_id(id)?;
             let record = self
@@ -376,6 +420,7 @@ impl UnifiMcp {
             confirm,
         )?;
         plan.before = before;
+        plan.started = started;
         plan.native = native;
         self.network_policy_write(plan).await
     }
@@ -387,9 +432,12 @@ impl UnifiMcp {
         edit: &Edit,
     ) -> Result<(Option<Value>, Value), McpError> {
         let mode = edit.source.as_ref().and_then(|e| e.mode);
-        let mut desired = wanted.clone();
-        self.resolve_policy_references(current, &mut desired)
-            .await?;
+        let mut desired = if current.is_some() {
+            edit.native_fields(wanted)?
+        } else {
+            wanted.clone()
+        };
+        self.resolve_policy_references(&mut desired).await?;
         let before = if let Some(record) = current {
             let map = record.as_object().expect("checked policy");
             let native = if record["source"]["trafficFilter"]["type"] == "MAC_ADDRESS" {
@@ -433,14 +481,6 @@ impl UnifiMcp {
         }
         let proposed = firewall::native_policy(before.as_ref(), current, &desired, devices)
             .map_err(invalid)?;
-        if (edit.ipsec_filter.is_some()
-            || edit.clear.iter().any(|f| matches!(f, Clear::IpsecFilter)))
-            && (desired["ipsecFilter"] == "MATCH_ENCRYPTED") != (proposed["match_ip_sec"] == true)
-        {
-            return Err(invalid(
-                "native IPsec setting conflicts with the requested edit",
-            ));
-        }
         Ok((before, proposed))
     }
 
@@ -518,6 +558,9 @@ impl UnifiMcp {
 pub(super) fn enforcement_matches(record: &Value, native: &Value) -> bool {
     native["enabled"] == record["enabled"]
         && native["action"].as_str() == firewall_attribute_name(&record["action"], "type")
+        && (native["action"] != "ALLOW"
+            || (native["create_allow_respond"] == true)
+                == (record["action"]["allowReturnTraffic"] == true))
 }
 
 fn native_matches(wanted: &Value, after: &Value, update: bool) -> bool {
@@ -625,15 +668,10 @@ impl UnifiMcp {
         Ok(response.data)
     }
 
-    async fn resolve_policy_references(
-        &self,
-        current: Option<&Value>,
-        wanted: &mut Value,
-    ) -> Result<(), McpError> {
-        let prior = current.unwrap_or(&Value::Null);
+    async fn resolve_policy_references(&self, wanted: &mut Value) -> Result<(), McpError> {
         let changed_zones: Vec<_> = ["source", "destination"]
             .into_iter()
-            .filter(|side| prior[*side]["zoneId"] != wanted[*side]["zoneId"])
+            .filter(|side| wanted[*side].get("zoneId").is_some())
             .collect();
         if !changed_zones.is_empty() {
             let official = self
@@ -649,9 +687,7 @@ impl UnifiMcp {
             }
         }
         let networks = "/destination/trafficFilter/networkFilter/networkIds";
-        if prior.pointer(networks) != wanted.pointer(networks)
-            && let Some(ids) = wanted.pointer_mut(networks).and_then(Value::as_array_mut)
-        {
+        if let Some(ids) = wanted.pointer_mut(networks).and_then(Value::as_array_mut) {
             let official = self.official_references(None).await?;
             let native: Vec<_> = self
                 .legacy()
@@ -672,9 +708,7 @@ impl UnifiMcp {
         ];
         let changed: Vec<_> = groups
             .into_iter()
-            .filter(|key| {
-                wanted.pointer(key).is_some() && prior.pointer(key) != wanted.pointer(key)
-            })
+            .filter(|key| wanted.pointer(key).is_some())
             .collect();
         if !changed.is_empty() {
             let official = self

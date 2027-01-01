@@ -36,8 +36,7 @@ fn native_items(items: &Value) -> Result<Vec<String>, &'static str> {
         .collect()
 }
 
-fn ports(endpoint: &mut Value, prior: &Value, next: &Value) -> Result<(), &'static str> {
-    let previous_id = endpoint["port_group_id"].clone();
+fn ports(endpoint: &mut Value, next: &Value) -> Result<(), &'static str> {
     clear(endpoint, &["port", "port_group_id", "match_opposite_ports"]);
     endpoint["port_matching_type"] = match next["type"].as_str() {
         Some("PORTS") => {
@@ -45,12 +44,7 @@ fn ports(endpoint: &mut Value, prior: &Value, next: &Value) -> Result<(), &'stat
             json!("SPECIFIC")
         }
         Some("TRAFFIC_MATCHING_LIST") => {
-            endpoint["port_group_id"] =
-                if prior["trafficMatchingListId"] == next["trafficMatchingListId"] {
-                    previous_id
-                } else {
-                    next["trafficMatchingListId"].clone()
-                };
+            endpoint["port_group_id"] = next["trafficMatchingListId"].clone();
             json!("OBJECT")
         }
         None if next.is_null() => json!("ANY"),
@@ -70,7 +64,7 @@ pub fn ports_match(requested: &Value, native: &Value) -> bool {
         let filter = &requested[side]["trafficFilter"]["portFilter"];
         let mut expected = json!({});
         let actual = &native[side];
-        ports(&mut expected, &Value::Null, filter).is_ok()
+        ports(&mut expected, filter).is_ok()
             && actual["port_matching_type"].as_str().unwrap_or("ANY")
                 == expected["port_matching_type"]
             && actual["port"].as_str().unwrap_or_default()
@@ -112,17 +106,7 @@ fn reset_target(endpoint: &mut Value, target: &str) {
     endpoint["matching_target_type"] = json!(if target == "ANY" { "ANY" } else { "SPECIFIC" });
 }
 
-fn destination(endpoint: &mut Value, old: &Value, new: &Value) -> Result<(), &'static str> {
-    if old["type"] == new["type"]
-        && old
-            .as_object()
-            .into_iter()
-            .flatten()
-            .all(|(k, v)| k == "portFilter" || new.get(k) == Some(v))
-        && !endpoint["matching_target"].is_null()
-    {
-        return Ok(());
-    }
+fn destination(endpoint: &mut Value, new: &Value) -> Result<(), &'static str> {
     let target = match new["type"].as_str() {
         None | Some("PORT") => "ANY",
         Some("IP_ADDRESS") => "IP",
@@ -134,7 +118,6 @@ fn destination(endpoint: &mut Value, old: &Value, new: &Value) -> Result<(), &'s
         Some("APPLICATION_CATEGORY") => "APP_CATEGORY",
         _ => return Err("this destination has no verified native equivalent for device policies"),
     };
-    let previous = endpoint.clone();
     reset_target(endpoint, target);
     match target {
         "IP" => {
@@ -142,24 +125,14 @@ fn destination(endpoint: &mut Value, old: &Value, new: &Value) -> Result<(), &'s
             endpoint["match_opposite_ips"] = f["matchOpposite"].clone();
             if f["type"] == "TRAFFIC_MATCHING_LIST" {
                 endpoint["matching_target_type"] = json!("OBJECT");
-                endpoint["ip_group_id"] = if f["trafficMatchingListId"]
-                    == old["ipAddressFilter"]["trafficMatchingListId"]
-                {
-                    previous["ip_group_id"].clone()
-                } else {
-                    f["trafficMatchingListId"].clone()
-                };
+                endpoint["ip_group_id"] = f["trafficMatchingListId"].clone();
             } else {
                 endpoint["ips"] = json!(native_items(&f["items"])?);
             }
         }
         "NETWORK" => {
             let f = &new["networkFilter"];
-            endpoint["network_ids"] = if f["networkIds"] == old["networkFilter"]["networkIds"] {
-                previous["network_ids"].clone()
-            } else {
-                f["networkIds"].clone()
-            };
+            endpoint["network_ids"] = f["networkIds"].clone();
             endpoint["match_opposite_networks"] = f["matchOpposite"].clone();
         }
         "IID" => {
@@ -235,8 +208,8 @@ fn protocol(out: &mut Value, scope: &Value) -> Result<(), &'static str> {
     Ok(())
 }
 
-/// Translate a typed, merged MAC or device policy into its native representation.
-/// Resolved identifiers are required only for references changed by this edit.
+/// Apply explicit fields to a native MAC or device policy. On update an
+/// absent field preserves native state, while null clears an optional field.
 /// # Errors
 /// Returns a diagnostic for combinations with no verified native representation.
 pub fn native_policy(
@@ -249,7 +222,7 @@ pub fn native_policy(
     let mut out = before
         .cloned()
         .unwrap_or_else(|| json!({"source":{},"destination":{}}));
-    let changed = |k: &str| current.is_none() || prior[k] != wanted[k];
+    let changed = |k: &str| before.is_none() || wanted.get(k).is_some();
     for (field, key) in [
         ("enabled", "enabled"),
         ("name", "name"),
@@ -257,7 +230,7 @@ pub fn native_policy(
         ("description", "description"),
     ] {
         if changed(field) {
-            if let Some(val) = wanted.get(field) {
+            if let Some(val) = wanted.get(field).filter(|v| !v.is_null()) {
                 out[key] = val.clone();
             } else {
                 clear(&mut out, &[key]);
@@ -276,6 +249,7 @@ pub fn native_policy(
         });
         out["connection_states"] = wanted
             .get("connectionStateFilter")
+            .filter(|v| !v.is_null())
             .cloned()
             .unwrap_or_else(|| json!([]));
     }
@@ -285,8 +259,8 @@ pub fn native_policy(
             Some("MATCH_NOT_ENCRYPTED") => {
                 return Err("unencrypted-only IPsec matching is not verified on the native route");
             }
-            _ if !prior["ipsecFilter"].is_null()
-                && (prior["ipsecFilter"] != "MATCH_ENCRYPTED" || out["match_ip_sec"] != true) =>
+            _ if (prior["ipsecFilter"] == "MATCH_ENCRYPTED") != (out["match_ip_sec"] == true)
+                || prior["ipsecFilter"] == "MATCH_NOT_ENCRYPTED" =>
             {
                 return Err("cannot verify the current native IPsec restriction to clear it");
             }
@@ -301,13 +275,12 @@ pub fn native_policy(
     }
     for side in ["source", "destination"] {
         let endpoint = &mut out[side];
-        if prior[side]["zoneId"] != wanted[side]["zoneId"] {
+        if wanted[side].get("zoneId").is_some() {
             endpoint["zone_id"] = wanted[side]["zoneId"].clone();
         }
-        let old = &prior[side]["trafficFilter"];
         let new = &wanted[side]["trafficFilter"];
-        if before.is_none() || old["portFilter"] != new["portFilter"] {
-            ports(endpoint, &old["portFilter"], &new["portFilter"])?;
+        if before.is_none() || new.get("portFilter").is_some() {
+            ports(endpoint, &new["portFilter"])?;
         }
         if side == "source" {
             let (target, key) = if devices {
@@ -325,8 +298,8 @@ pub fn native_policy(
                 reset_target(endpoint, target);
             }
             endpoint[key] = members.clone();
-        } else if old != new || before.is_none() {
-            destination(endpoint, old, new)?;
+        } else if before.is_none() || new.get("type").is_some() {
+            destination(endpoint, new)?;
         }
     }
     Ok(out)

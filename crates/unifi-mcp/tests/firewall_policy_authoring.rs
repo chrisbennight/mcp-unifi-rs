@@ -608,6 +608,27 @@ async fn check_conflicting_ipsec_clear(native_only: bool) {
 }
 
 #[tokio::test]
+async fn explicit_port_and_clear_edits_use_intent_even_if_public_state_already_matches() {
+    let server = MockServer::start().await;
+    mount_site(&server).await;
+    native_login(&server).await;
+    let (mut record, native) = selection_pair(true);
+    let ports =
+        json!({"type":"PORTS","items":[{"type":"PORT_NUMBER","value":443}],"matchOpposite":false});
+    record["destination"]["trafficFilter"] = json!({"type":"PORT","portFilter":ports});
+    official(&server, &record).await;
+    native_rows(&server, &native, 1).await;
+    let result = configure(&handler_for(&server),json!({"operation":"update","id":POLICY_ID,
+        "edit":{"source":{"clearPorts":true},"destination":{"portFilter":ports},"clear":["description"]}})).await;
+    let proposed = &result["requested"];
+    assert_eq!(proposed["source"]["port_matching_type"], "ANY");
+    assert!(proposed["source"].get("port").is_none());
+    assert_eq!(proposed["destination"]["port"], "443");
+    assert_eq!(proposed["destination"]["matching_target"], "ANY");
+    assert!(proposed.get("description").is_none());
+}
+
+#[tokio::test]
 async fn membership_ops_are_symmetric_and_keep_existing_ports_and_simultaneous_edits() {
     for devices in [true, false] {
         let server = MockServer::start().await;
@@ -640,7 +661,7 @@ async fn membership_ops_are_symmetric_and_keep_existing_ports_and_simultaneous_e
 
 #[tokio::test]
 async fn raw_create_checks_native_mode_even_when_official_addresses_match() {
-    for mismatch in ["none", "mode", "ports", "action", "enabled"] {
+    for mismatch in ["none", "mode", "ports", "action", "enabled", "return"] {
         let server = MockServer::start().await;
         mount_site(&server).await;
         native_login(&server).await;
@@ -650,6 +671,9 @@ async fn raw_create_checks_native_mode_even_when_official_addresses_match() {
         }
         if mismatch == "enabled" {
             stored["enabled"] = json!(false);
+        }
+        if mismatch == "return" {
+            stored["create_allow_respond"] = json!(false);
         }
         if mismatch != "ports" {
             let source = stored["source"].as_object_mut().unwrap();

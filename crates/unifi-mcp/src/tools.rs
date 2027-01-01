@@ -3096,6 +3096,7 @@ struct FirewallWriteSchema {
 }
 
 struct NetworkPolicyWritePlan {
+    started: tokio::time::Instant,
     before: Option<Value>,
     native: bool,
     kind: NetworkPolicyKind,
@@ -3141,6 +3142,7 @@ fn policy_write_plan(
         ));
     }
     Ok(NetworkPolicyWritePlan {
+        started: tokio::time::Instant::now(),
         before: None,
         native: false,
         kind,
@@ -8601,7 +8603,7 @@ impl UnifiMcp {
         &self,
         plan: NetworkPolicyWritePlan,
     ) -> Result<CallToolResult, McpError> {
-        let started = tokio::time::Instant::now();
+        let started = plan.started;
         let mut output = NetworkPolicyWriteOutput {
             kind: plan.kind,
             before: plan.before,
