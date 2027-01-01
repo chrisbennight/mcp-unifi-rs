@@ -51,6 +51,7 @@ use crate::{
 mod activity;
 mod device_ports;
 mod firewall_devices;
+mod firewall_edit;
 mod firewall_policy_request;
 mod legacy_configuration;
 mod legacy_wlan_request;
@@ -2726,8 +2727,8 @@ struct NetworkPolicyListOutput {
 struct NetworkPolicyDetailInput {
     kind: NetworkPolicyKind,
     id: String,
-    /// For firewall policies with MAC filters, distinguish selected devices
-    /// from raw MACs and include active client aliases or hostnames.
+    /// Inspect the source mode, with active client aliases or hostnames for
+    /// selected devices and raw addresses.
     #[serde(default)]
     include_source_selection: bool,
 }
@@ -2765,6 +2766,9 @@ struct FirewallZonesConfigureInput {
 struct FirewallPoliciesConfigureInput {
     operation: NetworkPolicyWriteOperation,
     id: Option<String>,
+    /// Typed creation or partial edit. Omitted settings on update are retained.
+    /// Use instead of policy to select devices or switch modes explicitly.
+    edit: Option<firewall_edit::Edit>,
     policy: Option<FirewallPolicyRequest>,
     #[serde(default)]
     confirm: bool,
@@ -3044,6 +3048,13 @@ struct NetworkPolicyWriteOutput<K = NetworkPolicyKind> {
     consequence: &'static str,
     #[serde(skip_serializing_if = "Option::is_none")]
     id: Option<String>,
+    // Published only for firewall edits, so other tools keep their original schema.
+    #[schemars(skip)]
+    #[serde(skip_serializing_if = "Option::is_none")]
+    before: Option<Value>,
+    #[schemars(skip)]
+    #[serde(skip_serializing_if = "Option::is_none")]
+    before_in_content: Option<bool>,
     #[serde(skip_serializing_if = "Option::is_none")]
     requested: Option<Value>,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -3073,7 +3084,21 @@ struct NetworkPolicyWriteOutput<K = NetworkPolicyKind> {
     readback_error_in_content: Option<bool>,
 }
 
+#[derive(JsonSchema)]
+#[serde(rename_all = "camelCase")]
+struct FirewallWriteSchema {
+    #[serde(flatten)]
+    _result: NetworkPolicyWriteOutput,
+    #[serde(rename = "before")]
+    _before: Option<Map<String, Value>>,
+    #[serde(rename = "beforeInContent")]
+    _before_in_content: Option<bool>,
+}
+
 struct NetworkPolicyWritePlan {
+    started: tokio::time::Instant,
+    before: Option<Value>,
+    native_public_view: Option<Value>,
     kind: NetworkPolicyKind,
     operation: NetworkPolicyWriteOperation,
     id: Option<String>,
@@ -3117,6 +3142,9 @@ fn policy_write_plan(
         ));
     }
     Ok(NetworkPolicyWritePlan {
+        started: tokio::time::Instant::now(),
+        before: None,
+        native_public_view: None,
         kind,
         operation,
         id,
@@ -4684,7 +4712,7 @@ impl ToolSpec {
                 tool::<FirewallZonesConfigureInput, NetworkPolicyWriteOutput>(self)
             }
             ToolKind::FirewallPoliciesConfigure => {
-                tool::<FirewallPoliciesConfigureInput, NetworkPolicyWriteOutput>(self)
+                tool::<FirewallPoliciesConfigureInput, FirewallWriteSchema>(self)
             }
             ToolKind::DnsPoliciesConfigure => {
                 tool::<DnsPoliciesConfigureInput, NetworkPolicyWriteOutput>(self)
@@ -8256,12 +8284,23 @@ impl UnifiMcp {
         params: &CallToolRequestParams,
     ) -> Result<CallToolResult, McpError> {
         let input = parse::<FirewallPoliciesConfigureInput>(params)?;
+        if let Some(edit) = input.edit {
+            if input.policy.is_some() {
+                return Err(McpError::invalid_params(
+                    "supply edit or policy, not both",
+                    None,
+                ));
+            }
+            return self
+                .edit_policy(input.operation, input.id, edit, input.confirm)
+                .await;
+        }
         let requested = input
             .policy
             .map(serde_json::to_value)
             .transpose()
             .map_err(|error| McpError::invalid_params(error.to_string(), None))?;
-        let plan = policy_write_plan(
+        let mut plan = policy_write_plan(
             NetworkPolicyKind::FirewallPolicies,
             input.operation,
             input.id,
@@ -8269,7 +8308,8 @@ impl UnifiMcp {
             input.confirm,
         )?;
         if matches!(plan.operation, NetworkPolicyWriteOperation::Update) {
-            self.guard_policy_replacement(plan.id.as_deref().expect("validated id"))
+            plan.before = self
+                .guard_policy_replacement(plan.id.as_deref().expect("validated id"))
                 .await?;
         }
         self.network_policy_write(plan).await
@@ -8357,6 +8397,8 @@ impl UnifiMcp {
         }
         let mut output = NetworkPolicyWriteOutput {
             kind: "firewallPolicies",
+            before: None,
+            before_in_content: None,
             operation: NetworkPolicyWriteOperation::Update,
             consequence: "replace the priority order of the site's user-defined firewall policies",
             id: None,
@@ -8464,6 +8506,8 @@ impl UnifiMcp {
         }
         let mut output = NetworkPolicyWriteOutput {
             kind: NetworkPolicyKind::AclRules,
+            before: None,
+            before_in_content: None,
             operation: NetworkPolicyWriteOperation::Update,
             consequence: "replace the priority order of the site's ACL rules",
             id: None,
@@ -8560,9 +8604,11 @@ impl UnifiMcp {
         &self,
         plan: NetworkPolicyWritePlan,
     ) -> Result<CallToolResult, McpError> {
-        let started = tokio::time::Instant::now();
+        let started = plan.started;
         let mut output = NetworkPolicyWriteOutput {
             kind: plan.kind,
+            before: plan.before,
+            before_in_content: None,
             operation: plan.operation,
             consequence: match plan.operation {
                 NetworkPolicyWriteOperation::Create => "create another policy, zone, or list",
@@ -8587,6 +8633,28 @@ impl UnifiMcp {
             readback_error: None,
             readback_error_in_content: None,
         };
+        if let Some(public_view) = plan.native_public_view {
+            return self
+                .native_policy_write(output, plan.confirm, started, &public_view)
+                .await;
+        }
+        if let Some(prior) = output
+            .before
+            .as_ref()
+            .and_then(|p| p["sourceSelection"]["mode"].as_str())
+        {
+            output.consequence = if prior == "devices" {
+                "replace the selected device restriction with the requested source"
+            } else if output
+                .requested
+                .as_ref()
+                .is_some_and(|p| p["source"]["trafficFilter"]["type"] == "MAC_ADDRESS")
+            {
+                "update this raw MAC policy"
+            } else {
+                "replace the raw MAC restriction with the requested source"
+            };
+        }
         if !plan.confirm {
             return network_policy_write_result(output);
         }
@@ -8620,6 +8688,7 @@ impl UnifiMcp {
                 let id = output.id.clone().or(accepted_id.clone());
                 output.id = id.clone();
                 if let Some(id) = id {
+                    let readback_started = tokio::time::Instant::now();
                     let budget = self
                         .request_timeout()
                         .saturating_sub(started.elapsed())
@@ -8647,11 +8716,68 @@ impl UnifiMcp {
                                             output.kind,
                                             NetworkPolicyKind::FirewallPolicies
                                         ) {
-                                            firewall_policy_request::matches(requested, &after)
+                                            output
+                                                .before
+                                                .as_ref()
+                                                .and_then(|p| p.get("index"))
+                                                .is_none_or(|index| after["index"] == *index)
+                                                && firewall_policy_request::matches(
+                                                    requested, &after,
+                                                )
                                         } else {
                                             requested_json_matches(requested, &after)
                                         },
                                 );
+                                let raw =
+                                    requested["source"]["trafficFilter"]["type"] == "MAC_ADDRESS";
+                                let prior_id = output
+                                    .before
+                                    .as_ref()
+                                    .and_then(|p| p.pointer("/sourceSelection/nativeId"));
+                                if matches!(output.kind, NetworkPolicyKind::FirewallPolicies)
+                                    && (raw || prior_id.is_some())
+                                    && output.verified == Some(true)
+                                {
+                                    let remaining =
+                                        budget.saturating_sub(readback_started.elapsed());
+                                    let record = after.as_object().expect("identified policy");
+                                    let read = async {
+                                        if raw {
+                                            self.native_policy(record).await
+                                        } else {
+                                            self.match_native_policy(record).await
+                                        }
+                                    };
+                                    match tokio::time::timeout(remaining, read).await {
+                                        Ok(Ok(policy)) => {
+                                            let source = &requested["source"]["trafficFilter"];
+                                            let binding_matches = firewall_edit::binding_matches(
+                                                source,
+                                                &policy["source"],
+                                            );
+                                            output.verified = Some(
+                                                prior_id.is_none_or(|id| policy["_id"] == *id)
+                                                    && binding_matches
+                                                    && (!raw
+                                                        || policy["source"]["matching_target"]
+                                                            == "MAC")
+                                                    && firewall_edit::enforcement_matches(
+                                                        requested, &policy,
+                                                    )
+                                                    && unifi_api::firewall::controls_match(
+                                                        requested, &policy,
+                                                    ),
+                                            );
+                                        }
+                                        result => {
+                                            output.verified = None;
+                                            output.readback_error = Some(match result {
+                                                Ok(Err(error)) => error.message.into_owned(),
+                                                _ => "native mode readback timed out".into(),
+                                            });
+                                        }
+                                    }
+                                }
                                 output.after = Some(after);
                             }
                             Ok(Err(error)) => output.readback_error = Some(error.to_string()),
@@ -14300,6 +14426,12 @@ fn network_policy_write_result<K: Serialize>(
             .is_some_and(|value| value.to_string().len() > STRUCTURED_CONTENT_TARGET_BYTES))
     };
     let mut content = Vec::new();
+    if exceeds(&output)?
+        && let Some(before) = output.before.take()
+    {
+        output.before_in_content = Some(true);
+        content.push(ContentBlock::text(format!("before: {before}")));
+    }
     if exceeds(&output)?
         && let Some(requested) = output.requested.take()
     {

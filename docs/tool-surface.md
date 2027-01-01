@@ -289,8 +289,8 @@ response with a separate diagnostic. The detail tool accepts `kind` and the
 official `id`, returning the complete record. A large record is carried in
 MCP content and marked by `recordInContent`.
 
-On a firewall policy with a `MAC_ADDRESS` source, set `includeSourceSelection`
-to true to see whether the controller stores selected devices (`mode: "devices"`)
+On a firewall policy, set `includeSourceSelection` to true to see the source
+mode. For `MAC_ADDRESS` this distinguishes selected devices (`mode: "devices"`)
 or raw addresses (`mode: "macs"`). The `sourceSelection` result lists every
 member by MAC with its active client alias or hostname when available.
 It moves to labeled content with a large record. The native and official
@@ -321,8 +321,9 @@ Read complete zone records through `network_policy_list` and
 which zones and memberships can be changed; its rejection text is returned.
 
 `firewall_policies_configure` previews or creates, replaces, or deletes a
-zone-based policy. Create requires a full `policy`; update also requires `id`;
-delete requires `id` without a body. Set `confirm: true` to submit. The typed
+zone-based policy. Use `edit` for creation or partial changes and `policy` for
+full authoring. Update requires the official `id`. Delete requires `id` without
+a body. Set `confirm: true` to submit. The typed
 request exposes actions, source and destination zones, traffic filters, protocol
 scope, connection states, IPsec matching, logging, and all four schedule modes.
 Protocol names use the documented lowercase values such as `tcp`, `icmp`, and
@@ -333,7 +334,48 @@ Complete accepted records and readback errors use the shared policy response
 contract. Read full records with `network_policy_list` or `network_policy_detail` and
 `kind: "firewallPolicies"`. Full replacements inspect the existing source and
 refuse to erase a device selection, even when the new source omits the filter.
-Use `firewall_policies_update` for device and flag edits.
+Use `firewall_policies_configure` with `edit` to change modes explicitly or `firewall_policies_update` for
+single-device and flag shortcuts.
+
+#### Editing selections
+
+To preview switching a raw MAC policy to selected devices in place, use
+
+```json
+{"operation":"update","id":"policy-id","edit":{"source":{"mode":"devices"}}}
+```
+
+Use `macs` for the reverse. Both retain all addresses, including offline
+clients. Compare `before` and `requested` before confirming. Large fields
+move to labeled content with `beforeInContent` or `requestedInContent`.
+Confirmation re-reads the policy. A concurrent edit can still be overwritten
+between that read and submission.
+
+To create a policy directly with selected devices, use
+
+```json
+{"operation":"create","edit":{"name":"Lab","enabled":true,"action":{"type":"BLOCK"},"source":{"zoneId":"inside-id","mode":"devices","members":{"operation":"replace","macs":["02:00:00:00:00:01"]}},"destination":{"zoneId":"outside-id","mode":"any"}}}
+```
+
+Creation defaults to both IP versions, all protocols and logging off.
+Both modes support `members.operation` values `add`, `remove` and `replace`.
+For updates omit `mode` to retain it. The selection cannot become empty.
+Use `mode: "any"` explicitly to remove an address restriction. Use
+`clearPorts: true` separately to remove ports. Other selectors use the
+existing typed `trafficFilter` on the desired endpoint. Unspecified ports
+survive a selector change. An endpoint `portFilter` and a `trafficFilter` of
+type `PORT` both change only ports during an edit.
+Network, IP and IPv6 interface ID sources retain a single MAC binding across
+these selectors. Set `source.clearMacAddress` to true to remove that binding.
+Changing IP version alone retains the protocol filter. Omit other settings to
+preserve them, or supply `clear` with one or more of `description`,
+`connectionStateFilter`, `ipsecFilter`, `protocolFilter` and `schedule`.
+
+Native creation returns the controller record in `after`. For subsequent edits
+find the official id in `network_policy_list` using the name and ordering index,
+then verify the full source membership in `network_policy_detail`.
+See [Firewall writes and concurrent edits](compatibility.md#firewall-writes-and-concurrent-edits)
+for supported combinations and reference lookup limits.
 
 The compact `firewall_read` policy summary supports earlier string action and
 protocol fields and the current structured fields. It reports the original
