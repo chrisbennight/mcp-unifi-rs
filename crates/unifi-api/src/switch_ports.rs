@@ -207,6 +207,9 @@ pub struct SwitchPort {
     /// Transmit bias current in milliamps.
     #[serde(default)]
     pub sfp_current: Reading,
+    /// The port exactly as the controller reported it.
+    #[serde(skip)]
+    pub record: Value,
 }
 
 impl SwitchPort {

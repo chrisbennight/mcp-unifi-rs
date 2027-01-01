@@ -125,7 +125,7 @@ impl LegacyClient {
                 RequestClass::IdempotentRead,
             ));
         }
-        let page: SystemLogPage<serde_json::Value> = serde_json::from_slice(&bytes)
+        let page: SystemLogPage = serde_json::from_slice(&bytes)
             .map_err(|error| crate::error::decode_failure(&error, &bytes))?;
         query
             .validate_response(&page)

@@ -28,8 +28,7 @@ mod traffic;
 use crate::{
     ApiError, BoundedMessage, TlsMode, http,
     models::{
-        ActiveClient, DpiAvailability, DpiReport, HealthSubsystem, NetworkConf, PortForward,
-        PortForwardPatch, RogueAp, SiteWanSample, TrafficRoute, TrafficRule, VpnNetworkRecord,
+        DpiAvailability, DpiReport, PortForward, PortForwardPatch, SiteWanSample, VpnNetworkRecord,
         WlanConf, WlanPatch,
     },
     protect::{
@@ -257,7 +256,7 @@ impl LegacyClient {
     /// # Errors
     ///
     /// Returns an [`ApiError`] when the session, request, or decoding fails.
-    pub async fn site_health(&self, site: &str) -> Result<Vec<HealthSubsystem>, ApiError> {
+    pub async fn site_health(&self, site: &str) -> Result<Vec<serde_json::Value>, ApiError> {
         self.request_with_reauth(
             RequestClass::IdempotentRead,
             Method::GET,
@@ -322,9 +321,13 @@ impl LegacyClient {
                 &bytes,
             ));
         };
-        serde_json::from_value::<SwitchPortReport>(row)
-            .map(Some)
-            .map_err(|error| crate::error::decode_failure(&error, &bytes))
+        let records = row["port_table"].as_array().cloned().unwrap_or_default();
+        let mut report: SwitchPortReport = serde_json::from_value(row)
+            .map_err(|error| crate::error::decode_failure(&error, &bytes))?;
+        for (port, record) in report.port_table.iter_mut().zip(records) {
+            port.record = record;
+        }
+        Ok(Some(report))
     }
 
     /// Currently connected clients from `stat/sta`, with association,
@@ -333,7 +336,7 @@ impl LegacyClient {
     /// # Errors
     ///
     /// Returns an [`ApiError`] when the session, request, or decoding fails.
-    pub async fn active_clients(&self, site: &str) -> Result<Vec<ActiveClient>, ApiError> {
+    pub async fn active_clients(&self, site: &str) -> Result<Vec<serde_json::Value>, ApiError> {
         self.request_with_reauth(
             RequestClass::IdempotentRead,
             Method::GET,
@@ -350,7 +353,7 @@ impl LegacyClient {
     /// # Errors
     ///
     /// Returns an [`ApiError`] when the session, request, or decoding fails.
-    pub async fn networks(&self, site: &str) -> Result<Vec<NetworkConf>, ApiError> {
+    pub async fn networks(&self, site: &str) -> Result<Vec<serde_json::Value>, ApiError> {
         self.request_with_reauth(
             RequestClass::IdempotentRead,
             Method::GET,
@@ -366,7 +369,7 @@ impl LegacyClient {
     /// # Errors
     ///
     /// Returns an [`ApiError`] when the session, request, or decoding fails.
-    pub async fn wlans(&self, site: &str) -> Result<Vec<WlanConf>, ApiError> {
+    pub async fn wlans(&self, site: &str) -> Result<Vec<serde_json::Value>, ApiError> {
         self.request_with_reauth(
             RequestClass::IdempotentRead,
             Method::GET,
@@ -1163,7 +1166,7 @@ impl LegacyClient {
     /// # Errors
     ///
     /// Returns an [`ApiError`] when the session, request, or decoding fails.
-    pub async fn port_forwards(&self, site: &str) -> Result<Vec<PortForward>, ApiError> {
+    pub async fn port_forwards(&self, site: &str) -> Result<Vec<serde_json::Value>, ApiError> {
         self.request_with_reauth(
             RequestClass::IdempotentRead,
             Method::GET,
@@ -1177,7 +1180,7 @@ impl LegacyClient {
     /// # Errors
     ///
     /// Returns an [`ApiError`] when the session, request, or decoding fails.
-    pub async fn traffic_rules(&self, site: &str) -> Result<Vec<TrafficRule>, ApiError> {
+    pub async fn traffic_rules(&self, site: &str) -> Result<Vec<serde_json::Value>, ApiError> {
         self.request_with_reauth(
             RequestClass::IdempotentRead,
             Method::GET,
@@ -1191,7 +1194,7 @@ impl LegacyClient {
     /// # Errors
     ///
     /// Returns an [`ApiError`] when the session, request, or decoding fails.
-    pub async fn traffic_routes(&self, site: &str) -> Result<Vec<TrafficRoute>, ApiError> {
+    pub async fn traffic_routes(&self, site: &str) -> Result<Vec<serde_json::Value>, ApiError> {
         self.request_with_reauth(
             RequestClass::IdempotentRead,
             Method::GET,
@@ -1434,7 +1437,7 @@ impl LegacyClient {
     /// # Errors
     ///
     /// Returns an [`ApiError`] when the session, request, or decoding fails.
-    pub async fn rogue_aps(&self, site: &str) -> Result<Vec<RogueAp>, ApiError> {
+    pub async fn rogue_aps(&self, site: &str) -> Result<Vec<serde_json::Value>, ApiError> {
         self.request_with_reauth(
             RequestClass::IdempotentRead,
             Method::GET,

@@ -6,12 +6,12 @@ use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use unifi_api::{
     ApiError,
-    system_log::{SystemLogEntry, SystemLogQuery, SystemLogSeverity},
+    system_log::{SystemLogQuery, SystemLogSeverity},
 };
 
 use super::{
     EventRow, EventSeverity, McpError, STRUCTURED_CONTENT_TARGET_BYTES, UnifiMcp, api_error,
-    current_time_ms, parse, structured,
+    current_time_ms, parse, structured, text,
 };
 
 #[derive(Debug, Deserialize, JsonSchema)]
@@ -113,60 +113,53 @@ pub(super) fn read_error(error: ApiError) -> McpError {
     api_error(error)
 }
 
-pub(super) fn event_row(entry: SystemLogEntry) -> EventRow {
-    let message = message(&entry);
+pub(super) fn event_row(record: Value) -> EventRow {
     EventRow {
-        time: entry.timestamp,
-        key: entry.key.or(entry.event),
-        message,
-        category: entry.category,
-        severity: entry.severity,
-        client_mac: entry.parameters.client.and_then(|client| client.id),
+        message: message(&record),
+        record,
     }
 }
 
 /// Substitute only known entity names, in one pass. Inserted text is never
 /// interpreted again.
-fn message(entry: &SystemLogEntry) -> Option<String> {
-    let mut rest = entry
-        .message_raw
-        .as_deref()
-        .filter(|text| !text.is_empty())
-        .or(entry.title_raw.as_deref())?;
-    let parameters = &entry.parameters;
-    let entities = [
-        ("CLIENT", &parameters.client),
-        ("DEVICE", &parameters.device),
-        ("DEVICE_FROM", &parameters.device_from),
-        ("DEVICE_TO", &parameters.device_to),
-        ("WLAN", &parameters.wlan),
-        ("NETWORK", &parameters.network),
-    ];
+fn message(record: &Value) -> Option<String> {
+    let named = |value: &Value, key| {
+        text(value, key)
+            .filter(|text| !text.is_empty())
+            .map(str::to_owned)
+    };
+    let template =
+        named(record, "message_raw").or_else(|| text(record, "title_raw").map(str::to_owned))?;
+    let mut rest = template.as_str();
     let mut output = String::new();
     while !rest.is_empty() {
         let (part, remaining) = if let Some(token) = rest.strip_prefix('{') {
             if let Some(end) = token.find('}') {
                 let name = &token[..end];
-                let replacement = entities
-                    .iter()
-                    .find(|(key, _)| *key == name)
-                    .and_then(|(_, entity)| entity.as_ref())
-                    .and_then(|entity| {
-                        entity
-                            .name
-                            .as_deref()
-                            .filter(|name| !name.is_empty())
-                            .or(entity.id.as_deref().filter(|id| !id.is_empty()))
-                    });
-                (replacement.unwrap_or(&rest[..end + 2]), &rest[end + 2..])
+                let entity = &record["parameters"][name];
+                let replacement = [
+                    "CLIENT",
+                    "DEVICE",
+                    "DEVICE_FROM",
+                    "DEVICE_TO",
+                    "WLAN",
+                    "NETWORK",
+                ]
+                .contains(&name)
+                .then(|| named(entity, "name").or_else(|| named(entity, "id")))
+                .flatten();
+                (
+                    replacement.unwrap_or_else(|| rest[..end + 2].to_owned()),
+                    &rest[end + 2..],
+                )
             } else {
-                (rest, "")
+                (rest.to_owned(), "")
             }
         } else {
             let end = rest.find('{').unwrap_or(rest.len());
-            (&rest[..end], &rest[end..])
+            (rest[..end].to_owned(), &rest[end..])
         };
-        output.push_str(part);
+        output.push_str(&part);
         rest = remaining;
     }
     Some(output)
@@ -177,52 +170,38 @@ mod tests {
     use super::*;
 
     #[test]
-    fn event_client_id_is_passed_on_unchanged() {
-        for id in [
-            "AA:BB:CC:DD:EE:01",
-            "vpn:synthetic-client:synthetic-session",
-            "",
-        ] {
-            let entry: SystemLogEntry = serde_json::from_value(serde_json::json!({
-                "timestamp": 1,
-                "key": "CLIENT_CONNECTED",
-                "message_raw": "{CLIENT} connected",
-                "parameters": {"CLIENT": {"id": id, "name": "test client"}}
-            }))
-            .unwrap();
-            let row = event_row(entry);
-            assert_eq!(row.client_mac.as_deref(), Some(id));
-            assert_eq!(row.time, 1);
-            assert_eq!(row.key.as_deref(), Some("CLIENT_CONNECTED"));
-            assert_eq!(row.message.as_deref(), Some("test client connected"));
-        }
+    fn events_keep_the_controller_record_beside_the_rendered_message() {
+        let record = serde_json::json!({
+            "timestamp": "not a number",
+            "key": "",
+            "message_raw": "{CLIENT} connected",
+            "parameters": {"CLIENT": {"id": "AA:BB", "name": "test client"}},
+            "futureField": [1, null]
+        });
+        let row = event_row(record.clone());
+        assert_eq!(row.message.as_deref(), Some("test client connected"));
+        assert_eq!(row.record, record);
     }
 
     #[test]
     fn message_substitution_preserves_inserted_text_and_long_names() {
-        let entry: SystemLogEntry = serde_json::from_value(serde_json::json!({
-            "timestamp": 1,
+        let mut record = serde_json::json!({
             "message_raw": "{CLIENT} joined {WLAN}; {EXTENSION}",
             "parameters": {"CLIENT": {"name": "{WLAN}"}, "WLAN": {"name": "Guest"},
                 "EXTENSION": {"name": "controller-field"}}
-        }))
-        .unwrap();
+        });
         assert_eq!(
-            message(&entry).as_deref(),
+            message(&record).as_deref(),
             Some("{WLAN} joined Guest; {EXTENSION}")
         );
-        let mut long = entry;
-        long.parameters.client.as_mut().unwrap().name = Some("é".repeat(1000));
-        let rendered = message(&long).unwrap();
+        record["parameters"]["CLIENT"]["name"] = "é".repeat(1000).into();
+        let rendered = message(&record).unwrap();
         assert!(rendered.starts_with(&"é".repeat(1000)));
         assert!(rendered.ends_with("{EXTENSION}"));
 
-        long.message_raw = Some(String::new());
-        long.title_raw = Some("{DEVICE}".to_owned());
-        long.parameters.device = Some(unifi_api::system_log::SystemLogEntity {
-            id: Some("device-id".to_owned()),
-            name: Some(String::new()),
-        });
-        assert_eq!(message(&long).as_deref(), Some("device-id"));
+        record["message_raw"] = "".into();
+        record["title_raw"] = "{DEVICE}".into();
+        record["parameters"]["DEVICE"] = serde_json::json!({"id": "device-id", "name": ""});
+        assert_eq!(message(&record).as_deref(), Some("device-id"));
     }
 }

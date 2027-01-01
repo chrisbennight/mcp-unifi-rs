@@ -73,7 +73,7 @@ impl SystemLogQuery {
         self
     }
 
-    pub(crate) fn validate_response<T>(&self, page: &SystemLogPage<T>) -> Result<(), ApiError> {
+    pub(crate) fn validate_response(&self, page: &SystemLogPage) -> Result<(), ApiError> {
         let rows = page.data.len() as u64;
         if page.page_number != self.page_number
             || page.data.len() > self.page_size
@@ -93,14 +93,15 @@ impl SystemLogQuery {
 
 /// One page with controller-reported totals; never an implicit complete list.
 #[derive(Debug, Clone, Deserialize)]
-pub struct SystemLogPage<T = SystemLogEntry> {
-    pub data: Vec<T>,
+pub struct SystemLogPage {
+    /// Every row exactly as the controller reported it.
+    pub data: Vec<serde_json::Value>,
     pub page_number: u64,
     pub total_element_count: u64,
     pub total_page_count: u64,
 }
 
-impl<T> SystemLogPage<T> {
+impl SystemLogPage {
     /// Whether the controller totals indicate that this page leaves unread rows.
     #[must_use]
     pub fn has_more(&self) -> bool {
@@ -110,39 +111,4 @@ impl<T> SystemLogPage<T> {
                 .checked_add(1)
                 .is_some_and(|next| next < self.total_page_count)
     }
-}
-
-/// Compact Network system-log fields for search and diagnostic summaries.
-/// Complete source pages are available through `LegacyClient::system_log_records`.
-#[derive(Debug, Clone, Deserialize)]
-pub struct SystemLogEntry {
-    pub key: Option<String>,
-    pub event: Option<String>,
-    /// Epoch milliseconds.
-    pub timestamp: u64,
-    pub category: Option<String>,
-    pub severity: Option<String>,
-    pub message_raw: Option<String>,
-    pub title_raw: Option<String>,
-    #[serde(default)]
-    pub parameters: SystemLogParameters,
-}
-
-/// Only the entity fields needed to describe an event or match its client.
-#[derive(Debug, Clone, Default, Deserialize)]
-#[serde(rename_all = "SCREAMING_SNAKE_CASE")]
-pub struct SystemLogParameters {
-    pub client: Option<SystemLogEntity>,
-    pub device: Option<SystemLogEntity>,
-    pub device_from: Option<SystemLogEntity>,
-    pub device_to: Option<SystemLogEntity>,
-    pub wlan: Option<SystemLogEntity>,
-    pub network: Option<SystemLogEntity>,
-}
-
-/// Controller-supplied identity; names and identifiers are untrusted text.
-#[derive(Debug, Clone, Deserialize)]
-pub struct SystemLogEntity {
-    pub id: Option<String>,
-    pub name: Option<String>,
 }

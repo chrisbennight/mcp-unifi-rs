@@ -1,10 +1,9 @@
 //! Fixed-window Internet activity, with independent temporal and accounting evidence.
 
 use super::{
-    CallToolResult, CounterSemantics, CoverageStatus, DEFAULT_TOP_APPLICATIONS,
-    DEFAULT_WAN_REPORT_HOURS, JsonSchema, McpError, Serialize, StatsQueryInput, StatsQueryOutput,
-    StatsReport, StatsSourceError, TopApplicationRow, TrafficCoverage, UnifiMcp, api_error,
-    structured_stats,
+    CallToolResult, CounterSemantics, CoverageStatus, DEFAULT_WAN_REPORT_HOURS, JsonSchema,
+    McpError, Serialize, StatsQueryInput, StatsQueryOutput, StatsReport, StatsSourceError,
+    TopApplicationRow, TrafficCoverage, UnifiMcp, api_error, structured_stats,
 };
 use std::collections::{BTreeMap, BTreeSet};
 use unifi_api::traffic::{
@@ -124,7 +123,7 @@ impl UnifiMcp {
         input: StatsQueryInput,
     ) -> Result<CallToolResult, McpError> {
         let window = report_window(&input)?;
-        let top = input.top.unwrap_or(DEFAULT_TOP_APPLICATIONS);
+        let top = input.top.unwrap_or(usize::MAX);
         let limit = input.limit.unwrap_or(50);
         let offset = input.offset.unwrap_or(0);
         if top == 0

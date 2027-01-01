@@ -839,9 +839,13 @@ const fn operation_name(operation: VpnConfigureOperation) -> &'static str {
     }
 }
 
-/// A short controller-reported text value, or nothing when it is absent.
+/// A controller-reported value as text, or nothing when it is absent.
 fn short_text(value: Option<&Value>) -> Option<String> {
-    value.and_then(Value::as_str).map(str::to_owned)
+    value.filter(|value| !value.is_null()).map(|value| {
+        value
+            .as_str()
+            .map_or_else(|| value.to_string(), str::to_owned)
+    })
 }
 
 /// The `WireGuard` key fields this server adds to a create request.
@@ -1510,12 +1514,9 @@ impl UnifiMcp {
         match self.legacy().traffic_routes(self.legacy_site()).await {
             Ok(routes) => DependentScan::found(
                 routes
-                    .into_iter()
-                    .filter(|route| route.network_id.as_deref() == Some(network_id))
-                    .map(|route| DependentRecord {
-                        name: short_text(route.description.map(Value::String).as_ref()),
-                        id: short_text(Some(&Value::String(route.id))),
-                    })
+                    .iter()
+                    .filter(|route| route["network_id"] == network_id)
+                    .map(dependent_record)
                     .collect(),
             ),
             Err(error) => DependentScan::incomplete(

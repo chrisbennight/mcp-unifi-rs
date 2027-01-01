@@ -807,14 +807,11 @@ impl UnifiMcp {
         if let Some(ids) = wanted.pointer_mut(networks).and_then(Value::as_array_mut) {
             resolved = true;
             let official = self.official_references(None).await?;
-            let native: Vec<_> = self
+            let native = self
                 .legacy()
                 .networks(self.legacy_site())
                 .await
-                .map_err(api_error)?
-                .into_iter()
-                .map(|n| json!({"_id":n.id,"name":n.name}))
-                .collect();
+                .map_err(api_error)?;
             for id in ids {
                 resolve(id, &official, &native)?;
             }

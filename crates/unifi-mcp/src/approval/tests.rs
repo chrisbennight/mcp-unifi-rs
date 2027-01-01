@@ -581,14 +581,16 @@ fn every_argument_is_shown_in_full() {
         ("root.configuration.openvpn_configuration", "\"client\""),
         ("root.upload.contentBase64", "hello"),
     ] {
-        assert!(
-            lines.contains(&SummaryLine::new(label, shown)),
-            "{lines:?}"
-        );
+        assert!(lines.contains(&SummaryLine::new(label, shown)), "{lines:?}");
     }
-    let image = lines.iter().find(|line| line.label == "root.image.contentBase64");
+    let image = lines
+        .iter()
+        .find(|line| line.label == "root.image.contentBase64");
     assert!(
-        image.unwrap().value.starts_with("(binary file, 2 bytes, SHA-256 "),
+        image
+            .unwrap()
+            .value
+            .starts_with("(binary file, 2 bytes, SHA-256 "),
         "{image:?}"
     );
 

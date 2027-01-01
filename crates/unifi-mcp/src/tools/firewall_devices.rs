@@ -8,7 +8,7 @@ use super::{
     FirewallPoliciesUpdateOutput, FirewallPolicyChanges, JsonSchema, Map, McpError,
     RecordFingerprint, UnifiMcp, Value, api_error, firewall_policy_warnings,
     firewall_update_result, is_client_address, json, legacy_configuration, mutation, normalize_mac,
-    policy_view_from_record, unrequested_changes,
+    policy_view_from_record, text, unrequested_changes,
 };
 
 #[derive(Debug, Deserialize, JsonSchema)]
@@ -246,13 +246,12 @@ impl UnifiMcp {
             .await
             .map_err(api_error)?;
         let names: std::collections::BTreeMap<_, _> = clients
-            .into_iter()
+            .iter()
             .filter_map(|client| {
-                let mac = normalize_mac(client.mac.as_deref()?);
-                Some((
-                    mac,
-                    client.name.filter(|n| !n.is_empty()).or(client.hostname)?,
-                ))
+                let name = text(client, "name")
+                    .filter(|name| !name.is_empty())
+                    .or_else(|| text(client, "hostname"))?;
+                Some((normalize_mac(text(client, "mac")?), name))
             })
             .collect();
         let members: Vec<_> = macs

@@ -52,89 +52,6 @@ pub struct SiteSummary {
     pub internal_reference: Option<String>,
 }
 
-#[derive(Debug, Clone, Deserialize)]
-#[serde(rename_all = "camelCase")]
-pub struct DeviceSummary {
-    pub id: String,
-    pub name: Option<String>,
-    pub model: Option<String>,
-    pub mac_address: Option<String>,
-    pub ip_address: Option<String>,
-    pub state: Option<String>,
-    pub firmware_version: Option<String>,
-}
-
-/// Compact detail for one adopted device, including port and radio tables.
-#[derive(Debug, Clone, Deserialize)]
-#[serde(rename_all = "camelCase")]
-pub struct DeviceDetail {
-    pub id: String,
-    pub name: Option<String>,
-    pub model: Option<String>,
-    pub mac_address: Option<String>,
-    pub ip_address: Option<String>,
-    pub state: Option<String>,
-    pub firmware_version: Option<String>,
-    pub interfaces: Option<DeviceInterfaces>,
-}
-
-#[derive(Debug, Clone, Default, Deserialize)]
-#[serde(rename_all = "camelCase")]
-pub struct DeviceInterfaces {
-    #[serde(default)]
-    pub ports: Vec<DevicePort>,
-    #[serde(default)]
-    pub radios: Vec<DeviceRadio>,
-}
-
-#[derive(Debug, Clone, Deserialize)]
-#[serde(rename_all = "camelCase")]
-pub struct DevicePort {
-    pub idx: Option<u32>,
-    pub state: Option<String>,
-    pub connector: Option<String>,
-    pub speed_mbps: Option<u32>,
-}
-
-#[derive(Debug, Clone, Deserialize)]
-#[serde(rename_all = "camelCase")]
-pub struct DeviceRadio {
-    pub wlan_standard: Option<String>,
-    pub frequency_g_hz: Option<f64>,
-    pub channel_width_m_hz: Option<u32>,
-    pub channel: Option<u32>,
-}
-
-#[derive(Debug, Clone, Deserialize)]
-#[serde(rename_all = "camelCase")]
-pub struct DeviceStatistics {
-    pub uptime_sec: Option<u64>,
-    pub cpu_utilization_pct: Option<f64>,
-    pub memory_utilization_pct: Option<f64>,
-    pub uplink: Option<UplinkStatistics>,
-}
-
-#[derive(Debug, Clone, Deserialize)]
-#[serde(rename_all = "camelCase")]
-pub struct UplinkStatistics {
-    pub tx_rate_bps: Option<u64>,
-    pub rx_rate_bps: Option<u64>,
-}
-
-#[derive(Debug, Clone, Deserialize)]
-#[serde(rename_all = "camelCase")]
-pub struct ClientSummary {
-    pub id: String,
-    pub name: Option<String>,
-    /// `WIRED`, `WIRELESS`, or a future controller-defined kind.
-    #[serde(rename = "type")]
-    pub kind: Option<String>,
-    pub mac_address: Option<String>,
-    pub ip_address: Option<String>,
-    pub connected_at: Option<String>,
-    pub uplink_device_id: Option<String>,
-}
-
 /// Connected client detail from the official Integration API.
 #[derive(Debug, Clone, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -142,6 +59,9 @@ pub struct ClientDetail {
     pub id: String,
     pub mac_address: Option<String>,
     pub access: Option<ClientAccess>,
+    /// The client exactly as the controller reported it.
+    #[serde(skip)]
+    pub record: serde_json::Value,
 }
 
 /// Guest access is reported by the official API on a connected client.
@@ -208,25 +128,6 @@ pub struct Voucher {
     pub created_at: Option<String>,
 }
 
-/// One persisted hotspot voucher from the official list or detail endpoint.
-#[derive(Debug, Clone, Deserialize)]
-#[serde(rename_all = "camelCase")]
-pub struct VoucherDetails {
-    pub id: String,
-    pub code: String,
-    pub name: String,
-    pub created_at: String,
-    pub expired: bool,
-    pub authorized_guest_count: u64,
-    pub time_limit_minutes: u32,
-    pub activated_at: Option<String>,
-    pub expires_at: Option<String>,
-    pub authorized_guest_limit: Option<u64>,
-    pub data_usage_limit_m_bytes: Option<u64>,
-    pub rx_rate_limit_kbps: Option<u64>,
-    pub tx_rate_limit_kbps: Option<u64>,
-}
-
 /// Request envelope for creating hotspot vouchers.
 #[derive(Debug, Clone, Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -249,51 +150,6 @@ pub struct VoucherCreate {
 #[serde(rename_all = "camelCase")]
 pub struct VoucherCreateResponse {
     pub vouchers: Vec<Voucher>,
-}
-
-#[derive(Debug, Clone, Deserialize)]
-#[serde(rename_all = "camelCase")]
-pub struct FirewallZone {
-    pub id: String,
-    pub name: Option<String>,
-}
-
-/// Zone-based firewall policy with its match semantics: the ordering
-/// index, protocol scope, and the source and destination endpoints that say
-/// what the policy governs.
-#[derive(Debug, Clone, Deserialize)]
-#[serde(rename_all = "camelCase")]
-pub struct FirewallPolicy {
-    pub id: String,
-    pub name: Option<String>,
-    pub enabled: Option<bool>,
-    pub logging_enabled: Option<bool>,
-    /// Earlier controllers report a string; current controllers report an
-    /// object with a `type` discriminator and action settings.
-    pub action: Option<serde_json::Value>,
-    /// Evaluation order.
-    pub index: Option<i64>,
-    /// Which IP protocols the policy matches. The policy record names this
-    /// `ipProtocolScope`.
-    pub ip_protocol_scope: Option<serde_json::Value>,
-    pub source: Option<PolicyEndpoint>,
-    pub destination: Option<PolicyEndpoint>,
-}
-
-/// One side of a zone-based policy match.
-#[derive(Debug, Clone, Deserialize)]
-#[serde(rename_all = "camelCase")]
-pub struct PolicyEndpoint {
-    pub zone_id: Option<String>,
-    pub port: Option<String>,
-}
-
-/// One subsystem row from the legacy `stat/health` read. Legacy API fields
-/// are `snake_case` on the wire, so no rename applies.
-#[derive(Debug, Clone, Deserialize)]
-pub struct HealthSubsystem {
-    pub subsystem: Option<String>,
-    pub status: Option<String>,
 }
 
 /// Actions the Integration API accepts on a device.
@@ -328,33 +184,28 @@ pub enum ClientAction {
 #[cfg(test)]
 mod tests {
     use super::{
-        ClientAction, DeviceAction, DeviceSummary, GuestAuthorizationLimits, Page, PortAction,
+        ClientAction, DeviceAction, GuestAuthorizationLimits, Page, PortAction, SiteSummary,
         VoucherCreate,
     };
 
     #[test]
-    fn response_projections_tolerate_unknown_upstream_fields() {
-        let page: Page<DeviceSummary> = serde_json::from_value(serde_json::json!({
+    fn response_models_tolerate_unknown_upstream_fields() {
+        let page: Page<SiteSummary> = serde_json::from_value(serde_json::json!({
             "offset": 0,
             "limit": 25,
             "count": 1,
             "totalCount": 1,
             "futureEnvelopeField": true,
             "data": [{
-                "id": "d1",
-                "name": "Office Switch",
-                "macAddress": "aa:bb:cc:dd:ee:ff",
-                "futureDeviceField": {"nested": [1, 2]},
+                "id": "s1",
+                "name": "Home",
+                "futureSiteField": {"nested": [1, 2]},
             }],
         }))
         .expect("unknown fields are tolerated");
         assert_eq!(page.total_count, 1);
-        assert_eq!(page.data[0].id, "d1");
-        assert_eq!(
-            page.data[0].mac_address.as_deref(),
-            Some("aa:bb:cc:dd:ee:ff")
-        );
-        assert_eq!(page.data[0].model, None);
+        assert_eq!(page.data[0].id, "s1");
+        assert_eq!(page.data[0].internal_reference, None);
     }
 
     #[test]
@@ -467,91 +318,6 @@ impl PortForwardPatch {
             && self.dst_port.is_none()
             && self.proto.is_none()
     }
-}
-
-/// Traffic rule from the legacy `rest/trafficrule` read, with the match
-/// fields that say what the rule governs.
-#[derive(Debug, Clone, Deserialize)]
-pub struct TrafficRule {
-    #[serde(rename = "_id")]
-    pub id: String,
-    pub description: Option<String>,
-    pub enabled: Option<bool>,
-    pub action: Option<String>,
-    /// What the rule matches, such as `INTERNET`, `DOMAIN`, or `IP`.
-    pub matching_target: Option<String>,
-    pub network_id: Option<String>,
-    #[serde(default)]
-    pub domains: Vec<String>,
-}
-
-/// Traffic route from the legacy `rest/trafficroute` read, with the match
-/// and target fields that say what the route steers where.
-#[derive(Debug, Clone, Deserialize)]
-pub struct TrafficRoute {
-    #[serde(rename = "_id")]
-    pub id: String,
-    pub description: Option<String>,
-    pub enabled: Option<bool>,
-    /// What the route matches, such as `INTERNET`, `DOMAIN`, or `IP`.
-    pub matching_target: Option<String>,
-    pub network_id: Option<String>,
-    /// Egress interface the matched traffic is steered onto.
-    pub interface: Option<String>,
-    #[serde(default)]
-    pub domains: Vec<String>,
-}
-
-/// One currently connected client from the legacy `stat/sta` read. Legacy
-/// API fields are `snake_case` on the wire, so no rename applies. Every
-/// field is controller-reported and untrusted.
-#[derive(Debug, Clone, Deserialize)]
-pub struct ActiveClient {
-    pub mac: Option<String>,
-    /// Operator-assigned alias.
-    pub name: Option<String>,
-    pub hostname: Option<String>,
-    pub oui: Option<String>,
-    pub ip: Option<String>,
-    pub essid: Option<String>,
-    pub vlan: Option<u16>,
-    pub network: Option<String>,
-    pub ap_mac: Option<String>,
-    pub channel: Option<u16>,
-    pub radio: Option<String>,
-    /// Signal strength in dBm; wireless only.
-    pub signal: Option<i32>,
-    pub rssi: Option<i32>,
-    pub tx_bytes: Option<u64>,
-    pub rx_bytes: Option<u64>,
-    #[serde(rename = "wired-tx_bytes")]
-    pub wired_tx_bytes: Option<u64>,
-    #[serde(rename = "wired-rx_bytes")]
-    pub wired_rx_bytes: Option<u64>,
-    /// Seconds since association.
-    pub uptime: Option<u64>,
-    /// Epoch seconds.
-    pub last_seen: Option<u64>,
-    pub is_wired: Option<bool>,
-    pub use_fixedip: Option<bool>,
-    pub fixed_ip: Option<String>,
-}
-
-/// One configured network from the legacy `rest/networkconf` read. Legacy
-/// API fields are `snake_case` on the wire, so no rename applies.
-#[derive(Debug, Clone, Deserialize)]
-pub struct NetworkConf {
-    #[serde(rename = "_id")]
-    pub id: String,
-    pub name: Option<String>,
-    /// `corporate`, `guest`, `wan`, `vlan-only`, or a future purpose.
-    pub purpose: Option<String>,
-    pub vlan: Option<u16>,
-    pub ip_subnet: Option<String>,
-    pub enabled: Option<bool>,
-    pub dhcpd_enabled: Option<bool>,
-    pub dhcpd_start: Option<String>,
-    pub dhcpd_stop: Option<String>,
 }
 
 /// One VPN record from the legacy `rest/networkconf/{id}` read: the few
@@ -741,15 +507,6 @@ impl DpiReport {
             DpiApplicationRecord::Unrecognized(record) => self.unrecognized_records.push(record),
         }
     }
-}
-
-/// Neighboring access point from the legacy `stat/rogueap` read.
-#[derive(Debug, Clone, Deserialize)]
-pub struct RogueAp {
-    pub bssid: Option<String>,
-    pub essid: Option<String>,
-    pub channel: Option<u32>,
-    pub rssi: Option<i32>,
 }
 
 /// One hourly WAN throughput sample from the legacy site report.
