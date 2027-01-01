@@ -2124,14 +2124,16 @@ fn shared_failure(session: &SessionState) -> Option<ApiError> {
 }
 
 fn record_failure(session: &mut SessionState, error: &ApiError) {
+    let now = Instant::now();
     session.failed_login = Some(FailedLogin {
-        until: Instant::now() + backoff_window(error),
+        // A delay too large for the clock is ignored instead of panicking.
+        until: now.checked_add(backoff_window(error)).unwrap_or(now),
         error: error.clone(),
     });
 }
 
 /// How long a failed login's outcome is shared. Rate limiting honors the
-/// controller's own delay within a bounded range; any other failure gets a
+/// controller's own delay, at least one second; any other failure gets a
 /// brief burst-collapse window so one transient error cannot poison the
 /// client.
 fn backoff_window(error: &ApiError) -> Duration {
@@ -2139,7 +2141,7 @@ fn backoff_window(error: &ApiError) -> Duration {
         ApiError::RateLimited {
             retry_after: Some(delay),
             ..
-        } => (*delay).clamp(Duration::from_secs(1), Duration::from_mins(1)),
+        } => (*delay).max(Duration::from_secs(1)),
         ApiError::RateLimited {
             retry_after: None, ..
         } => Duration::from_secs(5),

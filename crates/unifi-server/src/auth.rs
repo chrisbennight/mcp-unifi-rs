@@ -175,10 +175,13 @@ impl KeyFetcher {
             .await
             .map_err(|error| error_chain(&error))?;
         let status = response.status();
-        let body = response
-            .bytes()
-            .await
-            .map_err(|error| error_chain(&error))?;
+        let body = response.bytes().await.map_err(|error| {
+            format!(
+                "{} returned {status}, but its body could not be read: {}",
+                self.url,
+                error_chain(&error)
+            )
+        })?;
         if !status.is_success() {
             return Err(format!(
                 "{} returned {status}: {}",
