@@ -74,7 +74,7 @@ pub enum ApiError {
     },
     /// The controller rate limited the request and the client did not (or
     /// must not) retry it.
-    #[error("controller returned HTTP 429: {message}")]
+    #[error("controller returned HTTP 429{retry_suffix}: {message}", retry_suffix = retry_suffix(*retry_after))]
     RateLimited {
         retry_after: Option<Duration>,
         message: BoundedMessage,
@@ -93,20 +93,20 @@ pub enum ApiError {
     ApprovalEnded,
     #[error("transport failure: {0}")]
     Transport(BoundedMessage),
-    /// A read could not refresh its session. Both original upstream failures
-    /// remain available.
+    /// A read could not refresh its session, or neither sign-in address
+    /// worked. Both original upstream failures remain available.
     #[error("original request: {original}; session refresh: {refresh}")]
     SessionRefresh {
         original: Box<ApiError>,
         refresh: Box<ApiError>,
     },
     /// A successful response was not syntactically valid JSON. The
-    /// controller body remains available with its parser location.
-    #[error("invalid JSON from {endpoint} at line {line}, column {column}{response_suffix}", response_suffix = controller_response_suffix(response.as_ref()))]
+    /// controller body remains available with the parser's message, which
+    /// names the line and column.
+    #[error("invalid JSON from {endpoint}: {reason}{response_suffix}", response_suffix = controller_response_suffix(response.as_ref()))]
     InvalidJson {
         endpoint: &'static str,
-        line: usize,
-        column: usize,
+        reason: String,
         response: Option<BoundedMessage>,
     },
     /// Valid JSON did not match the endpoint's typed wire contract. The path
@@ -153,6 +153,12 @@ impl ApiError {
             other => other,
         }
     }
+}
+
+fn retry_suffix(retry_after: Option<Duration>) -> String {
+    retry_after.map_or_else(String::new, |delay| {
+        format!(" (retry after {} seconds)", delay.as_secs())
+    })
 }
 
 fn controller_response_suffix(response: Option<&BoundedMessage>) -> String {

@@ -619,6 +619,51 @@ async fn a_policy_section_returns_every_page() {
 }
 
 #[tokio::test]
+async fn a_failed_later_policy_page_keeps_the_policies_already_read() {
+    let server = MockServer::start().await;
+    common_mocks(&server).await;
+    let policies = format!("{INTEGRATION}/sites/{SITE_ID}/firewall/policies");
+    Mock::given(method("GET"))
+        .and(path(format!(
+            "{INTEGRATION}/sites/{SITE_ID}/firewall/zones"
+        )))
+        .respond_with(ResponseTemplate::new(200).set_body_json(serde_json::json!({
+            "offset": 0, "limit": 200, "count": 0, "totalCount": 0, "data": [],
+        })))
+        .mount(&server)
+        .await;
+    Mock::given(method("GET"))
+        .and(path(&policies))
+        .and(wiremock::matchers::query_param("offset", "0"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(serde_json::json!({
+            "offset": 0, "limit": 200, "count": 1, "totalCount": 2,
+            "data": [{"id": "policy-0", "index": 3_000_000_000_u64}],
+        })))
+        .mount(&server)
+        .await;
+    Mock::given(method("GET"))
+        .and(path(&policies))
+        .and(wiremock::matchers::query_param("offset", "1"))
+        .respond_with(ResponseTemplate::new(500).set_body_string("second page broke"))
+        .mount(&server)
+        .await;
+
+    let output = handler_for(&server)
+        .call(
+            &call("firewall_read", &serde_json::json!({"section": "policies"})),
+            None,
+        )
+        .await
+        .expect("partial read")
+        .structured_content
+        .expect("structured");
+    assert_eq!(output["policies"][0]["id"], "policy-0");
+    assert_eq!(output["policies"][0]["index"], 3_000_000_000_u64);
+    let error = output["readErrors"][0].as_str().expect("read error");
+    assert!(error.contains("second page broke"), "{error}");
+}
+
+#[tokio::test]
 async fn narrowing_isolates_a_section_from_unrelated_endpoint_failures() {
     let server = MockServer::start().await;
     common_mocks(&server).await;
@@ -659,12 +704,19 @@ async fn narrowing_isolates_a_section_from_unrelated_endpoint_failures() {
     assert_eq!(output["section"], "portForwards");
     assert_eq!(output["portForwards"][0]["forwardPort"], "32400");
 
-    // The composite read still surfaces the upstream failure.
-    let error = handler
+    // The composite read returns what was read together with the failure.
+    let output = handler
         .call(&call("firewall_read", &serde_json::json!({})), None)
         .await
-        .expect_err("composite read");
-    assert!(error.message.contains("controller returned HTTP 500"));
+        .expect("composite read")
+        .structured_content
+        .expect("structured");
+    assert_eq!(output["zones"][0]["id"], "zone-internal");
+    let error = output["readErrors"][0].as_str().expect("read error");
+    assert!(
+        error.starts_with("policies: controller returned HTTP 500"),
+        "{error}"
+    );
 }
 
 #[tokio::test]

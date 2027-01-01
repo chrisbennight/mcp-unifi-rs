@@ -194,7 +194,8 @@ async fn healthcheck() -> Result<()> {
         .context("health request")?;
     anyhow::ensure!(
         response.status().is_success(),
-        "health endpoint is not ready"
+        "health endpoint returned HTTP {}",
+        response.status()
     );
     Ok(())
 }

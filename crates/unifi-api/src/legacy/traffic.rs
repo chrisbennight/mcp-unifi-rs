@@ -136,7 +136,10 @@ impl LegacyClient {
         if let Some(token) = csrf {
             request = request.header(CSRF_HEADER, token);
         }
-        let response = request.send().await.map_err(http::transport_failure)?;
+        let response = request
+            .send()
+            .await
+            .map_err(|error| http::transport_failure(&error))?;
         self.capture_csrf(&response).await;
         let status = response.status();
         if status == StatusCode::TOO_MANY_REQUESTS {

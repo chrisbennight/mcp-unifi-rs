@@ -1312,10 +1312,11 @@ impl LegacyClient {
     ) -> Result<(ProtectBootstrap, Vec<u8>), ApiError> {
         let (bootstrap, bytes) = self.protect_bootstrap_projection().await?;
         validate_protect_bootstrap(&bootstrap)
-            .inspect_err(|_error| {
+            .inspect_err(|error| {
                 warn!(
                     endpoint = "protect.bootstrap",
                     error_kind = "schema_mismatch",
+                    error = %error,
                     "Protect response validation failed"
                 );
             })
@@ -1348,10 +1349,11 @@ impl LegacyClient {
         let (bootstrap, bytes): (ProtectCameraBootstrap, Vec<u8>) =
             self.protect_bootstrap_projection().await?;
         validate_protect_cameras(&bootstrap.cameras)
-            .inspect_err(|_error| {
+            .inspect_err(|error| {
                 warn!(
                     endpoint = "protect.bootstrap",
                     error_kind = "schema_mismatch",
+                    error = %error,
                     "Protect response validation failed"
                 );
             })
@@ -1618,7 +1620,7 @@ impl LegacyClient {
             .header(reqwest::header::ACCEPT, "application/json")
             .send()
             .await
-            .map_err(http::transport_failure)
+            .map_err(|error| http::transport_failure(&error))
             .inspect_err(|error| {
                 warn!(
                     endpoint = "protect.events",
@@ -1643,7 +1645,7 @@ impl LegacyClient {
             .header(header::ACCEPT, "image/jpeg")
             .send()
             .await
-            .map_err(http::transport_failure)?;
+            .map_err(|error| http::transport_failure(&error))?;
         self.capture_csrf(&response).await;
         let status = response.status();
         if status == StatusCode::TOO_MANY_REQUESTS {
@@ -1670,7 +1672,7 @@ impl LegacyClient {
             .header(reqwest::header::ACCEPT, "application/json")
             .send()
             .await
-            .map_err(http::transport_failure)
+            .map_err(|error| http::transport_failure(&error))
             .inspect_err(|error| {
                 warn!(
                     endpoint = "protect.bootstrap",
@@ -1943,13 +1945,20 @@ impl LegacyClient {
     /// answers at `/api/auth/login`, while a standalone controller has no
     /// such route (404) and uses `/api/login`.
     async fn login(&self, session: &mut SessionState) -> Result<(), ApiError> {
+        let mut missing_route = None;
         let kind = if let Some(kind) = session.kind {
             kind
         } else {
             let probe = self.send_login(&["api", "auth", "login"]).await?;
             let status = probe.status();
             if status == StatusCode::NOT_FOUND {
-                drop(http::read_body(probe).await);
+                missing_route = Some(match http::read_body(probe).await {
+                    Ok(body) => ApiError::Status {
+                        status: status.as_u16(),
+                        message: BoundedMessage::from_controller_bytes(&body),
+                    },
+                    Err(error) => error,
+                });
                 session.kind = Some(ConsoleKind::Standalone);
                 ConsoleKind::Standalone
             } else if status == StatusCode::TOO_MANY_REQUESTS || status.is_server_error() {
@@ -1969,8 +1978,15 @@ impl LegacyClient {
             ConsoleKind::UnifiOs => &["api", "auth", "login"],
             ConsoleKind::Standalone => &["api", "login"],
         };
-        let response = self.send_login(segments).await?;
-        self.finish_login(session, response).await
+        let result = match self.send_login(segments).await {
+            Ok(response) => self.finish_login(session, response).await,
+            Err(error) => Err(error),
+        };
+        // When the standalone sign-in fails too, the caller sees both answers.
+        result.map_err(|error| match missing_route {
+            Some(missing) => missing.with_refresh_failure(error),
+            None => error,
+        })
     }
 
     async fn send_login(&self, segments: &[&str]) -> Result<Response, ApiError> {
@@ -1984,7 +2000,7 @@ impl LegacyClient {
             }))
             .send()
             .await
-            .map_err(http::transport_failure)
+            .map_err(|error| http::transport_failure(&error))
     }
 
     async fn finish_login(
@@ -2145,6 +2161,7 @@ fn backoff_window(error: &ApiError) -> Duration {
         ApiError::RateLimited {
             retry_after: None, ..
         } => Duration::from_secs(5),
+        ApiError::SessionRefresh { refresh, .. } => backoff_window(refresh),
         _ => Duration::from_secs(1),
     }
 }

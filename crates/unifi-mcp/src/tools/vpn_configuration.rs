@@ -1461,34 +1461,34 @@ impl UnifiMcp {
         budget: std::time::Duration,
     ) -> VpnDependents {
         let wireguard = record.vpn_type.as_deref() == Some("wireguard-server");
-        let search = async {
-            let (peers, policies, routes) = tokio::join!(
-                async {
-                    if wireguard {
-                        Some(self.wireguard_peer_scan(&record.id).await)
-                    } else {
-                        None
-                    }
-                },
-                self.firewall_policy_scan(record),
-                self.traffic_route_scan(&record.id),
-            );
-            VpnDependents {
-                wireguard_peers: peers,
-                firewall_policies: policies,
-                traffic_routes: routes,
-            }
+        let deadline = tokio::time::Instant::now() + budget;
+        let timed_out = || {
+            tracing::warn!("a search for records that reference the VPN timed out");
+            DependentScan::incomplete(Vec::new(), "the search timed out")
         };
-        tokio::time::timeout(budget, search)
-            .await
-            .unwrap_or_else(|_| {
-                let timed_out = || DependentScan::incomplete(Vec::new(), "the search timed out");
-                VpnDependents {
-                    wireguard_peers: wireguard.then(timed_out),
-                    firewall_policies: timed_out(),
-                    traffic_routes: timed_out(),
+        // Each part has its own timer, so a slow one does not discard what the
+        // others found.
+        let (peers, policies, routes) = tokio::join!(
+            async {
+                if wireguard {
+                    let scan = self.wireguard_peer_scan(&record.id);
+                    Some(
+                        tokio::time::timeout_at(deadline, scan)
+                            .await
+                            .unwrap_or_else(|_| timed_out()),
+                    )
+                } else {
+                    None
                 }
-            })
+            },
+            self.firewall_policy_scan(record, deadline),
+            tokio::time::timeout_at(deadline, self.traffic_route_scan(&record.id)),
+        );
+        VpnDependents {
+            wireguard_peers: peers,
+            firewall_policies: policies,
+            traffic_routes: routes.unwrap_or_else(|_| timed_out()),
+        }
     }
 
     async fn wireguard_peer_scan(&self, server_id: &str) -> DependentScan {
@@ -1527,7 +1527,11 @@ impl UnifiMcp {
 
     /// Official firewall policies that name the VPN's official id (its
     /// `external_id`).
-    async fn firewall_policy_scan(&self, record: &VpnNetworkRecord) -> DependentScan {
+    async fn firewall_policy_scan(
+        &self,
+        record: &VpnNetworkRecord,
+        deadline: tokio::time::Instant,
+    ) -> DependentScan {
         let Some(external_id) = record.external_id.as_deref().filter(|id| !id.is_empty()) else {
             return DependentScan::incomplete(
                 Vec::new(),
@@ -1535,38 +1539,44 @@ impl UnifiMcp {
                  to it",
             );
         };
-        let site_id = match self.site_id().await {
-            Ok(site_id) => site_id.as_str().to_owned(),
-            Err(error) => {
+        let site_id = match tokio::time::timeout_at(deadline, self.site_id()).await {
+            Ok(Ok(site_id)) => site_id.as_str().to_owned(),
+            Ok(Err(error)) => {
                 return DependentScan::incomplete(
                     Vec::new(),
                     format!("the official site could not be resolved: {}", error.message),
                 );
             }
+            Err(_) => {
+                tracing::warn!("the search for policies that reference the VPN timed out");
+                return DependentScan::incomplete(Vec::new(), "the search timed out");
+            }
         };
         let site_id = site_id.as_str();
-        let policies = paged_gather(|offset| async move {
-            self.integration()
-                .network_policy_page(
-                    site_id,
-                    NetworkPolicyCollection::FirewallPolicies,
-                    page_at(offset),
-                    None,
-                )
-                .await
-                .map(|(page, _)| page)
+        let (policies, error) = paged_gather(|offset| async move {
+            let page = self.integration().network_policy_page(
+                site_id,
+                NetworkPolicyCollection::FirewallPolicies,
+                page_at(offset),
+                None,
+            );
+            if let Ok(page) = tokio::time::timeout_at(deadline, page).await {
+                page.map(|(page, _)| page)
+            } else {
+                tracing::warn!("the search for policies that reference the VPN timed out");
+                Err(ApiError::Transport("the search timed out".into()))
+            }
         })
         .await;
-        match policies {
-            Ok(policies) => DependentScan::found(
-                policies
-                    .iter()
-                    .filter(|row| references(row, external_id))
-                    .map(dependent_record)
-                    .collect(),
-            ),
-            Err(error) => DependentScan::incomplete(
-                Vec::new(),
+        let matches = policies
+            .iter()
+            .filter(|row| references(row, external_id))
+            .map(dependent_record)
+            .collect();
+        match error {
+            None => DependentScan::found(matches),
+            Some(error) => DependentScan::incomplete(
+                matches,
                 format!(
                     "the official firewall policy read failed: {}",
                     error.message
@@ -1588,10 +1598,12 @@ impl UnifiMcp {
         let origin = if origin_budget.is_zero() {
             VpnOrigin::unknown("no time remained for the official API lookup")
         } else {
-            match tokio::time::timeout(origin_budget, self.vpn_origin(record)).await {
-                Ok(origin) => origin,
-                Err(_) => VpnOrigin::unknown("the official API lookup timed out"),
-            }
+            tokio::time::timeout(origin_budget, self.vpn_origin(record))
+                .await
+                .unwrap_or_else(|_| {
+                    tracing::warn!("the official API lookup of the VPN origin timed out");
+                    VpnOrigin::unknown("the official API lookup timed out")
+                })
         };
         let generated = controller_generated_reason(record, &origin);
         output.warnings = warnings(record, &origin, generated.as_deref(), changes);

@@ -377,6 +377,9 @@ struct ClientRow {
 #[derive(Debug, Clone, Serialize, JsonSchema, PartialEq)]
 #[serde(rename_all = "camelCase")]
 struct ClientsSearchOutput {
+    /// Why access point names may be missing.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    read_error: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     counter_semantics: Option<CounterSemantics>,
     clients: Vec<ClientRow>,
@@ -400,6 +403,9 @@ struct ClientEvent {
 #[derive(Debug, Clone, Serialize, JsonSchema, PartialEq)]
 #[serde(rename_all = "camelCase")]
 struct ClientContextOutput {
+    /// Why the access point name may be missing.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    read_error: Option<String>,
     counter_coverage: ClientCounterCoverage,
     counter_semantics: CounterSemantics,
     name: Option<String>,
@@ -449,6 +455,9 @@ struct DeviceRow {
 #[derive(Debug, Clone, Serialize, JsonSchema, PartialEq, Eq)]
 #[serde(rename_all = "camelCase")]
 struct DevicesSearchOutput {
+    /// Why devices may be missing: a later inventory page failed.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    read_error: Option<String>,
     devices: Vec<DeviceRow>,
     /// Total rows matching the filters before pagination. Scoped to the
     /// complete inventory.
@@ -3339,7 +3348,7 @@ struct PolicyView {
     action: Option<String>,
     /// Evaluation order.
     #[serde(skip_serializing_if = "Option::is_none")]
-    index: Option<i32>,
+    index: Option<i64>,
     /// Which IP protocols the policy matches.
     #[serde(skip_serializing_if = "Option::is_none")]
     ip_protocol_scope: Option<String>,
@@ -3396,6 +3405,10 @@ struct TrafficRouteView {
 #[derive(Debug, Clone, Serialize, JsonSchema, PartialEq, Eq)]
 #[serde(rename_all = "camelCase")]
 struct FirewallReadOutput {
+    /// Why zones or policies may be missing: a page of them failed.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    #[schemars(default)]
+    read_errors: Vec<String>,
     /// `zoneBased`, from live capability detection. Only that generation is
     /// readable here; an unsupported zone API returns its original rejection.
     /// Absent when a narrowing selected only sections that
@@ -4332,6 +4345,9 @@ struct RogueApRow {
 #[derive(Debug, Clone, Serialize, JsonSchema, PartialEq)]
 #[serde(rename_all = "camelCase")]
 struct WifiDiagnoseOutput {
+    /// Why access points may be missing: a device inventory page failed.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    read_error: Option<String>,
     /// The threshold the weak-client sections were computed against.
     weak_signal_threshold_dbm: i32,
     access_points: Vec<AccessPointHealth>,
@@ -4383,6 +4399,8 @@ struct EventRow {
     category: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     severity: Option<String>,
+    /// The client id as the controller reports it: a MAC address, or another
+    /// id for a client such as a VPN user.
     #[serde(skip_serializing_if = "Option::is_none")]
     client_mac: Option<String>,
 }
@@ -5189,16 +5207,17 @@ impl UnifiMcp {
 
         // Resolve access point names only when a returned row actually
         // carries an access point to resolve.
-        let ap_names = if page.iter().any(|client| client.ap_mac.is_some()) {
-            self.device_names_by_mac().await?
+        let (ap_names, read_error) = if page.iter().any(|client| client.ap_mac.is_some()) {
+            self.device_names_by_mac().await
         } else {
-            std::collections::HashMap::new()
+            (std::collections::HashMap::new(), None)
         };
         let rows = page
             .into_iter()
             .map(|client| client_row(client, &ap_names, input.detail))
             .collect();
         structured(ClientsSearchOutput {
+            read_error,
             counter_semantics: (input.detail == DetailLevel::Full).then(CounterSemantics::client),
             clients: rows,
             total_matches: total as u64,
@@ -5241,10 +5260,10 @@ impl UnifiMcp {
             }
         };
 
-        let ap_names = if client.ap_mac.is_some() {
-            self.device_names_by_mac().await?
+        let (ap_names, read_error) = if client.ap_mac.is_some() {
+            self.device_names_by_mac().await
         } else {
-            std::collections::HashMap::new()
+            (std::collections::HashMap::new(), None)
         };
         let client_mac = client.mac.as_deref().map(normalize_mac);
         let (window_start, window_end) = log_window(DEFAULT_EVENT_WINDOW_HOURS)?;
@@ -5282,6 +5301,7 @@ impl UnifiMcp {
             .and_then(|mac| ap_names.get(&normalize_mac(mac)).cloned());
         let (tx_bytes, rx_bytes, counter_coverage) = client_counters(&client);
         structured(ClientContextOutput {
+            read_error,
             counter_coverage,
             counter_semantics: CounterSemantics::client(),
             name: client.name.clone().or_else(|| client.hostname.clone()),
@@ -5319,7 +5339,13 @@ impl UnifiMcp {
         let query = validate_filter(input.query.as_deref())?;
         let state = validate_filter(input.state.as_deref())?;
 
-        let mut devices = self.device_inventory().await?;
+        let (mut devices, error) = self.device_inventory().await;
+        if devices.is_empty()
+            && let Some(error) = error
+        {
+            return Err(error);
+        }
+        let read_error = error.map(|error| error.message.into_owned());
         devices.retain(|device| device_matches(device, query.as_deref(), state.as_deref()));
         devices.sort_by(|left, right| {
             sort_key(left.name.as_deref())
@@ -5337,6 +5363,7 @@ impl UnifiMcp {
             .collect();
         let next_offset = next_offset(offset, rows.len(), total);
         structured(DevicesSearchOutput {
+            read_error,
             devices: rows,
             total_matches: total as u64,
             next_offset,
@@ -5550,7 +5577,11 @@ impl UnifiMcp {
                 None,
             ));
         }
-        let inventory = self.device_inventory().await?;
+        let (inventory, error) = self.device_inventory().await;
+        // A name can be judged unique only against the complete list.
+        if let Some(error) = error {
+            return Err(error);
+        }
         let mut matches = select_devices(&inventory, selector);
         let device = match matches.len() {
             0 => {
@@ -6736,7 +6767,10 @@ impl UnifiMcp {
                 output.readback_error = Some(error.to_string());
                 upstream_error = Some(error);
             }
-            Some(Err(_)) => output.warnings.push("camera readback timed out".to_owned()),
+            Some(Err(_)) => {
+                tracing::warn!("camera readback timed out");
+                output.warnings.push("camera readback timed out".to_owned());
+            }
             None => output
                 .warnings
                 .push("camera readback skipped because the request deadline was near".to_owned()),
@@ -7173,7 +7207,10 @@ impl UnifiMcp {
             Some(Ok(Err(error))) => {
                 output.readback_error = Some(error.to_string());
             }
-            Some(Err(_)) => output.warnings.push("stream readback timed out".to_owned()),
+            Some(Err(_)) => {
+                tracing::warn!("stream readback timed out");
+                output.warnings.push("stream readback timed out".to_owned());
+            }
             None => output
                 .warnings
                 .push("stream readback skipped because the request deadline was near".to_owned()),
@@ -7451,13 +7488,28 @@ impl UnifiMcp {
         };
 
         let (mut zones, mut policies) = (Vec::new(), Vec::new());
+        let mut read_errors = Vec::new();
         if zone_based {
             let site_id = self.site_id().await?;
             if wanted(FirewallSection::Zones) {
-                zones = self.zones_section(&site_id).await?;
+                let error;
+                (zones, error) = self.zones_section(&site_id).await;
+                if let Some(error) = error {
+                    if zones.is_empty() {
+                        return Err(error);
+                    }
+                    read_errors.push(format!("zones: {}", error.message));
+                }
             }
             if wanted(FirewallSection::Policies) {
-                policies = self.policies_section(&site_id).await?;
+                let error;
+                (policies, error) = self.policies_section(&site_id).await;
+                if let Some(error) = error {
+                    if policies.is_empty() && zones.is_empty() {
+                        return Err(error);
+                    }
+                    read_errors.push(format!("policies: {}", error.message));
+                }
             }
         }
         // Each section is fetched only when the narrowing selects it, so a
@@ -7479,6 +7531,7 @@ impl UnifiMcp {
         };
 
         structured(FirewallReadOutput {
+            read_errors,
             generation,
             section: input.section.map(section_word),
             generation_note,
@@ -7490,30 +7543,31 @@ impl UnifiMcp {
         })
     }
 
-    async fn zones_section(&self, site_id: &str) -> Result<Vec<ZoneView>, McpError> {
-        let zones = paged_gather(|offset| async move {
+    async fn zones_section(&self, site_id: &str) -> (Vec<ZoneView>, Option<McpError>) {
+        let (zones, error) = paged_gather(|offset| async move {
             self.integration()
                 .firewall_zones(site_id, page_at(offset))
                 .await
         })
-        .await?;
-        Ok(zones
+        .await;
+        let zones = zones
             .into_iter()
             .map(|zone| ZoneView {
                 id: zone.id,
                 name: zone.name,
             })
-            .collect())
+            .collect();
+        (zones, error)
     }
 
-    async fn policies_section(&self, site_id: &str) -> Result<Vec<PolicyView>, McpError> {
-        let policies = paged_gather(|offset| async move {
+    async fn policies_section(&self, site_id: &str) -> (Vec<PolicyView>, Option<McpError>) {
+        let (policies, error) = paged_gather(|offset| async move {
             self.integration()
                 .firewall_policies(site_id, page_at(offset))
                 .await
         })
-        .await?;
-        Ok(policies
+        .await;
+        let policies = policies
             .into_iter()
             .map(|policy| PolicyView {
                 id: policy.id,
@@ -7542,7 +7596,8 @@ impl UnifiMcp {
                     .as_ref()
                     .and_then(|side| side.port.clone()),
             })
-            .collect())
+            .collect();
+        (policies, error)
     }
 
     async fn port_forwards_section(&self) -> Result<Vec<PortForwardView>, McpError> {
@@ -8953,7 +9008,10 @@ impl UnifiMcp {
                 output.readback_error = Some(error.to_string());
                 upstream_error = Some(error);
             }
-            Some(Err(_)) => output.warnings.push("guest readback timed out".to_owned()),
+            Some(Err(_)) => {
+                tracing::warn!("guest readback timed out");
+                output.warnings.push("guest readback timed out".to_owned());
+            }
             None => output
                 .warnings
                 .push("guest readback skipped because the request deadline was near".to_owned()),
@@ -8969,20 +9027,22 @@ impl UnifiMcp {
 
     /// The controller's id for the client at one hardware address.
     async fn integration_client_id(&self, site_id: &str, mac: &str) -> Result<String, McpError> {
-        let clients = paged_gather(|offset| async move {
+        let (clients, error) = paged_gather(|offset| async move {
             self.integration().clients(site_id, page_at(offset)).await
         })
-        .await?;
+        .await;
         clients
             .into_iter()
             .find(|client| client.mac_address.as_deref().map(normalize_mac).as_deref() == Some(mac))
             .map(|client| client.id)
             .ok_or_else(|| {
-                McpError::invalid_params(
-                    "no client with that address is known to the \
+                error.unwrap_or_else(|| {
+                    McpError::invalid_params(
+                        "no client with that address is known to the \
                          controller; clients_search lists them",
-                    None,
-                )
+                        None,
+                    )
+                })
             })
     }
 
@@ -9731,6 +9791,7 @@ impl UnifiMcp {
                 None
             }
             Some(Err(_)) => {
+                tracing::warn!("policy readback timed out");
                 output.warnings.push("policy readback timed out".to_owned());
                 None
             }
@@ -10228,7 +10289,8 @@ impl UnifiMcp {
             .active_clients(self.legacy_site())
             .await
             .map_err(api_error)?;
-        let inventory = self.device_inventory().await?;
+        let (inventory, error) = self.device_inventory().await;
+        let read_error = error.map(|error| error.message.into_owned());
         let ap_names: std::collections::HashMap<String, String> = inventory
             .iter()
             .filter_map(|device| {
@@ -10284,6 +10346,7 @@ impl UnifiMcp {
         let rogue_aps = self.rogue_section().await?;
 
         structured(WifiDiagnoseOutput {
+            read_error,
             weak_signal_threshold_dbm: threshold,
             access_points,
             weak_clients,
@@ -10414,6 +10477,7 @@ impl UnifiMcp {
                 },
                 reason: "Coverage describes returned buckets only; absent buckets or counters are unknown, not zero.",
                 unrecognized_records: 0,
+                unrecognized: Vec::new(),
             },
             counter_semantics: CounterSemantics::wan(window.start, window.end),
             total_applications: None,
@@ -10527,6 +10591,7 @@ impl UnifiMcp {
                     status,
                     reason,
                     unrecognized_records: 0,
+                    unrecognized: Vec::new(),
                 },
                 counter_semantics: CounterSemantics::dpi(),
                 total_applications: None,
@@ -10540,7 +10605,7 @@ impl UnifiMcp {
         }
         let status = match (
             report.applications.is_empty(),
-            report.unrecognized_records > 0,
+            !report.unrecognized_records.is_empty(),
         ) {
             (true, true) => CoverageStatus::Unrecognized,
             (true, false) => CoverageStatus::Empty,
@@ -10569,7 +10634,8 @@ impl UnifiMcp {
             coverage: TrafficCoverage {
                 status,
                 reason: "Ranking includes only records with application/category IDs and both byte counters. Empty or incomplete data does not establish zero traffic or whether DPI is enabled; classification coverage is unknown.",
-                unrecognized_records: report.unrecognized_records,
+                unrecognized_records: report.unrecognized_records.len(),
+                unrecognized: report.unrecognized_records,
             },
             counter_semantics: CounterSemantics::dpi(),
             total_applications: Some(total_applications),
@@ -10582,9 +10648,12 @@ impl UnifiMcp {
         })
     }
 
-    /// The complete adopted-device inventory.
-    async fn device_inventory(&self) -> Result<Vec<DeviceSummary>, McpError> {
-        let site_id = self.site_id().await?;
+    /// The adopted devices read, and the error that ended the read early.
+    async fn device_inventory(&self) -> (Vec<DeviceSummary>, Option<McpError>) {
+        let site_id = match self.site_id().await {
+            Ok(site_id) => site_id,
+            Err(error) => return (Vec::new(), Some(error)),
+        };
         let site_id = site_id.as_str();
         paged_gather(
             |offset| async move { self.integration().devices(site_id, page_at(offset)).await },
@@ -10592,18 +10661,19 @@ impl UnifiMcp {
         .await
     }
 
-    /// Access point and switch names keyed by normalized MAC.
+    /// Access point and switch names keyed by normalized MAC, and why some may
+    /// be missing.
     async fn device_names_by_mac(
         &self,
-    ) -> Result<std::collections::HashMap<String, String>, McpError> {
-        Ok(self
-            .device_inventory()
-            .await?
+    ) -> (std::collections::HashMap<String, String>, Option<String>) {
+        let (devices, error) = self.device_inventory().await;
+        let names = devices
             .into_iter()
             .filter_map(|device| {
                 Some((normalize_mac(device.mac_address.as_deref()?), device.name?))
             })
-            .collect())
+            .collect();
+        (names, error.map(|error| error.message.into_owned()))
     }
 }
 
@@ -11612,29 +11682,34 @@ fn page_at(offset: u64) -> PageRequest {
     }
 }
 
-/// Follow one paginated Integration collection to its end.
-async fn paged_gather<T, F, Fut>(mut fetch: F) -> Result<Vec<T>, McpError>
+/// Follow one paginated Integration collection to its end. Returns the records
+/// read, and the error when a page failed before the end.
+async fn paged_gather<T, F, Fut>(mut fetch: F) -> (Vec<T>, Option<McpError>)
 where
     F: FnMut(u64) -> Fut,
     Fut: std::future::Future<Output = Result<unifi_api::models::Page<T>, ApiError>>,
 {
     let mut items = Vec::new();
     loop {
-        let page = fetch(items.len() as u64).await.map_err(api_error)?;
+        let page = match fetch(items.len() as u64).await {
+            Ok(page) => page,
+            Err(error) => return (items, Some(api_error(error))),
+        };
         let fetched = page.data.len();
         items.extend(page.data);
         if items.len() as u64 >= page.total_count {
-            return Ok(items);
+            return (items, None);
         }
         if fetched == 0 {
-            return Err(McpError::internal_error(
+            let error = McpError::internal_error(
                 format!(
                     "the controller returned an empty page after {} of {} records",
                     items.len(),
                     page.total_count
                 ),
                 None,
-            ));
+            );
+            return (items, Some(error));
         }
     }
 }
@@ -11911,10 +11986,7 @@ fn policy_view_from_record(id: &str, record: &Map<String, Value>) -> PolicyView 
             .get("action")
             .and_then(|value| firewall_attribute_name(value, "type"))
             .map(str::to_owned),
-        index: record
-            .get("index")
-            .and_then(Value::as_i64)
-            .and_then(|value| i32::try_from(value).ok()),
+        index: record.get("index").and_then(Value::as_i64),
         ip_protocol_scope: record
             .get("ipProtocolScope")
             .and_then(|value| firewall_attribute_name(value, "ipVersion"))
@@ -14563,6 +14635,7 @@ mod tests {
                     status: super::CoverageStatus::Reported,
                     reason: "Returned hourly buckets.",
                     unrecognized_records: 0,
+                    unrecognized: Vec::new(),
                 },
                 counter_semantics: super::CounterSemantics::wan(0, 3_600_000),
                 total_applications: None,
@@ -14603,6 +14676,7 @@ mod tests {
                 status: super::CoverageStatus::Reported,
                 reason: "Returned hourly buckets.",
                 unrecognized_records: 0,
+                unrecognized: Vec::new(),
             },
             counter_semantics: super::CounterSemantics::wan(0, 3_600_000),
             total_applications: None,

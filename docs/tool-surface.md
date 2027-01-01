@@ -161,6 +161,11 @@ the complete original rejection is returned instead of an empty policy list.
 `portForwards`, `trafficRules` and `trafficRoutes` remain available by narrowing
 on either generation.
 
+When a page of zones or policies fails, the records already read are returned
+and `readErrors` carries the controller's error. `devices_search`,
+`clients_search`, `clients_context` and `wifi_diagnose` do the same with
+`readError` when a page of the device inventory fails.
+
 ### `networks_read`
 
 `section`.
@@ -487,8 +492,8 @@ remain errors with their complete bodies. The gateway owns disclosure.
   official catalog names are missing. `namesStatus` identifies lookup failures,
   and `sourceErrors` carries each failed application or category lookup's
   controller response. Every ranked row is looked up in
-  the official catalog; `namesStatus: "partial"` means the catalog has no name
-  for some of them. The complete DPI
+  the official catalog; `namesStatus: "partial"` means some of them have no
+  name, and `sourceErrors` says whether a lookup failed. The complete DPI
   dictionaries remain available through `network_inventory_list`.
 - `wanHourly` returns site WAN counters without client attribution. Missing
   counters remain unknown. Returned timestamps are restricted to the requested

@@ -825,6 +825,7 @@ async fn a_transport_failure_names_the_underlying_cause() {
     })
     .expect("client");
     let error = unreachable.cameras().await.expect_err("nothing listens");
+    assert!(error.to_string().contains(&address.to_string()), "{error}");
     assert!(
         error
             .to_string()

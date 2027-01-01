@@ -1663,8 +1663,7 @@ pub(crate) fn decode_json<T: DeserializeOwned>(
         match inner.classify() {
             Category::Syntax | Category::Eof => ApiError::InvalidJson {
                 endpoint,
-                line: inner.line(),
-                column: inner.column(),
+                reason: inner.to_string(),
                 response: Some(BoundedMessage::from_controller_bytes(bytes)),
             },
             Category::Data | Category::Io => ApiError::SchemaMismatch {
@@ -1676,8 +1675,7 @@ pub(crate) fn decode_json<T: DeserializeOwned>(
     })?;
     deserializer.end().map_err(|error| ApiError::InvalidJson {
         endpoint,
-        line: error.line(),
-        column: error.column(),
+        reason: error.to_string(),
         response: Some(BoundedMessage::from_controller_bytes(bytes)),
     })?;
     Ok(decoded)

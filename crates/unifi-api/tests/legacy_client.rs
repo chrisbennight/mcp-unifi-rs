@@ -326,6 +326,30 @@ async fn hourly_wan_reads_forward_long_windows_and_keep_the_original_response() 
 }
 
 #[tokio::test]
+async fn a_failed_standalone_sign_in_also_reports_the_missing_console_route() {
+    let server = MockServer::start().await;
+    for (route, status, body) in [
+        ("/api/auth/login", 404, "no such route here"),
+        ("/api/login", 403, "account disabled"),
+    ] {
+        Mock::given(method("POST"))
+            .and(path(route))
+            .respond_with(ResponseTemplate::new(status).set_body_string(body))
+            .expect(1)
+            .mount(&server)
+            .await;
+    }
+
+    let error = client_for(&server)
+        .site_health("default")
+        .await
+        .expect_err("both sign-in routes fail")
+        .to_string();
+    assert!(error.contains("no such route here"), "{error}");
+    assert!(error.contains("account disabled"), "{error}");
+}
+
+#[tokio::test]
 async fn standalone_controllers_fall_back_to_the_legacy_login_route() {
     let server = MockServer::start().await;
     // No /api/auth/login mock: the probe receives the mock server's default
@@ -1170,7 +1194,7 @@ async fn resource_reads_decode_their_compact_projections() {
     assert_eq!(rogues[0].rssi, Some(-70));
     let dpi = client.dpi_by_application("default").await.expect("dpi");
     assert_eq!(dpi.applications[0].rx_bytes, 1000);
-    assert_eq!(dpi.unrecognized_records, 0);
+    assert_eq!(dpi.unrecognized_records, [] as [serde_json::Value; 0]);
 }
 
 #[tokio::test]

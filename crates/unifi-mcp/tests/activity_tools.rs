@@ -329,7 +329,9 @@ async fn invalid_dpi_lookup_returns_its_controller_response_with_activity() {
     input["top"] = json!(1);
     let output = query(&server, input).await;
     assert_eq!(output["topApplications"][0]["rxBytes"], 400);
-    assert_eq!(output["activity"]["namesStatus"], "unavailable");
+    // The category lookup worked, so its name is returned beside the error.
+    assert_eq!(output["topApplications"][0]["categoryName"], "File sharing");
+    assert_eq!(output["activity"]["namesStatus"], "partial");
     assert_eq!(output["sourceErrors"][0]["source"], "dpiApplications");
     assert!(
         output["sourceErrors"][0]["error"]

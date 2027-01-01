@@ -185,20 +185,23 @@ async fn authenticate(
     next: Next,
 ) -> Response {
     let mut response = match site.approver(&request) {
-        Ok(approver) => match Arc::clone(&site.permits).try_acquire_owned() {
-            Ok(_permit) => {
+        Ok(approver) => {
+            if let Ok(_permit) = Arc::clone(&site.permits).try_acquire_owned() {
                 request.extensions_mut().insert(approver);
                 tokio::time::timeout(site.request_timeout, next.run(request))
                     .await
                     .unwrap_or_else(|_| {
-                        refusal(StatusCode::REQUEST_TIMEOUT, "The request took too long")
+                        let reason = "The request exceeded UNIFI_MCP_REQUEST_TIMEOUT_SECONDS";
+                        tracing::warn!(reason, "approval page request failed");
+                        refusal(StatusCode::REQUEST_TIMEOUT, reason)
                     })
+            } else {
+                let reason = "All UNIFI_MCP_MAX_CONCURRENT_REQUESTS request slots are in use; \
+                              refresh in a moment";
+                tracing::warn!(reason, "approval page request failed");
+                refusal(StatusCode::SERVICE_UNAVAILABLE, reason)
             }
-            Err(_) => refusal(
-                StatusCode::SERVICE_UNAVAILABLE,
-                "The approval page is busy; refresh in a moment",
-            ),
-        },
+        }
         Err(reason) => {
             tracing::warn!(reason, "approval page request refused");
             refusal(StatusCode::FORBIDDEN, &reason)

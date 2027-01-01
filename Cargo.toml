@@ -22,6 +22,7 @@ ed25519-dalek = { version = "2.2", features = ["pkcs8"] }
 futures-util = { version = "0.3", default-features = false, features = ["std", "sink"] }
 getrandom = "0.4"
 http = "1"
+httpdate = "1"
 image = { version = "0.25.10", default-features = false, features = ["jpeg"] }
 jsonwebtoken = { version = "10", default-features = false, features = ["rust_crypto"] }
 jsonschema = { version = "0.52", default-features = false }

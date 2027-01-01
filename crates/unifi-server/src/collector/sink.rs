@@ -68,7 +68,10 @@ impl Publication {
                     .context("collected source has no data")?
                     .get(),
             )?;
-            if let Ok((clients, total, applications)) = activity_totals(&report) {
+            let totals = activity_totals(&report).inspect_err(|error| {
+                tracing::warn!(error = %error, "activity totals could not be calculated");
+            });
+            if let Ok((clients, total, applications)) = totals {
                 write!(
                     summary,
                     ",client_rx_bytes={}u,client_tx_bytes={}u,application_rx_bytes={}u,application_tx_bytes={}u",

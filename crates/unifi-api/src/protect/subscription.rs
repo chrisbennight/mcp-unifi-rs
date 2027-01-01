@@ -186,7 +186,7 @@ impl ProtectClient {
             .header("Sec-WebSocket-Key", &key)
             .send()
             .await
-            .map_err(http::transport_failure)?;
+            .map_err(|error| http::transport_failure(&error))?;
         let status = response.status();
         if status != StatusCode::SWITCHING_PROTOCOLS {
             if status == StatusCode::TOO_MANY_REQUESTS {
@@ -221,7 +221,10 @@ impl ProtectClient {
         }
         // Upgrade the existing HTTP client's connection so certificate roots,
         // pins, redirects, credentials, and console origin remain identical.
-        let stream = response.upgrade().await.map_err(http::transport_failure)?;
+        let stream = response
+            .upgrade()
+            .await
+            .map_err(|error| http::transport_failure(&error))?;
         let config = WebSocketConfig::default()
             .read_buffer_size(4096)
             .write_buffer_size(0)

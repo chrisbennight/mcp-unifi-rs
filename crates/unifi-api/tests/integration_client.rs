@@ -611,6 +611,27 @@ async fn a_rate_limited_read_does_not_wait_past_the_callers_deadline() {
 }
 
 #[tokio::test]
+async fn a_retry_after_date_is_read_like_a_number_of_seconds() {
+    let server = MockServer::start().await;
+    Mock::given(method("GET"))
+        .and(path(format!("{PREFIX}/info")))
+        .respond_with(
+            ResponseTemplate::new(429)
+                .insert_header("Retry-After", "Fri, 31 Dec 9999 23:59:59 GMT"),
+        )
+        .expect(1)
+        .mount(&server)
+        .await;
+
+    let error = client_for(&server).info().await.expect_err("rate limited");
+    assert!(
+        matches!(&error, ApiError::RateLimited { retry_after: Some(delay), .. } if delay.as_secs() > 1_000_000),
+        "{error:?}"
+    );
+    assert!(error.to_string().contains("(retry after "), "{error}");
+}
+
+#[tokio::test]
 async fn rate_limited_reads_without_an_acceptable_delay_surface_the_error() {
     let server = MockServer::start().await;
     Mock::given(method("GET"))

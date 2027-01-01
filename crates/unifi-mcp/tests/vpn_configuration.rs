@@ -1018,7 +1018,7 @@ async fn naming_ipsec_profile_on_an_older_record_shows_its_generic_values() {
 }
 
 #[tokio::test]
-async fn a_non_text_external_id_leaves_the_origin_unknown_and_allows_the_update() {
+async fn a_non_text_external_id_is_looked_up_and_allows_the_update() {
     let server = MockServer::start().await;
     logged_in(&server).await;
     let before = with(
@@ -1034,10 +1034,8 @@ async fn a_non_text_external_id_leaves_the_origin_unknown_and_allows_the_update(
     )
     .await;
 
-    assert_eq!(
-        output["origin"]["unknownReason"], "the record has no external_id to match",
-        "{output}"
-    );
+    let reason = output["origin"]["unknownReason"].as_str().expect("reason");
+    assert!(reason.contains("HTTP 404"), "{output}");
     assert_eq!(field(&output, "changes", "name")["to"], "Branch");
 }
 
@@ -1472,6 +1470,41 @@ async fn a_delete_preview_marks_searches_it_could_not_finish_incomplete() {
     );
     assert_eq!(dependents["trafficRoutes"]["complete"], false, "{output}");
     assert!(dependents.get("wireguardPeers").is_none());
+}
+
+#[tokio::test]
+async fn a_failed_later_policy_page_keeps_the_references_already_found() {
+    let server = MockServer::start().await;
+    logged_in(&server).await;
+    let record = fixture("wireguard_server");
+    let id = record["_id"].as_str().expect("id");
+    let official_id = record["external_id"].as_str().expect("external id");
+    mount_record(&server, &record, &record).await;
+    mount_official(&server, "servers", &json!([])).await;
+    let policies = format!("{PREFIX}/sites/{SITE_ID}/firewall/policies");
+    Mock::given(method("GET"))
+        .and(path(&policies))
+        .and(wiremock::matchers::query_param("offset", "0"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(json!({
+            "offset": 0, "limit": 200, "count": 1, "totalCount": 2,
+            "data": [{"id": "p-allow", "name": "VPN to NAS", "source": {"id": official_id}}]
+        })))
+        .mount(&server)
+        .await;
+    Mock::given(method("GET"))
+        .and(path(&policies))
+        .and(wiremock::matchers::query_param("offset", "1"))
+        .respond_with(ResponseTemplate::new(500).set_body_string("second page broke"))
+        .mount(&server)
+        .await;
+
+    let output = call(&server, &json!({"operation": "delete", "id": id})).await;
+
+    let scan = &output["dependents"]["firewallPolicies"];
+    assert_eq!(scan["matches"][0]["id"], "p-allow", "{output}");
+    assert_eq!(scan["complete"], false);
+    let reason = scan["incompleteReason"].as_str().expect("reason");
+    assert!(reason.contains("second page broke"), "{reason}");
 }
 
 async fn forbid_deletes(server: &MockServer) {

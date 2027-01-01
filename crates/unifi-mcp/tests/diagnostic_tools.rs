@@ -802,6 +802,16 @@ async fn dpi_coverage_distinguishes_wrapped_missing_empty_and_zero_data() {
             .expect("structured");
         assert_eq!(output["coverage"]["status"], status, "{data}");
         assert_eq!(output["coverage"]["unrecognizedRecords"], unrecognized);
+        let originals = output["coverage"]["unrecognized"]
+            .as_array()
+            .map_or(&[][..], Vec::as_slice);
+        assert_eq!(originals.len(), unrecognized);
+        for original in originals {
+            assert!(
+                data.to_string().contains(&original.to_string()),
+                "{original}"
+            );
+        }
         assert_eq!(output["totalApplications"], count);
         assert_eq!(
             output["topApplications"].as_array().expect("rows").len(),

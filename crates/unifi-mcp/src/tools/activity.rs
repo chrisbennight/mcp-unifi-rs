@@ -211,6 +211,7 @@ impl UnifiMcp {
                 },
                 reason: "Controller-attributed Internet activity, including unidentified traffic. Collection and classification completeness are not established; inspect temporal evidence and WAN differences.",
                 unrecognized_records: 0,
+                unrecognized: Vec::new(),
             },
             counter_semantics: semantics(window),
             total_applications: Some(total_applications),
@@ -256,40 +257,28 @@ impl UnifiMcp {
             .collect::<BTreeSet<_>>()
             .into_iter()
             .collect();
-        let app_names = self.dpi_names(&ids, false).await;
-        let cat_names = self.dpi_names(&cats, true).await;
-        // Taxonomy enrichment is optional: retain the measured bytes and report
-        // each failed lookup with its controller response.
-        let errors: Vec<_> = app_names
-            .as_ref()
-            .err()
-            .map(|error| StatsSourceError {
-                source: "dpiApplications",
-                error: error.to_string(),
-            })
+        let (app_names, app_error) = self.dpi_names(&ids, false).await;
+        let (cat_names, cat_error) = self.dpi_names(&cats, true).await;
+        // Names are optional: keep the measured bytes and the names already
+        // read, and report each failed lookup with its controller response.
+        let errors: Vec<_> = [("dpiApplications", app_error), ("dpiCategories", cat_error)]
             .into_iter()
-            .chain(cat_names.as_ref().err().map(|error| StatsSourceError {
-                source: "dpiCategories",
-                error: error.to_string(),
-            }))
+            .filter_map(|(source, error)| {
+                error.map(|error| StatsSourceError {
+                    source,
+                    error: error.to_string(),
+                })
+            })
             .collect();
-        let failed = !errors.is_empty();
-        if failed {
+        if !errors.is_empty() {
             tracing::warn!(
                 endpoint = "network.dpi_names",
-                "DPI name enrichment unavailable; preserving activity counters"
+                errors = ?errors,
+                "DPI name lookup failed; preserving activity counters"
             );
         }
-        let apps: BTreeMap<_, _> = app_names
-            .unwrap_or_default()
-            .into_iter()
-            .map(|v| (v.id, v.name))
-            .collect();
-        let cats: BTreeMap<_, _> = cat_names
-            .unwrap_or_default()
-            .into_iter()
-            .map(|v| (v.id, v.name))
-            .collect();
+        let apps: BTreeMap<_, _> = app_names.into_iter().map(|v| (v.id, v.name)).collect();
+        let cats: BTreeMap<_, _> = cat_names.into_iter().map(|v| (v.id, v.name)).collect();
         let complete = rows.iter().all(|row| {
             apps.contains_key(&(u32::from(row.category) << 16 | u32::from(row.application)))
                 && cats.contains_key(&u32::from(row.category))
@@ -307,10 +296,10 @@ impl UnifiMcp {
                     category_name: cats.get(&u32::from(row.category)).cloned(),
                 })
                 .collect(),
-            if failed {
-                "unavailable"
-            } else if complete {
+            if complete {
                 "reported"
+            } else if !errors.is_empty() && apps.is_empty() && cats.is_empty() {
+                "unavailable"
             } else {
                 "partial"
             },
@@ -318,16 +307,20 @@ impl UnifiMcp {
         )
     }
 
+    /// The names read, and the error that ended the lookup early.
     async fn dpi_names(
         &self,
         ids: &[u32],
         categories: bool,
-    ) -> Result<Vec<unifi_api::traffic::DpiName>, ApiError> {
+    ) -> (Vec<unifi_api::traffic::DpiName>, Option<ApiError>) {
         let mut names = Vec::new();
         for ids in ids.chunks(unifi_api::MAXIMUM_DPI_NAME_IDS) {
-            names.extend(self.integration().dpi_names(ids, categories).await?);
+            match self.integration().dpi_names(ids, categories).await {
+                Ok(batch) => names.extend(batch),
+                Err(error) => return (names, Some(error)),
+            }
         }
-        Ok(names)
+        (names, None)
     }
 
     async fn reconcile_activity(
@@ -494,6 +487,7 @@ fn unavailable(
             status,
             reason: "The controller Activity source is unsupported or unrecognized. No Internet attribution measurements could be established; current connection counters are not a substitute.",
             unrecognized_records: 0,
+            unrecognized: Vec::new(),
         },
         counter_semantics: semantics(window),
         total_applications: None,

@@ -1,7 +1,11 @@
 //! Crate-private HTTP plumbing shared by both controller clients:
 //! body reads, transport failures, segment-encoded URL assembly, and `Retry-After` extraction.
 
-use std::{future::Future, sync::Arc, time::Duration};
+use std::{
+    future::Future,
+    sync::Arc,
+    time::{Duration, SystemTime},
+};
 
 use reqwest::{Method, RequestBuilder, Response, header::RETRY_AFTER};
 use tokio::time::Instant;
@@ -42,21 +46,23 @@ pub(crate) fn retry_fits(delay: Duration, timeout: Duration) -> bool {
 
 pub(crate) async fn send(request: RequestBuilder) -> Result<Response, ApiError> {
     let (client, request) = request.build_split();
-    let request = request.map_err(transport_failure)?;
+    let request = request.map_err(|error| transport_failure(&error))?;
     if request.method() != Method::GET
         && SUBMISSION_GUARD.try_with(|guard| !guard()).unwrap_or(false)
     {
         return Err(ApiError::ApprovalEnded);
     }
-    client.execute(request).await.map_err(transport_failure)
+    client
+        .execute(request)
+        .await
+        .map_err(|error| transport_failure(&error))
 }
 
 /// A transport failure with every cause below it: `reqwest` itself prints only
 /// "error sending request", not the refused connection or rejected certificate.
-pub(crate) fn transport_failure(error: reqwest::Error) -> ApiError {
-    let error = error.without_url();
+pub(crate) fn transport_failure(error: &reqwest::Error) -> ApiError {
     let mut message = error.to_string();
-    let mut cause = std::error::Error::source(&error);
+    let mut cause = std::error::Error::source(error);
     while let Some(next) = cause {
         message.push_str(": ");
         message.push_str(&next.to_string());
@@ -72,7 +78,7 @@ pub(crate) fn transport_failure(error: reqwest::Error) -> ApiError {
 pub(crate) async fn read_body(response: Response) -> Result<Vec<u8>, ApiError> {
     let status = response.status();
     let body = response.bytes().await.map(Vec::from).map_err(|error| {
-        let cause = transport_failure(error);
+        let cause = transport_failure(&error);
         if status.is_success() {
             cause
         } else {
@@ -95,10 +101,15 @@ pub(crate) async fn read_body(response: Response) -> Result<Vec<u8>, ApiError> {
 /// Retain the body of a rate-limit response along with its retry timing.
 pub(crate) async fn rate_limited(response: Response) -> Result<ApiError, ApiError> {
     let retry_after = retry_after(&response);
-    let bytes = read_body(response).await?;
+    let message = match read_body(response).await {
+        Ok(bytes) => BoundedMessage::from_controller_bytes(&bytes),
+        // The body broke off; the status and the retry time already arrived.
+        Err(ApiError::Status { message, .. }) => message,
+        Err(error) => return Err(error),
+    };
     Ok(ApiError::RateLimited {
         retry_after,
-        message: BoundedMessage::from_controller_bytes(&bytes),
+        message,
     })
 }
 
@@ -136,15 +147,13 @@ pub(crate) fn build_url(
     Ok(url)
 }
 
-/// `Retry-After` in its delta-seconds form, which is what the controller
-/// emits. The HTTP-date form deliberately parses to `None`: the request then
-/// surfaces as rate limited to the caller instead of being opportunistically
-/// retried.
+/// `Retry-After` as a number of seconds or as an HTTP date. A date that has
+/// already passed means no wait.
 pub(crate) fn retry_after(response: &Response) -> Option<Duration> {
-    response
-        .headers()
-        .get(RETRY_AFTER)
-        .and_then(|value| value.to_str().ok())
-        .and_then(|value| value.trim().parse::<u64>().ok())
-        .map(Duration::from_secs)
+    let value = response.headers().get(RETRY_AFTER)?.to_str().ok()?.trim();
+    if let Ok(seconds) = value.parse() {
+        return Some(Duration::from_secs(seconds));
+    }
+    let date = httpdate::parse_http_date(value).ok()?;
+    Some(date.duration_since(SystemTime::now()).unwrap_or_default())
 }

@@ -763,7 +763,7 @@ impl UnifiMcp {
     ) -> Result<Vec<Value>, McpError> {
         let site = self.site_id().await?;
         let site: &str = &site;
-        super::paged_gather(|offset| async move {
+        let (records, error) = super::paged_gather(|offset| async move {
             let page = super::page_at(offset);
             if let Some(kind) = kind {
                 return self
@@ -778,7 +778,9 @@ impl UnifiMcp {
                 diagnostic: error.to_string().into(),
             })
         })
-        .await
+        .await;
+        // A name is matched only against the complete list.
+        error.map_or(Ok(records), Err)
     }
 
     async fn resolve_policy_references(&self, wanted: &mut Value) -> Result<bool, McpError> {

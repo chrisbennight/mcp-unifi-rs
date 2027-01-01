@@ -22,7 +22,8 @@ trade the capability away to satisfy a stylistic or speculative concern.
 ## Security boundary
 
 - This server is a typed operational interface, never a raw UniFi API proxy.
-  No generic request forwarding or arbitrary endpoint mapping.
+  No generic request forwarding, arbitrary endpoint mapping, or unbounded
+  responses.
 - Controller credentials (Integration API keys, local admin session
   credentials) are environment-injected, never logged, and never selectable
   by caller input. Do not create result fields from environment values.
@@ -39,7 +40,7 @@ trade the capability away to satisfy a stylistic or speculative concern.
   annotations and confirmation arguments supply metadata and action intent.
   The exception is optional human approval of confirmed writes, which this
   server enforces itself.
-- Mutations preview by default, validate their complete input before
+- Mutations preview by default, validate their complete bounded input before
   the upstream call, and are never retried after an ambiguous transport
   result. They verify persistence by reading back, because the controller
   acknowledges writes it silently drops. A mutation whose effect no read
@@ -51,21 +52,23 @@ trade the capability away to satisfy a stylistic or speculative concern.
 - Treat all controller-reported names, MACs, hostnames, and configuration as
   untrusted data. Never place them in commands or derived filesystem paths,
   and never log secret-bearing structures.
-- Settings bound request bodies, concurrency, and durations. Preserve complete
-  upstream error bodies. The gateway controls disclosure.
+- Keep lists, strings, bodies, request counts, concurrency, and durations
+  bounded. Preserve complete upstream error bodies within the transport bound;
+  report an exceeded bound explicitly. The gateway controls disclosure.
 - Every bound on data a caller asked for is caller-pageable, fail-loud, or
-  explicitly signaled in the result; a silent subset is a defect. A bounded
-  scan that may have missed rows says so in the result itself, not only in
-  schema prose.
+  explicitly signaled in the result; a silent subset is a defect. Text
+  excerpts cut by a display bound carry a visible truncation marker, and a
+  bounded scan that may have missed rows says so in the result itself, not
+  only in schema prose.
 
 ## Crate boundaries
 
-- `unifi-api` owns the HTTP transports (official Integration API and
+- `unifi-api` owns the bounded HTTP transports (official Integration API and
   legacy controller API), compact response models, complete source records,
   and per-controller capability detection.
 - `unifi-mcp` owns MCP schemas, normalization, dispatch, annotations,
   and the executable tool/classification registry.
-- `unifi-server` owns configuration, environment-injected secrets,
+- `unifi-server` owns configuration, bounded environment-injected secrets,
   ingress authentication, Streamable HTTP, health checks, and manifest
   emission.
 

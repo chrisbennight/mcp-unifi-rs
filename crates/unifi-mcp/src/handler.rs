@@ -359,6 +359,12 @@ impl ServerHandler for UnifiMcp {
         tokio::time::timeout_at(deadline, call)
             .await.unwrap_or_else(|_| Err(McpError::internal_error("request exceeded UNIFI_MCP_REQUEST_TIMEOUT_SECONDS; a confirmed mutation may have taken effect; inspect controller state before another action", None)))
             .inspect_err(|error| tracing::warn!(tool = %request.name, error = %error.message, "tool call failed"))
+            .inspect(|result| {
+                let error = result.structured_content.as_ref().and_then(|value| value.get("readbackError"));
+                if let Some(error) = error {
+                    tracing::warn!(tool = %request.name, error = %error, "readback failed");
+                }
+            })
             .map(CallToolResponse::from)
     }
 }

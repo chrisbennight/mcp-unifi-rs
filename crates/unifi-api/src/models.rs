@@ -272,7 +272,7 @@ pub struct FirewallPolicy {
     /// object with a `type` discriminator and action settings.
     pub action: Option<serde_json::Value>,
     /// Evaluation order.
-    pub index: Option<i32>,
+    pub index: Option<i64>,
     /// Which IP protocols the policy matches. The policy record names this
     /// `ipProtocolScope`.
     pub ip_protocol_scope: Option<serde_json::Value>,
@@ -566,37 +566,37 @@ pub struct NetworkConf {
 pub struct VpnNetworkRecord {
     #[serde(rename = "_id")]
     pub id: String,
-    #[serde(default, deserialize_with = "text_or_none")]
+    #[serde(default, deserialize_with = "text_or_json")]
     pub name: Option<String>,
     /// `site-vpn`, `remote-user-vpn`, `vpn-client`, or a non-VPN purpose.
-    #[serde(default, deserialize_with = "text_or_none")]
+    #[serde(default, deserialize_with = "text_or_json")]
     pub purpose: Option<String>,
     /// Controller-reported VPN kind, such as `ipsec-vpn` or `wireguard-server`.
-    #[serde(default, deserialize_with = "text_or_none")]
+    #[serde(default, deserialize_with = "text_or_json")]
     pub vpn_type: Option<String>,
     /// The official Integration API id of the same tunnel or server, when the
     /// controller reports one.
-    #[serde(default, deserialize_with = "text_or_none")]
+    #[serde(default, deserialize_with = "text_or_json")]
     pub external_id: Option<String>,
     /// `auto` or `manual` on remote-user VPN servers.
-    #[serde(default, deserialize_with = "text_or_none")]
+    #[serde(default, deserialize_with = "text_or_json")]
     pub setting_preference: Option<String>,
     /// Every property of the record exactly as the controller reported it.
     #[serde(skip)]
     pub fields: serde_json::Map<String, serde_json::Value>,
 }
 
-/// A text property, or `None` when it is absent or not text. These properties
-/// only describe the record; a value of another type must not block an edit
-/// that does not depend on it.
-fn text_or_none<'de, D>(deserializer: D) -> Result<Option<String>, D::Error>
+/// A text property, or `None` when it is absent or null. These properties only
+/// describe the record, so a value of another type is kept as its JSON text
+/// and does not block an edit that does not depend on it.
+fn text_or_json<'de, D>(deserializer: D) -> Result<Option<String>, D::Error>
 where
     D: serde::Deserializer<'de>,
 {
     let value = Option::<serde_json::Value>::deserialize(deserializer)?;
-    Ok(value.and_then(|value| match value {
-        serde_json::Value::String(text) => Some(text),
-        _ => None,
+    Ok(value.map(|value| match value {
+        serde_json::Value::String(text) => text,
+        other => other.to_string(),
     }))
 }
 
@@ -701,12 +701,12 @@ pub struct DpiApplication {
     pub tx_bytes: u64,
 }
 
-/// A recognized application or an explicitly counted unusable record.
+/// A recognized application, or the original record when it is not one.
 #[derive(Debug, Deserialize)]
 #[serde(untagged)]
 pub(crate) enum DpiApplicationRecord {
     Application(DpiApplication),
-    Unrecognized(serde::de::IgnoredAny),
+    Unrecognized(serde_json::Value),
 }
 
 /// Legacy controllers return either a table with `by_app` or flat rows.
@@ -717,11 +717,11 @@ pub(crate) enum DpiRecord {
     Flat(DpiApplicationRecord),
 }
 
-/// Usable counters and the number of records that could not be interpreted.
+/// Usable counters and the original records that could not be interpreted.
 #[derive(Debug, Default)]
 pub struct DpiReport {
     pub applications: Vec<DpiApplication>,
-    pub unrecognized_records: usize,
+    pub unrecognized_records: Vec<serde_json::Value>,
     pub availability: DpiAvailability,
     /// Original controller failure when HTTP 404 or 405 means this endpoint is unavailable.
     pub unsupported_response: Option<ApiError>,
@@ -755,7 +755,7 @@ impl DpiReport {
     fn add(&mut self, record: DpiApplicationRecord) {
         match record {
             DpiApplicationRecord::Application(application) => self.applications.push(application),
-            DpiApplicationRecord::Unrecognized(_) => self.unrecognized_records += 1,
+            DpiApplicationRecord::Unrecognized(record) => self.unrecognized_records.push(record),
         }
     }
 }
