@@ -65,7 +65,6 @@ fn caller(issuer: &str, subject: &str) -> IdentityPrincipal {
     IdentityPrincipal {
         issuer: issuer.to_owned(),
         subject: subject.to_owned(),
-        groups: Vec::new(),
         program: None,
     }
 }

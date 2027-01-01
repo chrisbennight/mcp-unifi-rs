@@ -23,7 +23,7 @@ transports.
 One process serves one console family. `UNIFI_MCP_SURFACE` selects `network`
 (the controller tools, gateway server name `unifi`) or `protect` (the camera
 tools, gateway server name `unifi-protect`); each surface is a separate
-deployment of the same image with its own credentials, identity JWT audience,
+deployment of the same image with its own credentials, Authentik token audience,
 and gateway manifest, and neither process reads the other's configuration.
 The local account is required for Network and optional for Protect enrichment.
 Protect live updates use the official device and event subscriptions through

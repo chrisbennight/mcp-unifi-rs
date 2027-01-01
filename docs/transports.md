@@ -142,7 +142,7 @@ actions and sensitive results so gateway policy can make those decisions.
 |---|---|
 | Missing controller configuration | Select Network or Protect and supply that surface's environment variables |
 | TLS failure on the first read | Configure a trusted CA or verify and pin the console certificate; see configuration |
-| HTTP 401 | Supply the dedicated direct bearer; in gateway mode, supply the gateway bearer, with a valid `X-MCP-Identity` or none, or a valid Authentik token without `X-MCP-Identity` when that path is enabled |
+| HTTP 401 | Supply the dedicated direct bearer; in gateway mode, supply the gateway bearer, or a valid Authentik token when that path is enabled |
 | HTTP 403 | Check Host and Origin against the explicit allowlists |
 | HTTP 400 HeaderMismatch | Use a current client and matching method, name, and version headers/body metadata |
 | HTTP 405 on GET or DELETE | Use current Streamable HTTP POST requests, without legacy session setup |

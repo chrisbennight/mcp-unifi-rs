@@ -27,7 +27,7 @@ use unifi_mcp::{
 
 use crate::{
     approval_page::ApprovalSite,
-    auth::{AuthentikVerifier, IdentityVerifier, IngressAuth, require_gateway},
+    auth::{AuthentikVerifier, IngressAuth, require_gateway},
     config::{RuntimeSettings, Settings},
 };
 
@@ -107,14 +107,13 @@ struct HealthResponse {
 ///
 /// The liveness endpoint stays outside every authenticated layer. All `/mcp`
 /// traffic passes the request timeout, the concurrency bound, gateway
-/// ingress authentication, and then the body limit, in that order: the
-/// bounds wrap everything including authentication's JWKS network I/O, and
+/// ingress authentication, and then the body limit, in that order:
 /// authentication rejects from headers alone, so no body is buffered for an
 /// unauthenticated request.
 ///
 /// # Errors
 ///
-/// Returns an error when the identity verifier cannot be constructed safely,
+/// Returns an error when the Authentik verifier cannot be constructed safely,
 /// or the approval page cannot get random bytes for its anti-forgery tokens.
 pub fn build_router(
     settings: &Settings,
@@ -134,11 +133,6 @@ pub fn build_router(
     let handler = handler
         .with_request_limits(settings.max_concurrent_requests, settings.request_timeout)
         .with_approval(approval.clone());
-    let verifier = settings
-        .identity
-        .clone()
-        .map(IdentityVerifier::new)
-        .transpose()?;
     let authentik = settings
         .authentik
         .clone()
@@ -146,7 +140,6 @@ pub fn build_router(
         .transpose()?;
     let auth = IngressAuth::new(
         Arc::clone(&settings.bearers),
-        verifier,
         settings.allowed_hosts.clone(),
         settings.allowed_origins.clone(),
     )

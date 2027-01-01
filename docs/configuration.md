@@ -33,7 +33,7 @@ The healthcheck reads only listener coordinates and needs no credentials.
 | Variable | Default | Meaning |
 | --- | --- | --- |
 | `UNIFI_MCP_HTTP_BEARER_CURRENT` | Required for direct HTTP | Dedicated bearer, at least 32 bytes, no whitespace; never reuse a controller key |
-| `UNIFI_MCP_HTTP_BEARER_PREVIOUS` | Unset | Optional distinct old bearer during rotation |
+| `UNIFI_MCP_HTTP_BEARER_PREVIOUS` | Unset | Optional old bearer during rotation |
 | `UNIFI_MCP_ALLOWED_HOSTS` | Direct HTTP: localhost, 127.0.0.1 and [::1], with and without the configured port | Comma-separated exact Host values; configure the proxy hostname for remote access |
 | `UNIFI_MCP_ALLOWED_ORIGINS` | Empty | Comma-separated trusted Origin values; any supplied Origin is rejected unless listed |
 
@@ -142,40 +142,25 @@ not grant access.
 | Variable | Requirement | Meaning |
 | --- | --- | --- |
 | `UNIFI_MCP_GATEWAY_BEARER_CURRENT` | Required | Gateway service bearer, at least 32 bytes and no whitespace |
-| `UNIFI_MCP_GATEWAY_BEARER_PREVIOUS` | Optional | Distinct previous bearer during rotation |
-| `UNIFI_MCP_IDENTITY_JWKS_URL` | Optional | Signing-key endpoint; HTTPS or permitted local/private HTTP |
-| `UNIFI_MCP_IDENTITY_ISSUER` | Optional | Exact trusted issuer |
-| `UNIFI_MCP_IDENTITY_ACTOR` | Optional | Exact expected actor; whitespace is significant |
-| `UNIFI_MCP_IDENTITY_AUDIENCE` | Optional | Exact expected JWT audience; absent or empty means the surface name; whitespace is significant |
+| `UNIFI_MCP_GATEWAY_BEARER_PREVIOUS` | Optional | Previous bearer during rotation |
 
-The `UNIFI_MCP_IDENTITY_*` settings let a gateway identify the user in a signed
-`X-MCP-Identity` token sent alongside the shared key. Set the URL, issuer, and
-actor, or none of them; setting only some stops startup. Requests that include
-the shared key without an `X-MCP-Identity` header are accepted and counted as a
-single caller named `shared-key`, including for human approval. Any invalid
-`X-MCP-Identity` token is rejected, as is any `X-MCP-Identity` token when these
-settings are absent.
+All requests that use the shared key count as a single caller named
+`shared-key`, including for human approval.
 
 Each accepted request logs one `gateway login accepted` event at the `info`
 level. The event includes `user` (the verified `sub`, or `shared-key`) and, for
 an Authentik token that has one, `program` (the token's `act.act.sub`).
 
-The selected surface determines the default JWT audience: `unifi` or
-`unifi-protect`. The gateway sets the audience to the name of the server entry
-it dials, so a second deployment of the same surface, registered under another
-name such as `unifi_parents`, sets `UNIFI_MCP_IDENTITY_AUDIENCE` to that name.
-Signing keys are fetched lazily with a bounded timeout and cache. Gateway Host
-defaults are the selected service name (`unifi-mcp` or `unifi-protect-mcp`), that
-name with port 8000, localhost, and 127.0.0.1. Override
+Gateway Host defaults are the selected service name (`unifi-mcp` or
+`unifi-protect-mcp`), that name with port 8000, localhost, and 127.0.0.1. Override
 `UNIFI_MCP_ALLOWED_HOSTS` when the Host header differs. The Origin allowlist is
 empty by default in both HTTP modes.
 
 ### Authentik tokens (optional)
 
 A gateway such as Tyk can exchange the caller's token at Authentik and send the
-resulting access token as the bearer, with no `X-MCP-Identity` header. Set all
-four variables to accept such tokens, or none of them to keep only the shared
-key path. A partial set, a value with surrounding
+resulting access token as the bearer. Set all four variables to accept such
+tokens, or none of them to keep only the shared key path. A partial set, a value with surrounding
 whitespace, or an unreadable value stops the server at startup. The
 same variables apply to both surfaces; each deployment sets its own values.
 
@@ -186,24 +171,17 @@ same variables apply to both surfaces; each deployment sets its own values.
 | `UNIFI_MCP_AUTHENTIK_AUDIENCE` | Optional | Value the token's `aud` must contain: the Authentik provider's client ID, which the intended setup sets to this deployment's canonical MCP URL |
 | `UNIFI_MCP_AUTHENTIK_ACTOR` | Optional | Exact outermost `act.sub` |
 
-A bearer that exactly matches a configured gateway bearer always takes the
-existing path, including the identity audience check on `X-MCP-Identity`
-(the surface name unless `UNIFI_MCP_IDENTITY_AUDIENCE` overrides it). Any
-other bearer is accepted only when it is an RS256 token signed by an RSA key
-from the Authentik JWKS, has the exact issuer, an audience containing the
-configured value, an unexpired `exp` (with thirty seconds of clock allowance;
-`nbf` is checked when present), a nonempty `sub`, and the configured outermost
-`act.sub`. A request that also sends `X-MCP-Identity` is refused. The verified
-`sub` becomes the caller, as the identity JWT's `sub` does on the existing
-path. Enable these settings only when Authentik's `sub` for a user is the same
-value the gateway identity JWT carries for that user, as it is when both come
-from one Authentik with the same subject mode.
+A bearer that exactly matches a configured gateway bearer is accepted as the
+shared key. Any other bearer is accepted only when it is an RS256 token signed
+by an RSA key from the Authentik JWKS, has the exact issuer, an audience
+containing the configured value, an unexpired `exp` (with thirty seconds of
+clock allowance; `nbf` is checked when present), a nonempty `sub`, and the
+configured outermost `act.sub`. The verified `sub` becomes the caller.
 
 Requests never fetch Authentik keys. When the four settings are present, a
 background task loads the Authentik JWKS at startup and refreshes it every five
-minutes, using the same three-second timeout and 64 KiB limit as the identity
-JWKS. If a fetch fails, the server keeps running with the last key set it has
-(none before the first success), retries with delays doubling from one second
+minutes, with a three-second timeout and a 64 KiB limit. If a fetch
+fails, the server keeps running with the last key set it has (none before the first success), retries with delays doubling from one second
 up to five minutes, and the static bearer path is unaffected. A key set more
 than fifteen minutes old is no longer trusted, so if fetches keep failing for
 fifteen minutes after the last success, the Authentik path refuses tokens until a fetch
@@ -223,7 +201,7 @@ settings stop startup. Stdio and direct HTTP ignore these settings.
 | --- | --- | --- |
 | `UNIFI_MCP_HUMAN_APPROVAL_ENABLED` | Optional | `true` enables approval; default `false` |
 | `UNIFI_MCP_APPROVAL_PUBLIC_URL` | Required when enabled | Public origin without a path; HTTPS, or HTTP on loopback |
-| `UNIFI_MCP_APPROVAL_PROXY_BEARER` | Required when enabled | Secret added by the sign-in proxy; at least 32 visible ASCII characters, distinct from gateway bearers |
+| `UNIFI_MCP_APPROVAL_PROXY_BEARER` | Required when enabled | Secret added by the sign-in proxy; at least 32 visible ASCII characters |
 | `UNIFI_MCP_APPROVAL_APPROVER_USERS` | Required when enabled | Comma-separated usernames allowed to decide |
 | `UNIFI_MCP_APPROVAL_TRUSTED_PROXY_IPS` | Optional | Exact proxy addresses; default `127.0.0.1,::1` |
 | `UNIFI_MCP_APPROVAL_PENDING_TTL_SECONDS` | Optional | Time to decide; default 900, max 86400 |
