@@ -71,13 +71,31 @@ fn same_values(left: &Value, right: &Value) -> bool {
     sorted(left) == sorted(right)
 }
 
+const DESTINATION_TARGETS: &[(&str, &str)] = &[
+    ("PORT", "ANY"),
+    ("IP_ADDRESS", "IP"),
+    ("NETWORK", "NETWORK"),
+    ("IPV6_IID", "IID"),
+    ("REGION", "REGION"),
+    ("DOMAIN", "WEB"),
+    ("APPLICATION", "APP"),
+    ("APPLICATION_CATEGORY", "APP_CATEGORY"),
+];
+
 fn destination_matches(filter: &Value, actual: &Value) -> bool {
     if matches!(
         filter["type"].as_str(),
         Some("SITE_TO_SITE_VPN_TUNNEL" | "VPN_SERVER")
     ) {
-        // The VPN ids are public-only, but ANY is explicitly unrestricted.
-        return actual["matching_target"] != "ANY";
+        // Integration verifies VPN identity. Reject contradictory native
+        // selectors without guessing a native VPN representation.
+        return actual["matching_target"].as_str().is_some_and(|target| {
+            !target.trim().is_empty()
+                && !matches!(target, "CLIENT" | "MAC" | "DEVICE")
+                && !DESTINATION_TARGETS
+                    .iter()
+                    .any(|(_, known)| *known == target)
+        });
     }
     let mut expected = json!({});
     destination(&mut expected, filter).is_ok()
@@ -187,17 +205,11 @@ fn reset_target(endpoint: &mut Value, target: &str) {
 }
 
 fn destination(endpoint: &mut Value, new: &Value) -> Result<(), &'static str> {
-    let target = match new["type"].as_str() {
-        None | Some("PORT") => "ANY",
-        Some("IP_ADDRESS") => "IP",
-        Some("NETWORK") => "NETWORK",
-        Some("IPV6_IID") => "IID",
-        Some("REGION") => "REGION",
-        Some("DOMAIN") => "WEB",
-        Some("APPLICATION") => "APP",
-        Some("APPLICATION_CATEGORY") => "APP_CATEGORY",
-        _ => return Err("this destination has no verified native equivalent for device policies"),
-    };
+    let kind = new["type"].as_str().unwrap_or("PORT");
+    let target = DESTINATION_TARGETS
+        .iter()
+        .find_map(|&(public, native)| (kind == public).then_some(native))
+        .ok_or("this destination has no verified native equivalent for device policies")?;
     reset_target(endpoint, target);
     match target {
         "IP" => {

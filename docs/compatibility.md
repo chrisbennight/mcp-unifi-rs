@@ -245,6 +245,9 @@ names in both APIs and a complete official inventory within 200 entries.
 Native edits preserve unchanged VPN destinations and IPsec settings. Changing
 a VPN destination or setting unencrypted-only IPsec on that route is refused
 because no equivalent native representation has been verified.
+Integration verifies VPN identity. For VPN destinations, a known conflicting
+native selector prevents verification. An unfamiliar native selector does
+not establish an equivalent VPN mapping.
 Native edits can clear an IPsec restriction only when both APIs identify
 encrypted-only matching.
 

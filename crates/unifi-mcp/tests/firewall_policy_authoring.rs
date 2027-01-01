@@ -696,6 +696,7 @@ async fn raw_create_checks_native_mode_even_when_official_addresses_match() {
         "ipsec",
         "destination",
         "vpn",
+        "vpn_app",
         "logging",
         "description",
     ] {
@@ -732,7 +733,11 @@ async fn raw_create_checks_native_mode_even_when_official_addresses_match() {
         }
         let mut edit = policy();
         edit.as_object_mut().unwrap().remove("ipsecFilter");
-        if mismatch == "vpn" {
+        if matches!(mismatch, "vpn" | "vpn_app") {
+            if mismatch == "vpn_app" {
+                stored["destination"]["matching_target"] = json!("APP");
+                stored["destination"]["app_ids"] = json!([42]);
+            }
             let filter = json!({"type":"VPN_SERVER","vpnServerFilter":{"vpnServerIds":[POLICY_ID],"matchOpposite":false}});
             edit["destination"]["trafficFilter"] = filter.clone();
             record["destination"]["trafficFilter"] = filter;
