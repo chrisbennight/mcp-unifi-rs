@@ -33,7 +33,7 @@ use rmcp::{
 };
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
-use serde_json::{Value, json};
+use serde_json::{Map, Value, json};
 use sha2::{Digest, Sha256};
 use unifi_api::SubmissionGuard;
 use url::Url;
@@ -207,6 +207,7 @@ impl SummaryLine {
 /// A summary written the way the page shows it, with the memory its request
 /// holds.
 struct ShownSummary {
+    heading: SummaryLine,
     lines: Vec<SummaryLine>,
     bytes: usize,
 }
@@ -214,20 +215,25 @@ struct ShownSummary {
 impl ShownSummary {
     /// `bytes` is what the request holds besides the summary. Returns `None`
     /// when the request alone is over the limit.
-    fn new(summary: Vec<SummaryLine>, mut bytes: usize) -> Option<Self> {
-        let mut lines = Vec::with_capacity(summary.len());
-        for line in summary {
+    fn new(heading: &SummaryLine, summary: Vec<SummaryLine>, mut bytes: usize) -> Option<Self> {
+        let mut show = |line: &SummaryLine| {
             let line = SummaryLine {
                 label: escape(&line.label),
                 value: escape(&line.value),
             };
             bytes += size_of::<SummaryLine>() + line.label.len() + line.value.len();
-            if bytes > MAX_HELD_BYTES {
-                return None;
-            }
-            lines.push(line);
+            (bytes <= MAX_HELD_BYTES).then_some(line)
+        };
+        let heading = show(heading)?;
+        let mut lines = Vec::with_capacity(summary.len());
+        for line in summary {
+            lines.push(show(&line)?);
         }
-        Some(Self { lines, bytes })
+        Some(Self {
+            heading,
+            lines,
+            bytes,
+        })
     }
 }
 
@@ -258,6 +264,8 @@ pub struct ApprovalView {
     pub tool: &'static str,
     pub state: ApprovalState,
     pub mode: Option<ApprovalMode>,
+    /// What will be done, and to what.
+    pub heading: Box<SummaryLine>,
     pub summary: Vec<SummaryLine>,
     pub decided_by: Option<String>,
     pub remaining_seconds: u64,
@@ -277,6 +285,7 @@ struct Session {
     tool: &'static str,
     fingerprint: [u8; 32],
     caller: Value,
+    heading: SummaryLine,
     summary: Vec<SummaryLine>,
     bytes: usize,
     deadline: Instant,
@@ -313,6 +322,7 @@ impl Session {
             tool: self.tool,
             state: self.state,
             mode: self.mode,
+            heading: Box::new(self.heading.clone()),
             summary: self.summary.clone(),
             decided_by: self.decided_by.clone(),
             remaining_seconds: remaining.as_secs() + u64::from(remaining.subsec_nanos() > 0),
@@ -393,6 +403,7 @@ impl ApprovalStore {
             tool,
             fingerprint: fingerprint(tool, binding),
             caller: binding["caller"].clone(),
+            heading: summary.heading,
             summary: summary.lines,
             bytes: summary.bytes,
             deadline: now + self.limits.pending_ttl,
@@ -611,12 +622,13 @@ impl ApprovalService {
         &self,
         tool: &'static str,
         binding: &Value,
+        heading: &SummaryLine,
         summary: Vec<SummaryLine>,
     ) -> CallToolResult {
         let bytes = size_of::<([u8; 32], Session)>()
             + ENCODED_TOKEN_LEN
             + binding["caller"].to_string().len();
-        let Some(summary) = ShownSummary::new(summary, bytes) else {
+        let Some(summary) = ShownSummary::new(heading, summary, bytes) else {
             return approval_not_showable(tool);
         };
         match self.store.request(tool, binding, summary) {
@@ -924,7 +936,11 @@ impl ApprovalService {
         for (name, value) in call.arguments.iter().flatten() {
             field_lines(name, name, value, &mut lines);
         }
-        self.request(spec.name, &binding(call, caller), lines)
+        let heading = heading(
+            spec.approval_action,
+            call.arguments.as_ref().unwrap_or(&Map::new()),
+        );
+        self.request(spec.name, &binding(call, caller), &heading, lines)
     }
 }
 
@@ -981,6 +997,95 @@ fn has_unpublished_list(value: &Value, schemas: &[&Value], root: &Value) -> bool
     }
 }
 
+/// Fields that say what a call acts on when they are not text at the top level.
+const TARGET_FIELDS: &[&str] = &[
+    "domain",
+    "externalId",
+    "kind",
+    "mac",
+    "name",
+    "operation",
+    "port",
+    "slot",
+    "type",
+];
+
+/// What the call does and to what, for the top of its request. The target is
+/// the text at the top level of the arguments, and the identifying fields one
+/// level down. Everything else is left to the lines below.
+fn heading(action: &str, arguments: &Map<String, Value>) -> SummaryLine {
+    let mut action = action.to_owned();
+    let mut target = Vec::new();
+    for (name, value) in arguments {
+        match value {
+            Value::String(word)
+                if action.contains("{}") && matches!(name.as_str(), "operation" | "action") =>
+            {
+                let word = words(word);
+                action = action.replace("{}", &(word[..1].to_uppercase() + &word[1..]));
+            }
+            Value::String(_) if name == "contentBase64" || is_credential(name) => {}
+            Value::String(_) => target.push((words(name), value)),
+            Value::Object(fields) => target.extend(
+                fields
+                    .iter()
+                    .filter(|(field, _)| TARGET_FIELDS.contains(&field.as_str()))
+                    .map(|(field, value)| (format!("{} {}", words(name), words(field)), value)),
+            ),
+            _ if TARGET_FIELDS.contains(&name.as_str()) => target.push((words(name), value)),
+            _ => {}
+        }
+    }
+    let target = target
+        .into_iter()
+        .filter(|(_, value)| value.is_string() || value.is_number())
+        .map(|(label, value)| {
+            // UniFi calls its own equipment devices, and the people's clients.
+            let label = if label == "client" {
+                "client device"
+            } else {
+                &label
+            };
+            let plain = |text: &&str| {
+                !text.is_empty()
+                    && text
+                        .chars()
+                        .all(|c| c.is_ascii_alphanumeric() || ".:_-/".contains(c))
+            };
+            // Quotes keep text from the caller apart from the heading's words.
+            let shown = value
+                .as_str()
+                .filter(plain)
+                .map_or_else(|| value.to_string(), str::to_owned);
+            if value.is_string() && action.ends_with(label) {
+                shown
+            } else {
+                format!("{label} {shown}")
+            }
+        })
+        .collect::<Vec<_>>()
+        .join(", ");
+    SummaryLine::new(action, target)
+}
+
+/// A field name or keyword as lower-case words.
+fn words(name: &str) -> String {
+    let mut words = String::new();
+    for character in name.trim_start_matches('_').chars() {
+        if character == '_' || character.is_ascii_uppercase() {
+            words.push(' ');
+        }
+        if character != '_' {
+            words.push(character.to_ascii_lowercase());
+        }
+    }
+    words
+}
+
+fn is_credential(name: &str) -> bool {
+    name.starts_with("x_") || HIDDEN_FIELDS.contains(&name)
+}
+
 /// Lines showing one argument. An object, and a list of objects, is shown
 /// field by field; any other value is shown as compact JSON. `label` is the
 /// path as shown and `name` the field's own key.
@@ -994,7 +1099,7 @@ fn field_lines(label: &str, name: &str, value: &Value, lines: &mut Vec<SummaryLi
                 Sha256::digest(text)
             ),
         )),
-        Value::String(text) if name.starts_with("x_") || HIDDEN_FIELDS.contains(&name) => {
+        Value::String(text) if is_credential(name) => {
             lines.push(SummaryLine::new(
                 label,
                 format!("(hidden credential, {} characters)", text.chars().count()),
