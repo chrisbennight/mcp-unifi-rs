@@ -1569,9 +1569,7 @@ impl ProtectClient {
         request: RequestBuilder,
         endpoint: &'static str,
     ) -> Result<Response, ApiError> {
-        let response = request.send().await.map_err(|error| {
-            ApiError::Transport(BoundedMessage::new(&error.without_url().to_string()))
-        })?;
+        let response = http::send(request).await?;
         let status = response.status();
         if status.is_success() {
             return Ok(response);

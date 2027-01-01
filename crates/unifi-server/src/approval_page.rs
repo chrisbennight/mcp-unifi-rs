@@ -52,6 +52,7 @@ pub struct ApprovalSite {
     /// startup.
     csrf_tokens: HashMap<String, Zeroizing<String>>,
     permits: Arc<Semaphore>,
+    max_duration: Duration,
 }
 
 #[derive(Clone)]
@@ -95,6 +96,7 @@ impl ApprovalSite {
             host,
             csrf_tokens,
             permits: Arc::new(Semaphore::new(MAX_IN_FLIGHT)),
+            max_duration: settings.max_duration,
         }))
     }
 
@@ -244,6 +246,7 @@ async fn styles() -> Response {
 struct Snapshot {
     approver: String,
     csrf: String,
+    max_duration_seconds: u64,
     requests: Vec<ApprovalView>,
 }
 
@@ -254,22 +257,24 @@ async fn snapshot(
     Json(Snapshot {
         csrf: site.csrf_token(&approver.0),
         approver: approver.0,
+        max_duration_seconds: site.max_duration.as_secs(),
         requests: site.service.store().views(),
     })
     .into_response()
 }
 
 #[derive(Deserialize)]
-#[serde(rename_all = "camelCase", deny_unknown_fields)]
-struct DecisionBody {
-    decision: DecisionKind,
-}
-
-#[derive(Deserialize)]
-#[serde(rename_all = "camelCase")]
-enum DecisionKind {
+#[serde(
+    tag = "decision",
+    rename_all = "camelCase",
+    rename_all_fields = "camelCase",
+    deny_unknown_fields
+)]
+enum DecisionBody {
     Approve,
+    Timed { duration_seconds: u64 },
     Deny,
+    Revoke,
 }
 
 async fn decide(
@@ -286,17 +291,22 @@ async fn decide(
         );
     }
     let Ok(Json(body)) = body else {
-        return refusal(StatusCode::BAD_REQUEST, "Choose approve or deny");
+        return refusal(
+            StatusCode::BAD_REQUEST,
+            "Choose approve, timed, deny or revoke",
+        );
     };
-    let decision = match body.decision {
-        DecisionKind::Approve => Decision::Approve,
-        DecisionKind::Deny => Decision::Deny,
+    let store = site.service.store();
+    let decide = |decision| store.decide(&request_id, &approver.0, decision);
+    let result = match body {
+        DecisionBody::Approve => decide(Decision::Approve),
+        DecisionBody::Timed { duration_seconds } => {
+            decide(Decision::ApproveFor(Duration::from_secs(duration_seconds)))
+        }
+        DecisionBody::Deny => decide(Decision::Deny),
+        DecisionBody::Revoke => store.revoke(&request_id),
     };
-    match site
-        .service
-        .store()
-        .decide(&request_id, &approver.0, decision)
-    {
+    match result {
         Ok(view) => {
             tracing::info!(
                 event = "human_approval",
@@ -304,6 +314,8 @@ async fn decide(
                 request_id = %view.request_id,
                 tool = view.tool,
                 state = ?view.state,
+                mode = ?view.mode,
+                remaining_seconds = view.remaining_seconds,
                 approver = %approver.0,
                 "human approval decided"
             );

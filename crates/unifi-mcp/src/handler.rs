@@ -111,15 +111,15 @@ impl UnifiMcp {
         self
     }
 
-    /// Require a named person's approval for each confirmed write.
+    /// Require a named person's approval for confirmed writes.
     #[must_use]
     pub fn with_approval(mut self, approval: Option<Arc<ApprovalService>>) -> Self {
         self.approval = approval;
         self
     }
 
-    pub(crate) fn approval(&self) -> Option<&ApprovalService> {
-        self.approval.as_deref()
+    pub(crate) fn approval(&self) -> Option<&Arc<ApprovalService>> {
+        self.approval.as_ref()
     }
 
     pub(crate) fn request_timeout(&self) -> std::time::Duration {
@@ -313,6 +313,7 @@ impl ServerHandler for UnifiMcp {
                     }
                     tool
                 })
+                .chain(self.approval.is_some().then(approval::session_tool))
                 .collect(),
         )
         .with_ttl_ms(CATALOG_TTL_MILLISECONDS)))

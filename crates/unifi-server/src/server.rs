@@ -127,6 +127,7 @@ pub fn build_router(
             ApprovalLimits {
                 pending_ttl: approval.pending_ttl,
                 once_ttl: approval.once_ttl,
+                max_duration: approval.max_duration,
             },
         ))
     });

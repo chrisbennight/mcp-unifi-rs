@@ -13,7 +13,10 @@ use unifi_mcp::{
     tools_for_surface,
 };
 use url::Url;
-use wiremock::{Mock, MockServer, ResponseTemplate, matchers::method};
+use wiremock::{
+    Mock, MockServer, ResponseTemplate,
+    matchers::{method, path_regex},
+};
 use zeroize::Zeroizing;
 
 fn handler(server: &MockServer, surface: ToolSurface, approval: &Arc<ApprovalService>) -> UnifiMcp {
@@ -53,6 +56,7 @@ fn approvals() -> Arc<ApprovalService> {
         ApprovalLimits {
             pending_ttl: Duration::from_mins(15),
             once_ttl: Duration::from_mins(5),
+            max_duration: Duration::from_hours(24),
         },
     ))
 }
@@ -98,10 +102,15 @@ async fn one_approval_sends_exactly_the_approved_write_once() {
         call(TOOL, &arguments)
     };
 
-    // A preview needs no approval, and a call its preview refuses never asks.
-    let preview = json!({"action": "webhook", "triggerId": "door"});
-    let result = mcp.call(&call(TOOL, &preview), Some(&alice)).await;
-    assert_ne!(result.expect("preview").is_error, Some(true));
+    // A preview needs no approval, with or without a token, and a call its
+    // preview refuses never asks.
+    for preview in [
+        json!({"action": "webhook", "triggerId": "door"}),
+        json!({"action": "webhook", "triggerId": "door", "approval_token": "any"}),
+    ] {
+        let result = mcp.call(&call(TOOL, &preview), Some(&alice)).await;
+        assert_ne!(result.expect("preview").is_error, Some(true));
+    }
     let invalid = json!({"action": "webhook", "confirm": true});
     assert!(mcp.call(&call(TOOL, &invalid), Some(&alice)).await.is_err());
     assert!(approval.store().views().is_empty());
@@ -167,6 +176,122 @@ async fn one_approval_sends_exactly_the_approved_write_once() {
         "consumed"
     );
     assert_eq!(sent(&server).await, 1);
+}
+
+#[tokio::test]
+async fn a_timed_approval_sends_different_writes_until_the_client_closes_it() {
+    const TOOL: &str = "protect_alarms_action";
+    let server = MockServer::start().await;
+    Mock::given(method("POST"))
+        .respond_with(ResponseTemplate::new(204))
+        .mount(&server)
+        .await;
+    let approval = approvals();
+    let mcp = handler(&server, ToolSurface::Protect, &approval);
+    let alice = caller("https://gateway.test", "alice");
+    let mut arguments = json!({"action": "webhook", "triggerId": "door", "confirm": true});
+    let asked = mcp.call(&call(TOOL, &arguments), Some(&alice)).await;
+    let asked = refusal(&asked.expect("refusal"));
+    let token = asked["approval"]["approvalToken"].as_str().expect("token");
+    let period = Decision::ApproveFor(Duration::from_mins(30));
+    let store = approval.store();
+    store
+        .decide(&store.views()[0].request_id, "chris", period)
+        .expect("approve");
+
+    arguments["approval_token"] = json!(token);
+    for trigger in ["door", "garage"] {
+        arguments["triggerId"] = json!(trigger);
+        let result = mcp.call(&call(TOOL, &arguments), Some(&alice)).await;
+        assert_ne!(result.expect("write").is_error, Some(true));
+    }
+    assert_eq!(sent(&server).await, 2);
+
+    let session = json!({"approval_token": token});
+    let result = mcp
+        .call(&call("approval_session", &session), Some(&alice))
+        .await
+        .expect("status");
+    let status = result.structured_content.expect("status");
+    assert_eq!(status["state"], "approved");
+    assert_eq!(status["mode"], "timed");
+    let close = json!({"approval_token": token, "action": "close"});
+    mcp.call(&call("approval_session", &close), Some(&alice))
+        .await
+        .expect("close");
+    let after = mcp.call(&call(TOOL, &arguments), Some(&alice)).await;
+    assert_eq!(
+        refusal(&after.expect("refusal"))["approval"]["reason"],
+        "closed"
+    );
+    assert_eq!(sent(&server).await, 2);
+    let unknown = call("approval_session", &json!({"approval_token": "unknown"}));
+    assert!(mcp.call(&unknown, Some(&alice)).await.is_err());
+}
+
+#[tokio::test]
+async fn revoking_stops_a_write_that_is_still_reading() {
+    let server = MockServer::start().await;
+    let approval = approvals();
+    let mcp = handler(&server, ToolSurface::Protect, &approval);
+    let mut arguments = json!({"action": "webhook", "triggerId": "door", "confirm": true});
+    let asked = mcp
+        .call(&call("protect_alarms_action", &arguments), None)
+        .await;
+    let asked = refusal(&asked.expect("refusal"));
+    let store = approval.store();
+    let id = store.views()[0].request_id.clone();
+    let period = Decision::ApproveFor(Duration::from_mins(30));
+    store.decide(&id, "chris", period).expect("approve");
+
+    let camera = json!({"id": "cam-1", "modelKey": "camera", "name": "Door", "state": "CONNECTED"});
+    Mock::given(method("GET"))
+        .and(path_regex("/cameras$"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(json!([camera])))
+        .mount(&server)
+        .await;
+    let info = json!({"applicationVersion": "7.1.87"});
+    Mock::given(method("GET"))
+        .and(path_regex("/meta/info$"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(info))
+        .mount(&server)
+        .await;
+    let revoker = Arc::clone(&approval);
+    Mock::given(method("GET"))
+        .and(path_regex("/cameras/cam-1$"))
+        .respond_with(move |_: &wiremock::Request| {
+            revoker.store().revoke(&id).expect("revoke");
+            ResponseTemplate::new(200).set_body_json(&camera)
+        })
+        .mount(&server)
+        .await;
+    arguments = json!({"camera": "cam-1", "confirm": true});
+    arguments["approval_token"] = asked["approval"]["approvalToken"].clone();
+    let result = mcp
+        .call(&call("cameras_microphone_disable", &arguments), None)
+        .await;
+    let outcome = format!("{result:?}");
+    assert!(outcome.contains("was not sent to UniFi"), "{outcome}");
+    let requests = server.received_requests().await.expect("requests");
+    assert!(requests.iter().all(|request| request.method == "GET"));
+}
+
+#[tokio::test]
+async fn a_credential_cannot_reach_the_page_inside_a_list() {
+    let server = MockServer::start().await;
+    let approval = approvals();
+    let mcp = handler(&server, ToolSurface::Network, &approval);
+    let arguments = json!({
+        "wlan": "wlan-1",
+        "changes": [null, null, null, null, "s3cret-passphrase", null],
+        "confirm": true,
+    });
+    let error = mcp
+        .call(&call("wlans_update", &arguments), None)
+        .await
+        .expect_err("refused");
+    assert!(error.message.contains("send it as an object"), "{error}");
+    assert!(approval.store().views().is_empty());
 }
 
 #[tokio::test]

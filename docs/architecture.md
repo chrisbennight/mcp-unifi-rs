@@ -158,24 +158,33 @@ contracts:
 
 ### Human approval
 
-When an operator [enables it](configuration.md#human-approval-optional), a call
-of any write tool with `confirm: true` needs a named person's approval. Reads
-and previews do not. The server first runs the call as a preview, so a call the
-preview refuses never asks a person. It then returns an `approval_required`
-error with the address of the approvals page and a token, and sends no write.
-After a person approves, the same call with `approval_token` added runs once.
+When an operator [enables it](configuration.md#human-approval-optional), any
+write tool call with `confirm: true` requires a named person's approval. Reads
+and previews do not. The server runs the call as a preview first, so a rejected
+preview never prompts for approval. It then returns an `approval_required`
+error with the approvals page URL and a token, without sending a write. Once
+approved, repeating the call with `approval_token` runs it.
 
-An approval covers the tool, its exact arguments, and the caller's issuer and
-subject. It is used up before the write is sent, so it is spent even if the
-write fails. A refused call sends no write and gives an `approval.reason`:
-`pending`, `denied`, `expired`, `consumed`, `requestMismatch` (another tool,
-other arguments, or another caller), `unknownSession` (or the server
-restarted), `capacity` (too much is waiting already), or `entropyUnavailable`.
-A request too large to show in full is refused with `approval_not_showable`.
+The approver chooses between two options. Approve once covers the tool, its
+exact arguments, and the caller's issuer and subject. It is consumed before the
+write is sent, even if the write fails. Approve for duration covers all
+confirmed writes by the same caller on that server, with any tool and
+arguments, using the same token. It ends when it expires, when revoked on the
+page, or when the client closes it with `approval_session`. That tool is
+exposed only when approval is enabled and also reports the remaining time. Once
+ended, an in-flight call sends no further changes, though requests already sent
+cannot be withdrawn.
 
-The page shows every argument. Credentials appear only as present with their
-length, and an uploaded file as the length and SHA-256 of its base64 text.
-Requests are kept in memory, and decisions are logged with the approver's name.
+A rejected call sends no write and returns an `approval.reason`: `pending`,
+`denied`, `expired`, `consumed`, `revoked`, `closed`, `requestMismatch`
+(different tool, arguments, or caller), `unknownSession` (or server restart),
+`capacity` (too many pending requests), or `entropyUnavailable`. A request too
+large to display in full is rejected with `approval_not_showable`.
+
+The page displays every argument. Credentials show only as present with their
+length, and uploaded files as the length and SHA-256 of their base64 text.
+Requests are stored in memory, and decisions are logged with the approver's
+name.
 
 ### Voucher readback
 

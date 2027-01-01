@@ -1018,7 +1018,10 @@ fn outcome_unknown(error: &ApiError) -> bool {
             status: Some(status),
             ..
         } => *status >= 500,
-        ApiError::Config(_) | ApiError::Rejected { .. } | ApiError::RateLimited { .. } => false,
+        ApiError::Config(_)
+        | ApiError::ApprovalEnded
+        | ApiError::Rejected { .. }
+        | ApiError::RateLimited { .. } => false,
         _ => true,
     }
 }

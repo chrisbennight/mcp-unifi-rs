@@ -1,20 +1,23 @@
-//! Single-use human approval for confirmed writes.
+//! Human approval for confirmed writes, once or for a period.
 //!
 //! A confirmed write without a valid approval token creates a pending request
 //! and returns the approvals dashboard address, plus an opaque token for the
-//! calling host to keep. A named person approves or denies the exact request
-//! on the dashboard, which `unifi-server` serves behind the operator's sign-in
-//! proxy. The client then calls again with the same arguments and the token.
-//! One admitted attempt uses the approval up, even if that attempt later fails
-//! or its outcome is unknown.
+//! calling host to keep. A named person decides on the dashboard, which
+//! `unifi-server` serves behind the operator's sign-in proxy. The client then
+//! calls again with the token.
 //!
-//! An approval is bound to the tool, its arguments (object key order does not
-//! matter), and the caller identity the gateway verified. The page shows
-//! every argument, and a credential only as present with its length.
+//! Approve once covers the tool, its arguments (object key order does not
+//! matter), and the caller identity the gateway verified. One admitted attempt
+//! uses it up, even if that attempt later fails or its outcome is unknown.
+//! Approval for a period covers every confirmed write by that caller with the
+//! same token until the period ends, a person revokes it, or the client closes
+//! it. The page shows every argument of the request, and a credential only as
+//! present with its length.
 //!
-//! This follows the approval contract of mcp-gitea-rs so that agents see one
-//! convention across servers. State lives in memory in one process with
-//! bounded capacity; a restart drops every pending and approved request.
+//! This follows the approval contracts of mcp-gitea-rs and, for periods,
+//! mcp-infisical-rs, so that agents see one convention across servers. State
+//! lives in memory in one process with bounded capacity; a restart drops every
+//! pending and approved request.
 
 use std::{
     collections::HashMap,
@@ -26,11 +29,13 @@ use std::{
 use base64::{Engine as _, engine::general_purpose::URL_SAFE_NO_PAD};
 use rmcp::{
     ErrorData as McpError,
-    model::{CallToolRequestParams, CallToolResult, ContentBlock, Tool},
+    model::{CallToolRequestParams, CallToolResult, ContentBlock, Tool, ToolAnnotations},
 };
-use serde::Serialize;
+use schemars::JsonSchema;
+use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
+use unifi_api::SubmissionGuard;
 use url::Url;
 use zeroize::Zeroizing;
 
@@ -47,11 +52,13 @@ const TOKEN_BYTES: usize = 32;
 /// Length of an encoded approval token. Tool schemas use it as the bound.
 const ENCODED_TOKEN_LEN: usize = 43;
 
-/// Time limits for deciding a request and for using an approval.
+/// Time limits for deciding a request, for using a single approval, and for
+/// the longest period a person can choose.
 #[derive(Clone, Copy, Debug)]
 pub struct ApprovalLimits {
     pub pending_ttl: Duration,
     pub once_ttl: Duration,
+    pub max_duration: Duration,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
@@ -62,6 +69,16 @@ pub enum ApprovalState {
     Denied,
     Consumed,
     Expired,
+    Revoked,
+    Closed,
+}
+
+/// What the approver allowed.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub enum ApprovalMode {
+    Once,
+    Timed,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -72,8 +89,12 @@ pub enum ApprovalError {
     Denied,
     Expired,
     Consumed,
+    Revoked,
+    Closed,
     RequestMismatch,
     AlreadyDecided,
+    NotActive,
+    InvalidDuration,
     Entropy,
 }
 
@@ -86,8 +107,12 @@ impl ApprovalError {
             Self::Denied => "denied",
             Self::Expired => "expired",
             Self::Consumed => "consumed",
+            Self::Revoked => "revoked",
+            Self::Closed => "closed",
             Self::RequestMismatch => "requestMismatch",
             Self::AlreadyDecided => "alreadyDecided",
+            Self::NotActive => "notActive",
+            Self::InvalidDuration => "invalidDuration",
             Self::Entropy => "entropyUnavailable",
         }
     }
@@ -110,10 +135,18 @@ impl fmt::Display for ApprovalError {
             Self::Consumed => {
                 "this single-use approval was already used; no change was sent to UniFi; call again without approval_token to start over"
             }
+            Self::Revoked => {
+                "a person revoked this approval; no change was sent to UniFi; call again without approval_token to start over"
+            }
+            Self::Closed => {
+                "the client closed this approval; no change was sent to UniFi; call again without approval_token to start over"
+            }
             Self::RequestMismatch => {
                 "this approval belongs to a different tool, different arguments, or a different caller; no change was sent to UniFi; retry with the exact approved arguments or request fresh approval"
             }
             Self::AlreadyDecided => "this request is no longer waiting for a decision",
+            Self::NotActive => "this approval is no longer active",
+            Self::InvalidDuration => "choose a period within the configured maximum",
             Self::Entropy => {
                 "the operating system could not generate an approval token; no change was sent to UniFi"
             }
@@ -227,15 +260,18 @@ pub struct ApprovalView {
     pub request_id: String,
     pub tool: &'static str,
     pub state: ApprovalState,
+    pub mode: Option<ApprovalMode>,
     pub summary: Vec<SummaryLine>,
     pub decided_by: Option<String>,
     pub remaining_seconds: u64,
 }
 
-/// The approver's choice. Approve-once is the only kind of approval.
+/// The approver's choice.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Decision {
     Approve,
+    /// Every confirmed write by the same caller for this long.
+    ApproveFor(Duration),
     Deny,
 }
 
@@ -243,24 +279,34 @@ struct Session {
     request_id: String,
     tool: &'static str,
     fingerprint: [u8; 32],
+    caller: Value,
     summary: Vec<SummaryLine>,
     summary_bytes: usize,
     deadline: Instant,
     state: ApprovalState,
+    mode: Option<ApprovalMode>,
     decided_by: Option<String>,
 }
 
 impl Session {
+    fn live(&self) -> bool {
+        matches!(self.state, ApprovalState::Pending | ApprovalState::Approved)
+    }
+
+    /// Finish now. The request stays visible for the retention window.
+    fn finish(&mut self, state: ApprovalState, now: Instant) {
+        self.state = state;
+        self.deadline = now;
+    }
+
     fn refresh(&mut self, now: Instant) {
-        if now >= self.deadline
-            && matches!(self.state, ApprovalState::Pending | ApprovalState::Approved)
-        {
+        if now >= self.deadline && self.live() {
             self.state = ApprovalState::Expired;
         }
     }
 
     fn view(&self, now: Instant) -> ApprovalView {
-        let remaining = if matches!(self.state, ApprovalState::Pending | ApprovalState::Approved) {
+        let remaining = if self.live() {
             self.deadline.saturating_duration_since(now)
         } else {
             Duration::ZERO
@@ -269,6 +315,7 @@ impl Session {
             request_id: self.request_id.clone(),
             tool: self.tool,
             state: self.state,
+            mode: self.mode,
             summary: self.summary.clone(),
             decided_by: self.decided_by.clone(),
             remaining_seconds: remaining.as_secs() + u64::from(remaining.subsec_nanos() > 0),
@@ -327,24 +374,33 @@ impl ApprovalStore {
     fn request(
         &self,
         tool: &'static str,
-        fingerprint: [u8; 32],
+        binding: &Value,
         summary: ShownSummary,
     ) -> Result<(ApprovalToken, ApprovalView), ApprovalError> {
         let token = ApprovalToken(Zeroizing::new(random_id()?));
         let request_id = random_id()?;
         let (mut sessions, now) = self.lock();
-        let held: usize = sessions.values().map(|session| session.summary_bytes).sum();
-        if sessions.len() >= MAX_SESSIONS || held + summary.bytes > MAX_HELD_SUMMARY_BYTES {
+        let full = |sessions: &HashMap<[u8; 32], Session>| {
+            let held: usize = sessions.values().map(|session| session.summary_bytes).sum();
+            sessions.len() >= MAX_SESSIONS || held + summary.bytes > MAX_HELD_SUMMARY_BYTES
+        };
+        if full(&sessions) {
+            // Finished requests are kept only to explain a refused retry.
+            sessions.retain(|_, session| session.live());
+        }
+        if full(&sessions) {
             return Err(ApprovalError::Capacity);
         }
         let session = Session {
             request_id,
             tool,
-            fingerprint,
+            fingerprint: fingerprint(tool, binding),
+            caller: binding["caller"].clone(),
             summary: summary.lines,
             summary_bytes: summary.bytes,
             deadline: now + self.limits.pending_ttl,
             state: ApprovalState::Pending,
+            mode: None,
             decided_by: None,
         };
         let view = session.view(now);
@@ -352,21 +408,26 @@ impl ApprovalStore {
         Ok((token, view))
     }
 
-    /// Admit one attempt. A matching approved request is used up here, before
-    /// the caller sends the write, so a failed attempt still consumes
-    /// it.
+    /// Admit one attempt. A matching single approval is used up here, before
+    /// the caller sends the write, so a failed attempt still consumes it. An
+    /// approval for a period admits any attempt by the same caller.
     fn admit(
         &self,
         token: &ApprovalToken,
         tool: &'static str,
-        fingerprint: [u8; 32],
+        binding: &Value,
     ) -> Result<ApprovalView, (ApprovalError, Option<ApprovalView>)> {
         let (mut sessions, now) = self.lock();
         let session = sessions
             .get_mut(&token.digest())
             .ok_or((ApprovalError::UnknownSession, None))?;
         session.refresh(now);
-        let matches = session.tool == tool && session.fingerprint == fingerprint;
+        let timed = session.mode == Some(ApprovalMode::Timed);
+        let matches = if timed {
+            session.caller == binding["caller"]
+        } else {
+            session.fingerprint == fingerprint(tool, binding)
+        };
         let refusal = match (&session.state, matches) {
             (ApprovalState::Approved, true) => None,
             (ApprovalState::Approved | ApprovalState::Pending, false) => {
@@ -376,13 +437,60 @@ impl ApprovalStore {
             (ApprovalState::Denied, _) => Some(ApprovalError::Denied),
             (ApprovalState::Consumed, _) => Some(ApprovalError::Consumed),
             (ApprovalState::Expired, _) => Some(ApprovalError::Expired),
+            (ApprovalState::Revoked, _) => Some(ApprovalError::Revoked),
+            (ApprovalState::Closed, _) => Some(ApprovalError::Closed),
         };
         if let Some(error) = refusal {
             return Err((error, Some(session.view(now))));
         }
-        session.state = ApprovalState::Consumed;
-        // Like a denial, a used approval is kept only for the retention window.
-        session.deadline = now;
+        if !timed {
+            session.finish(ApprovalState::Consumed, now);
+        }
+        Ok(session.view(now))
+    }
+
+    /// Whether an approval for a period is still in force.
+    fn active(&self, digest: &[u8; 32]) -> bool {
+        self.lock()
+            .0
+            .get(digest)
+            .is_some_and(|session| session.state == ApprovalState::Approved)
+    }
+
+    /// The caller's own approval, and close it if asked. Looking never extends
+    /// it.
+    fn session(
+        &self,
+        token: &ApprovalToken,
+        caller: &Value,
+        close: bool,
+    ) -> Result<ApprovalView, ApprovalError> {
+        let (mut sessions, now) = self.lock();
+        let session = sessions
+            .get_mut(&token.digest())
+            .filter(|session| session.caller == *caller)
+            .ok_or(ApprovalError::UnknownSession)?;
+        if close && session.live() {
+            session.finish(ApprovalState::Closed, now);
+        }
+        Ok(session.view(now))
+    }
+
+    /// Withdraw an approval that is still active.
+    ///
+    /// # Errors
+    ///
+    /// Refuses an unknown request and one without an active approval.
+    pub fn revoke(&self, request_id: &str) -> Result<ApprovalView, ApprovalError> {
+        let (mut sessions, now) = self.lock();
+        let session = sessions
+            .values_mut()
+            .find(|session| session.request_id == request_id)
+            .ok_or(ApprovalError::UnknownSession)?;
+        if session.state != ApprovalState::Approved {
+            return Err(ApprovalError::NotActive);
+        }
+        session.finish(ApprovalState::Revoked, now);
         Ok(session.view(now))
     }
 
@@ -390,7 +498,8 @@ impl ApprovalStore {
     ///
     /// # Errors
     ///
-    /// Refuses an unknown request and one that is no longer pending.
+    /// Refuses an unknown request, one that is no longer pending, and a period
+    /// outside the configured maximum.
     pub fn decide(
         &self,
         request_id: &str,
@@ -406,17 +515,24 @@ impl ApprovalStore {
         if session.state != ApprovalState::Pending {
             return Err(ApprovalError::AlreadyDecided);
         }
-        session.decided_by = Some(approver.to_owned());
-        match decision {
-            Decision::Approve => {
-                session.state = ApprovalState::Approved;
-                session.deadline = now + self.limits.once_ttl;
+        let (mode, duration) = match decision {
+            Decision::Approve => (ApprovalMode::Once, self.limits.once_ttl),
+            Decision::ApproveFor(duration) => {
+                if duration.is_zero() || duration > self.limits.max_duration {
+                    return Err(ApprovalError::InvalidDuration);
+                }
+                (ApprovalMode::Timed, duration)
             }
             Decision::Deny => {
-                session.state = ApprovalState::Denied;
-                session.deadline = now;
+                session.decided_by = Some(approver.to_owned());
+                session.finish(ApprovalState::Denied, now);
+                return Ok(session.view(now));
             }
-        }
+        };
+        session.decided_by = Some(approver.to_owned());
+        session.state = ApprovalState::Approved;
+        session.mode = Some(mode);
+        session.deadline = now + duration;
         Ok(session.view(now))
     }
 
@@ -503,10 +619,7 @@ impl ApprovalService {
         let Some(summary) = ShownSummary::new(summary) else {
             return approval_not_showable(tool);
         };
-        match self
-            .store
-            .request(tool, fingerprint(tool, binding), summary)
-        {
+        match self.store.request(tool, binding, summary) {
             Ok((token, view)) => {
                 tracing::info!(
                     event = "human_approval",
@@ -527,14 +640,16 @@ impl ApprovalService {
         }
     }
 
-    /// Admit one attempt with the client's token, consuming the approval. Any
-    /// refusal returns the error result to send back instead of running.
+    /// Admit one attempt with the client's token, using up a single approval. An
+    /// approval for a period returns its digest, to check it again before each
+    /// changing request. Any refusal returns the error result to send back
+    /// instead of running.
     fn admit(
         &self,
         tool: &'static str,
         binding: &Value,
         token: &str,
-    ) -> Result<(), Box<CallToolResult>> {
+    ) -> Result<Option<[u8; 32]>, Box<CallToolResult>> {
         let token = match ApprovalToken::parse(token) {
             Ok(token) => token,
             Err(error) => {
@@ -547,7 +662,7 @@ impl ApprovalService {
                 )));
             }
         };
-        match self.store.admit(&token, tool, fingerprint(tool, binding)) {
+        match self.store.admit(&token, tool, binding) {
             Ok(view) => {
                 tracing::info!(
                     event = "human_approval",
@@ -555,9 +670,10 @@ impl ApprovalService {
                     request_id = %view.request_id,
                     tool,
                     approver = view.decided_by.as_deref().unwrap_or_default(),
+                    mode = ?view.mode,
                     "human approval used for one attempt"
                 );
-                Ok(())
+                Ok((view.mode == Some(ApprovalMode::Timed)).then(|| token.digest()))
             }
             Err((error, view)) => {
                 // Only a request that is still pending gets its token echoed,
@@ -591,6 +707,7 @@ impl ApprovalService {
             }
             approval["session"] = json!({
                 "state": view.state,
+                "mode": view.mode,
                 "remainingSeconds": view.remaining_seconds,
             });
         }
@@ -598,7 +715,7 @@ impl ApprovalService {
             approval["approvalToken"] = Value::String(token.expose().to_owned());
         }
         let message = if reason == "required" {
-            "human approval is required and no change was sent to UniFi. Ask a human approver to open approvalUrl, then retry this tool explicitly with the same arguments and approval_token set to approvalToken. Approving never starts the work by itself".to_owned()
+            "human approval is required and no change was sent to UniFi. Ask a human approver to open approvalUrl, then retry this tool explicitly with the same arguments and approval_token set to approvalToken. If the approver chose a period, that token also works for other confirmed calls until the period ends; approval_session shows how long is left. Approving never starts the work by itself".to_owned()
         } else {
             error.to_string()
         };
@@ -633,8 +750,8 @@ fn refusal_result(payload: &Value) -> CallToolResult {
 }
 
 /// Argument fields that hold credentials, besides the controller's own `x_`
-/// fields. The page shows that such a value is present and how long it is; the
-/// approval still binds the exact value.
+/// fields. The page shows that such a value is present and how long it is.
+/// Approve once still covers only the exact value.
 const HIDDEN_FIELDS: &[&str] = &[
     "openvpn_configuration",
     "passphrase",
@@ -654,7 +771,7 @@ pub(crate) fn accept_token(tool: &mut Tool) {
                 "type": "string",
                 "minLength": ENCODED_TOKEN_LEN,
                 "maxLength": ENCODED_TOKEN_LEN,
-                "description": "Single-use token from an approval_required refusal. A confirmed call needs a named person's approval; after it, send this token with the same arguments. Omit it in a preview.",
+                "description": "Token from an approval_required refusal. A confirmed call needs a named person's approval; after it, send this token with the same arguments. If the person approved a period, send it with any confirmed call until the period ends.",
             }),
         );
     }
@@ -662,10 +779,49 @@ pub(crate) fn accept_token(tool: &mut Tool) {
 
 const TOKEN_ARGUMENT: &str = "approval_token";
 
+/// Name of the tool with which a client inspects or closes its own approval.
+pub(crate) const SESSION_TOOL: &str = "approval_session";
+
+#[derive(Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+struct SessionInput {
+    /// status (default) or close.
+    #[serde(default)]
+    action: SessionAction,
+    /// Token from an `approval_required` refusal.
+    approval_token: String,
+}
+
+#[derive(Default, PartialEq, Deserialize, JsonSchema)]
+#[serde(rename_all = "camelCase")]
+enum SessionAction {
+    #[default]
+    Status,
+    Close,
+}
+
+/// The published `approval_session` tool.
+pub(crate) fn session_tool() -> Tool {
+    Tool::new(
+        SESSION_TOOL,
+        "Inspect or close human approval. Keep approval_token private.",
+        Arc::new(crate::tools::schema_object::<SessionInput>()),
+    )
+    .with_title("Approval session")
+    .with_annotations(
+        ToolAnnotations::with_title("Approval session")
+            .read_only(false)
+            .destructive(false)
+            .idempotent(true)
+            .open_world(false),
+    )
+}
+
 /// How a call of a write tool stands before it runs.
 pub(crate) enum Check {
-    /// Run this call, from which the token has been removed.
-    Run(CallToolRequestParams),
+    /// Run this call, from which the token has been removed. The guard says
+    /// whether an approval for a period is still in force.
+    Run(CallToolRequestParams, Option<SubmissionGuard>),
     /// A confirmed call without a token: ask for approval of it.
     Ask(CallToolRequestParams),
     /// Return this refusal instead.
@@ -673,10 +829,42 @@ pub(crate) enum Check {
 }
 
 impl ApprovalService {
-    /// Check one call of a write tool. A confirmed call with a valid approved
-    /// token uses the approval up here, before anything is sent.
-    pub(crate) fn check(
+    /// Answer an `approval_session` call.
+    pub(crate) fn session(
         &self,
+        params: &CallToolRequestParams,
+        caller: Option<&IdentityPrincipal>,
+    ) -> Result<CallToolResult, McpError> {
+        let input: SessionInput = crate::tools::parse(params)?;
+        let close = input.action == SessionAction::Close;
+        let Ok(view) = ApprovalToken::parse(&input.approval_token)
+            .and_then(|token| self.store.session(&token, &caller_value(caller), close))
+        else {
+            return Err(McpError::invalid_params(
+                "the approval token is unknown, has expired, or belongs to another caller",
+                None,
+            ));
+        };
+        if close {
+            tracing::info!(
+                event = "human_approval",
+                kind = "closed",
+                request_id = %view.request_id,
+                state = ?view.state,
+                "human approval closed by the client"
+            );
+        }
+        Ok(CallToolResult::structured(json!({
+            "state": view.state,
+            "mode": view.mode,
+            "remainingSeconds": view.remaining_seconds,
+        })))
+    }
+
+    /// Check one call of a write tool. A confirmed call with a valid token
+    /// uses a single approval up here, before anything is sent.
+    pub(crate) fn check(
+        self: &Arc<Self>,
         spec: &ToolSpec,
         params: &CallToolRequestParams,
         caller: Option<&IdentityPrincipal>,
@@ -686,20 +874,30 @@ impl ApprovalService {
         let token = arguments.remove(TOKEN_ARGUMENT);
         let confirmed = arguments.get("confirm") == Some(&Value::Bool(true));
         Ok(match token {
-            None if confirmed => Check::Ask(call),
-            None => Check::Run(call),
-            Some(_) if !confirmed => {
-                return Err(McpError::invalid_params(
-                    "a preview needs no approval; call it without approval_token",
-                    None,
-                ));
+            _ if !confirmed => Check::Run(call, None),
+            None => {
+                let schema = Value::Object(spec.catalog_tool().input_schema.as_ref().clone());
+                let arguments = Value::Object(arguments.clone());
+                if has_unpublished_list(&arguments, &[&schema], &schema) {
+                    return Err(McpError::invalid_params(
+                        "an argument is a list where the tool's schema has an object; send it as an object",
+                        None,
+                    ));
+                }
+                Check::Ask(call)
             }
             Some(token) => match self.admit(
                 spec.name,
                 &binding(&call, caller),
                 token.as_str().unwrap_or_default(),
             ) {
-                Ok(()) => Check::Run(call),
+                Ok(period) => {
+                    let guard = period.map(|digest| {
+                        let service = Arc::clone(self);
+                        Arc::new(move || service.store.active(&digest)) as SubmissionGuard
+                    });
+                    Check::Run(call, guard)
+                }
                 Err(refusal) => Check::Refuse(refusal),
             },
         })
@@ -734,11 +932,53 @@ impl ApprovalService {
 fn binding(call: &CallToolRequestParams, caller: Option<&IdentityPrincipal>) -> Value {
     json!({
         "call": call.arguments,
-        "caller": caller.map(|caller| json!({
-            "issuer": caller.issuer,
-            "subject": caller.subject,
-        })),
+        "caller": caller_value(caller),
     })
+}
+
+fn caller_value(caller: Option<&IdentityPrincipal>) -> Value {
+    json!(caller.map(|caller| json!({
+        "issuer": caller.issuer,
+        "subject": caller.subject,
+    })))
+}
+
+/// Whether `value` has a list where the published schema has none. The typed
+/// inputs also accept an object as a bare list of its values, and the page
+/// could not tell which of those is a credential.
+fn has_unpublished_list(value: &Value, schemas: &[&Value], root: &Value) -> bool {
+    let mut schemas = schemas.to_vec();
+    let mut next = 0;
+    while let Some(schema) = schemas.get(next).copied() {
+        next += 1;
+        let target = schema["$ref"]
+            .as_str()
+            .and_then(|path| root.pointer(path.trim_start_matches('#')));
+        schemas.extend(target);
+        for keyword in ["anyOf", "oneOf", "allOf"] {
+            schemas.extend(schema[keyword].as_array().into_iter().flatten());
+        }
+    }
+    match value {
+        Value::Array(items) => {
+            let inner: Vec<_> = schemas
+                .iter()
+                .filter_map(|schema| schema.get("items"))
+                .collect();
+            !schemas.iter().any(|schema| schema["type"] == "array")
+                || items
+                    .iter()
+                    .any(|item| has_unpublished_list(item, &inner, root))
+        }
+        Value::Object(fields) => fields.iter().any(|(name, value)| {
+            let inner: Vec<_> = schemas
+                .iter()
+                .filter_map(|schema| schema["properties"].get(name))
+                .collect();
+            has_unpublished_list(value, &inner, root)
+        }),
+        _ => false,
+    }
 }
 
 /// Lines showing one argument. An object, and a list of objects, is shown

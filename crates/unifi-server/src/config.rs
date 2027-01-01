@@ -46,6 +46,8 @@ pub struct ApprovalSettings {
     pub approver_users: Vec<String>,
     pub pending_ttl: Duration,
     pub once_ttl: Duration,
+    /// Longest period an approver can choose.
+    pub max_duration: Duration,
 }
 
 /// Upstream configuration for the one console family this process serves.
@@ -425,6 +427,13 @@ fn approval_settings(
             300,
             1,
             3_600,
+        )?),
+        max_duration: Duration::from_secs(parse_number(
+            environment,
+            "UNIFI_MCP_APPROVAL_MAX_DURATION_SECONDS",
+            86_400,
+            1,
+            31_536_000,
         )?),
     }))
 }
@@ -1045,6 +1054,7 @@ mod tests {
         assert_eq!(approval.trusted_proxy_ips.len(), 2);
         assert_eq!(approval.pending_ttl.as_secs(), 900);
         assert_eq!(approval.once_ttl.as_secs(), 300);
+        assert_eq!(approval.max_duration.as_secs(), 86_400);
         for (variable, value) in [
             (ENABLED, "yes"),
             (URL, ""),

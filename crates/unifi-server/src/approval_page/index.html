@@ -10,14 +10,14 @@
 <body>
   <main>
     <header><p class="eyebrow">UniFi MCP</p><h1>Human approval</h1>
-      <p>Approve or deny one exact UniFi change. Approving does not start the call; the client must retry, and the approval works for one attempt only, even if that attempt fails.</p>
-      <p class="muted">Values are shown in full, except credentials and uploaded files. Anything other than plain printable ASCII appears as a \u{…} code, and a backslash appears twice.</p>
+      <p>Approve one exact UniFi change, or all confirmed writes by the same caller for a set period. Approving does not run the call; the client must retry. Approve once covers one attempt only, even if it fails.</p>
+      <p class="muted">Values are shown in full, except credentials and uploaded files. Non-printable or non-ASCII characters appear as \u{…}, and backslashes are doubled.</p>
       <p id="identity">Loading your approval context…</p>
     </header>
     <p id="notice" role="status" aria-live="polite"></p>
     <div class="section-heading"><h2>Requests</h2><button id="refresh" type="button">Refresh</button></div>
     <section id="requests" aria-label="Approval requests"></section>
-    <footer>Approval never replaces the client's normal authentication or UniFi permissions. Requests are kept in memory and are lost when the server restarts.</footer>
+    <footer>Approval never replaces client authentication or UniFi permissions. Revoking blocks further writes, including from in-flight calls; it cannot undo or stop requests already sent. Requests are stored in memory and lost on server restart.</footer>
   </main>
 </body>
 </html>

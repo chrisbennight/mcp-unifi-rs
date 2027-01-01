@@ -26,6 +26,7 @@ fn settings() -> ApprovalSettings {
         approver_users: vec!["alice".into(), "carol".into()],
         pending_ttl: Duration::from_mins(15),
         once_ttl: Duration::from_mins(5),
+        max_duration: Duration::from_hours(24),
     }
 }
 
@@ -36,6 +37,7 @@ fn service() -> Arc<ApprovalService> {
         ApprovalLimits {
             pending_ttl: settings.pending_ttl,
             once_ttl: settings.once_ttl,
+            max_duration: settings.max_duration,
         },
     ))
 }
@@ -217,6 +219,30 @@ async fn deny_is_recorded_and_blocks_the_retry() {
     assert_eq!(body["state"], "denied");
     let result = confirmed_write(&service, Some(&token)).await.unwrap();
     assert_eq!(payload(&result)["approval"]["reason"], "denied");
+}
+
+#[tokio::test]
+async fn a_period_can_be_approved_and_revoked_on_the_page() {
+    let (service, router) = site();
+    let (id, token) = pending_request(&service).await;
+    let (_, _, body) = send(&router, Call::get("/approval/api")).await;
+    assert_eq!(body["maxDurationSeconds"], 86_400);
+    let csrf = body["csrf"].as_str().unwrap();
+    let decide = |body: Value| Call {
+        body: Some(body),
+        ..Call::decide(&id, csrf, "approve")
+    };
+    let timed = |seconds: u64| decide(json!({"decision": "timed", "durationSeconds": seconds}));
+    let (status, _, _) = send(&router, timed(86_401)).await;
+    assert_eq!(status, StatusCode::CONFLICT);
+    let (status, _, body) = send(&router, timed(1800)).await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    assert_eq!(body["mode"], "timed");
+    assert_eq!(body["remainingSeconds"], 1800);
+    let (status, _, body) = send(&router, decide(json!({"decision": "revoke"}))).await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    let result = confirmed_write(&service, Some(&token)).await.unwrap();
+    assert_eq!(payload(&result)["approval"]["reason"], "revoked");
 }
 
 #[tokio::test]

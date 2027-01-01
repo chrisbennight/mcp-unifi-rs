@@ -37,6 +37,7 @@ fn limits() -> ApprovalLimits {
     ApprovalLimits {
         pending_ttl: Duration::from_mins(15),
         once_ttl: Duration::from_mins(5),
+        max_duration: Duration::from_hours(24),
     }
 }
 
@@ -281,6 +282,122 @@ fn capacity_is_bounded_and_refuses_new_requests() {
     assert_eq!(payload["approval"]["reason"], "capacity");
     assert!(payload["approval"].get("approvalToken").is_none());
     assert_eq!(service.store().views().len(), MAX_SESSIONS);
+}
+
+#[test]
+fn finished_requests_do_not_use_up_capacity() {
+    let clock = TestClock::new();
+    let service = service(&clock);
+    for _ in 0..MAX_SESSIONS {
+        let (_, id) = request(&service);
+        service
+            .store()
+            .decide(&id, "alice", Decision::Deny)
+            .unwrap();
+    }
+    request(&service);
+    assert_eq!(service.store().views().len(), 1);
+}
+
+/// A binding with other arguments than [`binding`] and the given caller.
+fn other_call(caller: &str) -> Value {
+    json!({"call": {"id": "rule-2"}, "caller": caller})
+}
+
+fn timed_approval(service: &ApprovalService, duration: Duration) -> (String, String) {
+    let first = json!({"call": {"id": "rule-1"}, "caller": "alice"});
+    let refusal = payload(&service.request(TOOL, &first, Vec::new()));
+    let token = refusal["approval"]["approvalToken"].as_str().unwrap();
+    let id = service.store().views().last().unwrap().request_id.clone();
+    let view = service
+        .store()
+        .decide(&id, "chris", Decision::ApproveFor(duration))
+        .unwrap();
+    assert_eq!(view.mode, Some(ApprovalMode::Timed));
+    (token.to_owned(), id)
+}
+
+#[test]
+fn a_timed_approval_covers_any_call_by_the_same_caller_until_it_ends() {
+    let clock = TestClock::new();
+    let service = service(&clock);
+    let (token, _) = timed_approval(&service, Duration::from_hours(1));
+    for tool in [TOOL, "other_tool", TOOL] {
+        service.admit(tool, &other_call("alice"), &token).unwrap();
+    }
+    assert_eq!(
+        refusal_reason(service.admit(TOOL, &other_call("bob"), &token).unwrap_err()),
+        "requestMismatch"
+    );
+    // Use does not extend it.
+    clock.advance(Duration::from_secs(3599));
+    service.admit(TOOL, &other_call("alice"), &token).unwrap();
+    clock.advance(Duration::from_secs(1));
+    assert_eq!(
+        refusal_reason(
+            service
+                .admit(TOOL, &other_call("alice"), &token)
+                .unwrap_err()
+        ),
+        "expired"
+    );
+}
+
+#[test]
+fn a_person_can_revoke_and_the_client_can_close_an_approval() {
+    let clock = TestClock::new();
+    let service = service(&clock);
+    let store = service.store();
+    let (token, id) = timed_approval(&service, Duration::from_hours(1));
+    assert_eq!(store.revoke(&id).unwrap().state, ApprovalState::Revoked);
+    assert_eq!(store.revoke(&id).unwrap_err(), ApprovalError::NotActive);
+    assert_eq!(
+        refusal_reason(
+            service
+                .admit(TOOL, &other_call("alice"), &token)
+                .unwrap_err()
+        ),
+        "revoked"
+    );
+
+    clock.advance(Duration::from_mins(30));
+    let (token, _) = timed_approval(&service, Duration::from_hours(1));
+    let parsed = ApprovalToken::parse(&token).unwrap();
+    assert_eq!(
+        store.session(&parsed, &json!("bob"), true).unwrap_err(),
+        ApprovalError::UnknownSession
+    );
+    let closed = store.session(&parsed, &json!("alice"), true).unwrap();
+    assert_eq!(closed.state, ApprovalState::Closed);
+    assert_eq!(
+        refusal_reason(
+            service
+                .admit(TOOL, &other_call("alice"), &token)
+                .unwrap_err()
+        ),
+        "closed"
+    );
+}
+
+#[test]
+fn a_period_must_be_within_the_configured_maximum() {
+    let clock = TestClock::new();
+    let service = service(&clock);
+    let (_, id) = request(&service);
+    for duration in [
+        Duration::ZERO,
+        Duration::from_hours(24) + Duration::from_secs(1),
+    ] {
+        assert_eq!(
+            service
+                .store()
+                .decide(&id, "chris", Decision::ApproveFor(duration))
+                .unwrap_err(),
+            ApprovalError::InvalidDuration
+        );
+    }
+    let longest = Decision::ApproveFor(Duration::from_hours(24));
+    service.store().decide(&id, "chris", longest).unwrap();
 }
 
 #[test]

@@ -43,7 +43,7 @@ use zeroize::Zeroizing;
 
 use crate::{
     IdentityPrincipal, ToolSurface,
-    approval::Check,
+    approval::{self, Check},
     handler::UnifiMcp,
     mutation::{self, FieldOutcome, PlannedChange},
     registry::{ToolBehavior, ToolKind, ToolSpec},
@@ -4880,7 +4880,7 @@ fn action_metadata(behavior: ToolBehavior) -> MetaObject {
     }
 }
 
-fn schema_object<T: JsonSchema>() -> Map<String, Value> {
+pub(crate) fn schema_object<T: JsonSchema>() -> Map<String, Value> {
     let mut schema =
         serde_json::to_value(schema_for!(T)).expect("Rust-derived schema must serialize");
     normalize_portable_schema(&mut schema, None);
@@ -5024,6 +5024,12 @@ impl UnifiMcp {
         params: &CallToolRequestParams,
         principal: Option<&IdentityPrincipal>,
     ) -> Result<CallToolResult, McpError> {
+        if let Some(approval) = self
+            .approval()
+            .filter(|_| params.name == approval::SESSION_TOOL)
+        {
+            return approval.session(params, principal);
+        }
         let spec = crate::registry::tools_for_surface(self.surface())
             .find(|spec| spec.name == params.name.as_ref())
             .ok_or_else(|| {
@@ -5039,7 +5045,10 @@ impl UnifiMcp {
             return self.run(spec, params).await;
         };
         let refusal = match approval.check(spec, params, principal)? {
-            Check::Run(call) => return self.run(spec, &call).await,
+            Check::Run(call, None) => return self.run(spec, &call).await,
+            Check::Run(call, Some(guard)) => {
+                return unifi_api::with_submission_guard(guard, self.run(spec, &call)).await;
+            }
             Check::Refuse(refusal) => *refusal,
             Check::Ask(call) => {
                 // A call its own preview refuses never asks a person.
@@ -13477,7 +13486,7 @@ fn wire_name<'a>(wire_names: &[(&str, &'a str)], field: &str) -> Option<&'a str>
 // Shared machinery
 // ---------------------------------------------------------------------------
 
-fn parse<T: DeserializeOwned>(params: &CallToolRequestParams) -> Result<T, McpError> {
+pub(crate) fn parse<T: DeserializeOwned>(params: &CallToolRequestParams) -> Result<T, McpError> {
     let value = params
         .arguments
         .clone()

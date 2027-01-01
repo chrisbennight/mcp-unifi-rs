@@ -281,6 +281,7 @@ async fn approval_adds_its_page_and_a_token_argument_to_writes_only() {
         approver_users: vec!["alice".into()],
         pending_ttl: Duration::from_mins(15),
         once_ttl: Duration::from_mins(5),
+        max_duration: Duration::from_hours(24),
     });
     for (settings, enabled) in [(settings(&jwks), false), (configured, true)] {
         let router = build_router(&settings, handler(), &cancellation).expect("router");
