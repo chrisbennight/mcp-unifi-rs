@@ -673,6 +673,17 @@ async fn membership_ops_are_symmetric_and_keep_existing_ports_and_simultaneous_e
 }
 
 #[tokio::test]
+async fn missing_source_does_not_mean_any() {
+    let server = MockServer::start().await;
+    mount_site(&server).await;
+    official(&server, &json!({"id":POLICY_ID})).await;
+    let mut request =
+        call(json!({"id":POLICY_ID,"kind":"firewallPolicies","includeSourceSelection":true}));
+    request.name = "network_policy_detail".into();
+    assert!(handler_for(&server).call(&request, None).await.is_err());
+}
+
+#[tokio::test]
 async fn raw_create_checks_native_mode_even_when_official_addresses_match() {
     for mismatch in [
         "none",
@@ -684,11 +695,20 @@ async fn raw_create_checks_native_mode_even_when_official_addresses_match() {
         "protocol",
         "ipsec",
         "destination",
+        "vpn",
+        "logging",
+        "description",
     ] {
         let server = MockServer::start().await;
         mount_site(&server).await;
         native_login(&server).await;
         let (mut record, mut stored) = selection_pair(mismatch == "mode");
+        if mismatch == "logging" {
+            stored["logging"] = json!(false);
+        }
+        if mismatch == "description" {
+            stored["description"] = json!("changed");
+        }
         if mismatch == "protocol" {
             stored["protocol"] = json!("tcp");
         }
@@ -712,6 +732,11 @@ async fn raw_create_checks_native_mode_even_when_official_addresses_match() {
         }
         let mut edit = policy();
         edit.as_object_mut().unwrap().remove("ipsecFilter");
+        if mismatch == "vpn" {
+            let filter = json!({"type":"VPN_SERVER","vpnServerFilter":{"vpnServerIds":[POLICY_ID],"matchOpposite":false}});
+            edit["destination"]["trafficFilter"] = filter.clone();
+            record["destination"]["trafficFilter"] = filter;
+        }
         if mismatch == "destination" {
             let filter = json!({"type":"IP_ADDRESS","ipAddressFilter":{"type":"IP_ADDRESSES","matchOpposite":false,
                 "items":[{"type":"IP_ADDRESS","value":"192.0.2.1"}]}});

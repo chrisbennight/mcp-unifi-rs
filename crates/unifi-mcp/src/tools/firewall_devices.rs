@@ -228,6 +228,9 @@ impl UnifiMcp {
     }
 
     pub(super) async fn source_selection(&self, record: &Value) -> Result<Value, McpError> {
+        if !record["source"].is_object() {
+            return Err(unknown());
+        }
         let filter = &record["source"]["trafficFilter"];
         if filter["type"] != "MAC_ADDRESS" {
             let mode = if filter.is_null() {

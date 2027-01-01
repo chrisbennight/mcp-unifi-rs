@@ -76,7 +76,8 @@ fn destination_matches(filter: &Value, actual: &Value) -> bool {
         filter["type"].as_str(),
         Some("SITE_TO_SITE_VPN_TUNNEL" | "VPN_SERVER")
     ) {
-        return true;
+        // The VPN ids are public-only, but ANY is explicitly unrestricted.
+        return actual["matching_target"] != "ANY";
     }
     let mut expected = json!({});
     destination(&mut expected, filter).is_ok()
@@ -99,6 +100,9 @@ fn destination_matches(filter: &Value, actual: &Value) -> bool {
 pub fn controls_match(requested: &Value, native: &Value) -> bool {
     let mut expected = json!({});
     if protocol(&mut expected, &requested["ipProtocolScope"], true).is_err()
+        || (requested["loggingEnabled"] == true) != (native["logging"] == true)
+        || requested["description"].as_str().unwrap_or_default()
+            != native["description"].as_str().unwrap_or_default()
         || expected["ip_version"] != native["ip_version"]
         || expected["protocol"] != native["protocol"]
         || (expected["match_opposite_protocol"] == true)
