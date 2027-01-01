@@ -398,6 +398,9 @@ pub struct ToolSpec {
     pub risk: &'static str,
     pub(crate) behavior: ToolBehavior,
     pub(crate) description: &'static str,
+    /// What a write does, in words for the approval page. `{}` stands for the
+    /// call's own `operation` or `action`. Empty for a read.
+    pub(crate) approval_action: &'static str,
     pub(crate) kind: ToolKind,
 }
 
@@ -413,6 +416,7 @@ const fn sensitive_read_spec(
         risk: "low",
         behavior: ToolBehavior::read().result_sensitive(),
         description,
+        approval_action: "",
         kind,
     }
 }
@@ -429,6 +433,7 @@ const fn credential_read_spec(
         risk: "high",
         behavior: ToolBehavior::read().result_sensitive(),
         description,
+        approval_action: "",
         kind,
     }
 }
@@ -438,6 +443,7 @@ const fn credential_read_spec(
 const fn write_spec(
     kind: ToolKind,
     name: &'static str,
+    approval_action: &'static str,
     description: &'static str,
     behavior: ToolBehavior,
 ) -> ToolSpec {
@@ -446,6 +452,7 @@ const fn write_spec(
         risk: "high",
         behavior,
         description,
+        approval_action,
         kind,
     }
 }
@@ -456,6 +463,7 @@ const fn read_spec(kind: ToolKind, name: &'static str, description: &'static str
         risk: "low",
         behavior: ToolBehavior::read(),
         description,
+        approval_action: "",
         kind,
     }
 }
@@ -559,6 +567,7 @@ pub const TOOL_REGISTRY: &[ToolSpec] = &[
     write_spec(
         ToolKind::ProtectDevicesAction,
         "protect_devices_action",
+        "Run action on Protect device",
         "Preview or invoke a documented siren, relay, speaker, or alarm-hub action by exact device id; return the accepted status and any controller body.",
         ToolBehavior::write(false)
             .input_sensitive()
@@ -567,6 +576,7 @@ pub const TOOL_REGISTRY: &[ToolSpec] = &[
     write_spec(
         ToolKind::ProtectDevicesSettingsUpdate,
         "protect_devices_settings_update",
+        "Change Protect device settings",
         "Preview or patch documented settings for one non-camera Protect device by exact family and id, including sensors and chimes. Returns the accepted controller body and complete readback.",
         ToolBehavior::write(true)
             .input_sensitive()
@@ -580,6 +590,7 @@ pub const TOOL_REGISTRY: &[ToolSpec] = &[
     write_spec(
         ToolKind::ProtectArmProfilesConfigure,
         "protect_arm_profiles_configure",
+        "{} Protect arm profile",
         "Preview or create, update, delete, or select a documented Protect arm profile. Returns the controller's accepted status and complete bounded response body.",
         ToolBehavior::write(false)
             .input_sensitive()
@@ -588,6 +599,7 @@ pub const TOOL_REGISTRY: &[ToolSpec] = &[
     write_spec(
         ToolKind::ProtectAlarmsAction,
         "protect_alarms_action",
+        "Run Protect alarm action",
         "Preview or enable or disable the arm alarm, or trigger an alarm-manager webhook by its exact trigger id. Returns the controller's accepted status and complete bounded response body.",
         ToolBehavior::write(false)
             .input_sensitive()
@@ -606,6 +618,7 @@ pub const TOOL_REGISTRY: &[ToolSpec] = &[
     write_spec(
         ToolKind::CamerasPosTransaction,
         "cameras_pos_transaction",
+        "Send point-of-sale transaction to camera",
         "Preview or submit one documented Protect point-of-sale transaction for a camera id. Returns the complete accepted event result, including created and eventId when reported.",
         ToolBehavior::write(false)
             .input_sensitive()
@@ -624,6 +637,7 @@ pub const TOOL_REGISTRY: &[ToolSpec] = &[
     write_spec(
         ToolKind::ProtectViewersSettingsUpdate,
         "protect_viewers_settings_update",
+        "Change Protect viewer settings",
         "Preview or patch a Protect viewer's name and assigned live view by exact id, then read back the complete record.",
         ToolBehavior::write(true)
             .input_sensitive()
@@ -642,6 +656,7 @@ pub const TOOL_REGISTRY: &[ToolSpec] = &[
     write_spec(
         ToolKind::ProtectLiveviewsConfigure,
         "protect_liveviews_configure",
+        "{} Protect live view",
         "Preview or create a Protect live view, or patch an existing one by exact id. Changes name, scope, owner, layout, and camera slots; returns the full accepted result and read-back.",
         ToolBehavior::write(false)
             .input_sensitive()
@@ -655,6 +670,7 @@ pub const TOOL_REGISTRY: &[ToolSpec] = &[
     write_spec(
         ToolKind::CamerasSettingsUpdate,
         "cameras_settings_update",
+        "Change camera settings",
         "Preview or patch one Protect camera's documented settings, including typed doorbell LCD messages, by id or exact name. Returns complete accepted and read-back records.",
         ToolBehavior::write(true).result_sensitive(),
     ),
@@ -666,12 +682,14 @@ pub const TOOL_REGISTRY: &[ToolSpec] = &[
     write_spec(
         ToolKind::CamerasPtzControl,
         "cameras_ptz_control",
+        "Move camera",
         "Preview or run a Protect PTZ action for one camera: go to a preset (including home), start a patrol slot, or stop the patrol. Confirmed patrol actions read the active slot back; preset movement reports acceptance because the API exposes no position readback.",
         ToolBehavior::write(false).result_sensitive(),
     ),
     write_spec(
         ToolKind::CamerasMicrophoneDisable,
         "cameras_microphone_disable",
+        "Turn off camera microphone permanently",
         "Preview or permanently disable one Protect camera microphone by id or exact name. A confirmed call returns the full accepted controller body and complete camera readback. The microphone can be restored only by resetting the camera.",
         ToolBehavior::write(true).result_sensitive(),
     ),
@@ -683,6 +701,7 @@ pub const TOOL_REGISTRY: &[ToolSpec] = &[
     write_spec(
         ToolKind::ProtectAssetsUpload,
         "protect_assets_upload",
+        "Upload file to Protect",
         "Preview or upload one bounded image or audio asset to Protect's fixed animations route. Returns the complete accepted record and readback when available.",
         ToolBehavior::write(false)
             .input_sensitive()
@@ -696,12 +715,14 @@ pub const TOOL_REGISTRY: &[ToolSpec] = &[
     write_spec(
         ToolKind::CamerasStreamsUpdate,
         "cameras_streams_update",
+        "{} camera streams",
         "Preview or create/remove selected RTSPS stream qualities for one Protect camera. A confirmed create returns the stream URLs; readback reports whether the requested qualities persisted.",
         ToolBehavior::write(false).result_sensitive(),
     ),
     write_spec(
         ToolKind::CamerasTalkbackStart,
         "cameras_talkback_start",
+        "Start talking through camera speaker",
         "Preview or create one Protect camera talkback session. A confirmed call returns the RTP handle and audio configuration for the caller to use.",
         ToolBehavior::write(false).result_sensitive(),
     ),
@@ -787,6 +808,7 @@ pub const TOOL_REGISTRY: &[ToolSpec] = &[
     write_spec(
         ToolKind::NetworksConfigure,
         "networks_configure",
+        "{} network",
         "Preview or create, replace, or delete a gateway, switch, or unmanaged network. Typed configuration includes DHCP, IPv6, outbound NAT, isolation, and zone membership. Deletion supports the controller's force option. Returns the full accepted status and body with bounded readback.",
         ToolBehavior::write(false)
             .input_sensitive()
@@ -830,6 +852,7 @@ pub const TOOL_REGISTRY: &[ToolSpec] = &[
     write_spec(
         ToolKind::AclRulesConfigure,
         "acl_rules_configure",
+        "{} ACL rule",
         "Preview or create, replace, or delete a typed IPv4 or MAC access control rule. Returns the accepted controller record or status and body, with bounded readback.",
         ToolBehavior::write(false)
             .input_sensitive()
@@ -843,6 +866,7 @@ pub const TOOL_REGISTRY: &[ToolSpec] = &[
     write_spec(
         ToolKind::AclRulesOrderingConfigure,
         "acl_rules_ordering_configure",
+        "Reorder all ACL rules",
         "Preview or replace the selected site's complete ACL rule priority ordering. Returns the accepted controller record and bounded readback.",
         ToolBehavior::write(true)
             .input_sensitive()
@@ -856,6 +880,7 @@ pub const TOOL_REGISTRY: &[ToolSpec] = &[
     write_spec(
         ToolKind::FirewallPoliciesOrderingConfigure,
         "firewall_policies_ordering_configure",
+        "Reorder all custom firewall policies",
         "Preview or replace user-defined firewall policy ordering before and after system-defined policies. Returns the complete accepted record and bounded readback.",
         ToolBehavior::write(true)
             .input_sensitive()
@@ -864,6 +889,7 @@ pub const TOOL_REGISTRY: &[ToolSpec] = &[
     write_spec(
         ToolKind::FirewallZonesConfigure,
         "firewall_zones_configure",
+        "{} firewall zone",
         "Preview or create, replace, or delete a custom firewall zone with its name and network membership. Returns complete accepted controller data and bounded readback. Read zones through network_policy_list and network_policy_detail with kind firewallZones.",
         ToolBehavior::write(false)
             .input_sensitive()
@@ -872,6 +898,7 @@ pub const TOOL_REGISTRY: &[ToolSpec] = &[
     write_spec(
         ToolKind::FirewallPoliciesConfigure,
         "firewall_policies_configure",
+        "{} firewall policy",
         "Preview or create, edit, replace, or delete a zone-based firewall policy. Use edit for partial settings and explicit source.mode devices, macs or any. Switching between devices and macs retains all members unless members is supplied. Use trafficFilter for other selectors and portFilter for port-only edits. Use policy for full replacement. Read current selection via network_policy_detail with includeSourceSelection.",
         ToolBehavior::write(false)
             .input_sensitive()
@@ -880,6 +907,7 @@ pub const TOOL_REGISTRY: &[ToolSpec] = &[
     write_spec(
         ToolKind::DnsPoliciesConfigure,
         "dns_policies_configure",
+        "{} DNS policy",
         "Preview or create, replace, or delete a DNS policy. Supports every documented A, AAAA, CNAME, MX, SRV, TXT, and forwarding variant. Returns the accepted controller record or status and body, with bounded readback.",
         ToolBehavior::write(false)
             .input_sensitive()
@@ -888,6 +916,7 @@ pub const TOOL_REGISTRY: &[ToolSpec] = &[
     write_spec(
         ToolKind::TrafficListsConfigure,
         "traffic_matching_lists_configure",
+        "{} traffic matching list",
         "Preview or create, replace, or delete an IPv4 address, IPv6 address, or port matching list with its documented item variants. Returns the accepted controller record or status and body, with bounded readback.",
         ToolBehavior::write(false)
             .input_sensitive()
@@ -896,6 +925,7 @@ pub const TOOL_REGISTRY: &[ToolSpec] = &[
     write_spec(
         ToolKind::WifiBroadcastsConfigure,
         "wifi_broadcasts_configure",
+        "{} Wi-Fi broadcast",
         "Preview or create, replace, or delete a typed official Wi-Fi broadcast. Supports standard and IoT configurations, personal and enterprise security, RADIUS, multiple keys, network and device assignment, multicast controls, and blackout schedules. Deletion exposes force. Returns complete accepted status and body with bounded readback.",
         ToolBehavior::write(false)
             .input_sensitive()
@@ -929,6 +959,7 @@ pub const TOOL_REGISTRY: &[ToolSpec] = &[
     write_spec(
         ToolKind::WlansConfigure,
         "wlans_configure",
+        "{} wireless network",
         "Preview or create, update, or delete a legacy WLAN with typed controller settings. Supports security and WPA3, per-device and private keys, RADIUS, radio behavior, MAC filtering, schedules, and group references. Confirmation submits once and retains full acceptance and bounded observation. The controller decides valid combinations and mutability.",
         ToolBehavior::write(false)
             .input_sensitive()
@@ -937,6 +968,7 @@ pub const TOOL_REGISTRY: &[ToolSpec] = &[
     write_spec(
         ToolKind::WlansUpdate,
         "wlans_update",
+        "Change wireless network",
         "Change one wireless network by id: rename, enable or disable, hide, \
          set the security mode, RADIUS profile id, or passphrase. Previews the change \
          and its consequences unless confirm is true; a confirmed change is \
@@ -951,6 +983,7 @@ pub const TOOL_REGISTRY: &[ToolSpec] = &[
     write_spec(
         ToolKind::VpnConfigure,
         "vpn_configure",
+        "{} VPN",
         "Preview or create, update, or delete one VPN record (site-to-site \
          tunnel, remote-user VPN server, or VPN client of any type) in \
          rest/networkconf, with typed IPsec, OpenVPN, WireGuard, L2TP, PPTP, \
@@ -974,6 +1007,7 @@ pub const TOOL_REGISTRY: &[ToolSpec] = &[
     write_spec(
         ToolKind::ClientsControl,
         "clients_control",
+        "{} client device",
         "Block, unblock, or disconnect one client by MAC address. Previews \
          the action and its consequences unless confirm is true; a confirmed \
          action returns the accepted controller response and reports whether \
@@ -985,6 +1019,7 @@ pub const TOOL_REGISTRY: &[ToolSpec] = &[
     write_spec(
         ToolKind::DevicesControl,
         "devices_control",
+        "{} device",
         "Restart one adopted device, flash or stop its locate LED, or \
          power-cycle one of its switch ports. Previews the action and its \
          consequences unless confirm is true; a confirmed action returns the \
@@ -995,6 +1030,7 @@ pub const TOOL_REGISTRY: &[ToolSpec] = &[
     write_spec(
         ToolKind::DevicesAdopt,
         "devices_adopt",
+        "Adopt device",
         "Preview or adopt a pending device by its MAC address, with the documented ignoreDeviceLimit choice. Return the complete accepted controller record and observable readback.",
         ToolBehavior::write(false)
             .input_sensitive()
@@ -1003,6 +1039,7 @@ pub const TOOL_REGISTRY: &[ToolSpec] = &[
     write_spec(
         ToolKind::DevicesRemove,
         "devices_remove",
+        "Remove device (resets to factory settings if online)",
         "Preview or remove an adopted device by id. An online device is factory-reset. Return the accepted HTTP status and complete controller body, then report observed absence or readback failure.",
         ToolBehavior::write(false).result_sensitive(),
     ),
@@ -1014,12 +1051,14 @@ pub const TOOL_REGISTRY: &[ToolSpec] = &[
     write_spec(
         ToolKind::GuestsAuthorize,
         "guests_authorize",
+        "Allow guest access",
         "Preview or authorize one guest by MAC address, with optional time, data, and rate limits. Reauthorization replaces the active grant and resets traffic counters. Confirmed calls return the action grant and check current guest access.",
         ToolBehavior::write(false).result_sensitive(),
     ),
     write_spec(
         ToolKind::GuestsUnauthorize,
         "guests_unauthorize",
+        "Remove guest access",
         "Preview or revoke one connected guest's access by MAC address. A confirmed action disconnects the client, returns the revoked grant, and checks the reported access state when still readable.",
         ToolBehavior::write(false).result_sensitive(),
     ),
@@ -1036,6 +1075,7 @@ pub const TOOL_REGISTRY: &[ToolSpec] = &[
     write_spec(
         ToolKind::PortForwardsConfigure,
         "port_forwards_configure",
+        "{} port forward",
         "Preview or create, update, or delete a legacy port forward. Accepts typed controller fields including interface, destination address, logging, and record attributes. Confirmation submits once and returns the complete acceptance envelope plus bounded observation. The controller decides valid configuration and mutability.",
         ToolBehavior::write(false)
             .input_sensitive()
@@ -1044,6 +1084,7 @@ pub const TOOL_REGISTRY: &[ToolSpec] = &[
     write_spec(
         ToolKind::PortForwardsUpdate,
         "port_forwards_update",
+        "Change port forward",
         "Update one port forward by id, as firewall_read \
          reports it. Previews the change and its consequences unless confirm \
          is true; a confirmed change is read back and each field reported as \
@@ -1056,6 +1097,7 @@ pub const TOOL_REGISTRY: &[ToolSpec] = &[
     write_spec(
         ToolKind::FirewallPoliciesUpdate,
         "firewall_policies_update",
+        "Change firewall policy",
         "Change enabled and/or loggingEnabled, or add or remove one selected source device by MAC on a zone-based firewall policy. \
          Previews unless confirm is true and checks persistence by reading back. \
          Logging-only changes use PATCH. Other changes resend the whole policy and can overwrite a concurrent edit. Use \
@@ -1067,6 +1109,7 @@ pub const TOOL_REGISTRY: &[ToolSpec] = &[
     write_spec(
         ToolKind::FirewallPoliciesDelete,
         "firewall_policies_delete",
+        "Delete firewall policy",
         "Preview or delete one zone-based firewall policy by id. A confirmed deletion is sent once and checks whether the policy is absent afterward.",
         ToolBehavior::write(true).result_sensitive(),
     ),
@@ -1083,12 +1126,14 @@ pub const TOOL_REGISTRY: &[ToolSpec] = &[
     write_spec(
         ToolKind::VouchersRevoke,
         "vouchers_revoke",
+        "Revoke hotspot voucher",
         "Preview or revoke one hotspot voucher by id. A confirmed revocation reads back the id and reports whether it disappeared from the controller.",
         ToolBehavior::write(true).result_sensitive(),
     ),
     write_spec(
         ToolKind::VouchersRevokeMatching,
         "vouchers_revoke_matching",
+        "Revoke all matching hotspot vouchers",
         "Preview a bounded page or revoke all hotspot vouchers matching the documented controller filter. Confirmation applies to every filter match, independent of preview pagination. Returns complete accepted status/body and bounded observation of remaining matches. Repeated filters can include newly created vouchers.",
         ToolBehavior::write(false)
             .input_sensitive()
@@ -1097,6 +1142,7 @@ pub const TOOL_REGISTRY: &[ToolSpec] = &[
     write_spec(
         ToolKind::VouchersCreate,
         "vouchers_create",
+        "Create hotspot vouchers",
         "Mint hotspot vouchers for the guest network. Previews the batch and \
          its consequences unless confirm is true. A confirmed call returns the \
          created codes and reads each identified voucher back to verify its code. \

@@ -30,23 +30,28 @@ async function decide(id, decision, controls) {
     const response = await fetch(`/approval/api/requests/${encodeURIComponent(id)}`, {
       method: 'POST', credentials: 'same-origin', headers: { 'content-type': 'application/json', 'x-csrf-token': context.csrf }, body: JSON.stringify(decision),
     });
-    if (!response.ok) { message('Could not record decision. Refresh to check the current state and your sign-in.', true); return; }
-    message(decision.decision === 'deny' ? 'Request denied.' : decision.decision === 'revoke' ? 'Approval revoked. New writes are blocked.' : 'Approval recorded. Return to the client and retry. No changes were made by this decision.');
+    if (!response.ok) { message('Could not save your decision. Refresh to check the current status and your sign-in.', true); return; }
+    message(decision.decision === 'deny' ? 'Request denied.' : decision.decision === 'revoke' ? 'Approval revoked. New writes are blocked.' : 'Approval saved. Return to the client and retry. This decision made no changes.');
     await load();
-  } catch { message('Could not reach the approval service. Refresh to check the current state.', true); }
+  } catch { message('Could not reach the approval service. Refresh to check the current status.', true); }
   finally { busy = false; controls.querySelectorAll('button').forEach(item => { item.disabled = false; }); }
 }
 function render(request) {
   const card = node('article', undefined, 'request');
-  card.append(node('span', request.state, 'badge'), node('h3', request.tool), node('p', `Request ${request.requestId}`, 'muted'));
+  const { label: action, value: target } = request.heading;
+  const heading = node('h3', target ? `${action}: ` : action);
+  if (target) heading.append(node('span', target, 'target'));
+  card.append(node('span', request.state, 'badge'), heading);
   const details = node('dl');
+  detail(details, 'Tool', request.tool);
   for (const line of request.summary) detail(details, line.label, line.value);
   if (request.state === 'pending' || request.state === 'approved') detail(details, 'Time remaining', duration(request.remainingSeconds));
-  if (request.mode) detail(details, 'Permission', request.mode === 'timed' ? 'Every confirmed write by this caller on this server' : 'This exact call, one attempt');
+  if (request.mode) detail(details, 'Permission', request.mode === 'timed' ? 'Every confirmed write from this caller on this server' : 'This exact call, one attempt');
   if (request.decidedBy) detail(details, 'Decided by', request.decidedBy);
+  detail(details, 'Request ID', request.requestId);
   card.append(details);
   if (request.state === 'pending') {
-    card.append(node('p', 'Approve once allows this exact tool and arguments from this caller for one attempt. Approve for duration allows all confirmed writes by this caller on this server, with any tool and arguments, until it expires or you revoke it.', 'muted'));
+    card.append(node('p', 'Approve once allows this exact tool and arguments from this caller for one attempt. Approve for duration allows all confirmed writes from this caller on this server, with any tool and arguments, until it expires or you revoke it.', 'muted'));
     const controls = node('div', undefined, 'approval-controls');
     const presets = node('div', undefined, 'presets');
     const amount = node('input'); amount.type = 'number'; amount.min = '0.01'; amount.step = 'any'; amount.setAttribute('aria-label', 'Custom duration');
@@ -61,7 +66,7 @@ function render(request) {
     const actions = node('div', undefined, 'actions');
     actions.append(button('Approve once', () => decide(request.requestId, { decision: 'approve' }, controls), 'primary'));
     actions.append(button('Approve for duration', () => {
-      const seconds = Number(amount.value) * Number(unit.value);
+      const seconds = Math.round(Number(amount.value) * Number(unit.value));
       if (!Number.isSafeInteger(seconds) || seconds < 1 || seconds > context.maxDurationSeconds) { message(`Choose a duration between 1 second and ${duration(context.maxDurationSeconds)}.`, true); return; }
       decide(request.requestId, { decision: 'timed', durationSeconds: seconds }, controls);
     }, 'primary'));
@@ -86,7 +91,7 @@ async function load(automatic = false) {
   document.querySelector('#identity').textContent = `Signed in as ${context.approver}`;
   requests.replaceChildren(...(context.requests.length ? context.requests.map(render) : [node('p', 'No requests.', 'muted')]));
 }
-function refresh(automatic = false) { return load(automatic).catch(() => message('Unable to load approvals. Check your sign-in and refresh.', true)); }
+function refresh(automatic = false) { return load(automatic).catch(() => message('Could not load approvals. Check your sign-in and refresh.', true)); }
 document.querySelector('#refresh').addEventListener('click', () => refresh());
 refresh();
 setInterval(() => { if (!inUse()) refresh(true); }, 10000);

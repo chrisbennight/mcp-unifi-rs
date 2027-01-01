@@ -3,6 +3,7 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use serde_json::json;
 
 use super::*;
+use crate::registry::TOOL_REGISTRY;
 
 const TOOL: &str = "test_gated_tool";
 
@@ -59,7 +60,12 @@ fn payload(result: &CallToolResult) -> Value {
 }
 
 fn request(service: &ApprovalService) -> (String, String) {
-    let result = service.request(TOOL, &binding(), vec![SummaryLine::new("id", "rule-1")]);
+    let result = service.request(
+        TOOL,
+        &binding(),
+        &SummaryLine::new("Delete rule", "rule-1"),
+        vec![SummaryLine::new("id", "rule-1")],
+    );
     let payload = payload(&result);
     assert_eq!(payload["error"]["code"], "approval_required");
     assert_eq!(payload["error"]["category"], "approvalRequired");
@@ -273,7 +279,7 @@ fn used_approvals_are_kept_only_for_the_retention_window() {
 /// Ask for approval of a call shown with `size` bytes of text.
 fn sized(service: &ApprovalService, size: usize) -> Value {
     let lines = vec![SummaryLine::new("x", "a".repeat(size))];
-    payload(&service.request(TOOL, &binding(), lines))
+    payload(&service.request(TOOL, &binding(), &SummaryLine::new("", ""), lines))
 }
 
 #[test]
@@ -312,7 +318,7 @@ fn other_call(caller: &str) -> Value {
 
 fn timed_approval(service: &ApprovalService, duration: Duration) -> (String, String) {
     let first = json!({"call": {"id": "rule-1"}, "caller": "alice"});
-    let refusal = payload(&service.request(TOOL, &first, Vec::new()));
+    let refusal = payload(&service.request(TOOL, &first, &SummaryLine::new("", ""), Vec::new()));
     let token = refusal["approval"]["approvalToken"].as_str().unwrap();
     let id = service.store().views().last().unwrap().request_id.clone();
     let view = service
@@ -461,6 +467,96 @@ fn unusual_characters_are_shown_as_escapes_that_text_cannot_imitate() {
         assert_eq!(escape(text), shown, "{text:?}");
     }
     assert_ne!(escape("a\u{200b}b"), escape(r"a\u{200b}b"));
+}
+
+#[test]
+fn the_heading_says_what_is_done_and_to_what() {
+    for (tool, arguments, action, target) in [
+        (
+            "guests_unauthorize",
+            json!({"client": "02:00:00:00:00:01", "confirm": true}),
+            "Remove guest access",
+            "client device 02:00:00:00:00:01",
+        ),
+        (
+            "clients_control",
+            json!({"action": "block", "client": "02:00:00:00:00:01", "confirm": true}),
+            "Block client device",
+            "02:00:00:00:00:01",
+        ),
+        (
+            "clients_control",
+            json!({"action": {"unblock": null}, "client": "02:00:00:00:00:01"}),
+            "Unblock client device",
+            "02:00:00:00:00:01",
+        ),
+        (
+            "devices_control",
+            json!({"action": "portCycle", "device": "Rack \"A\"", "port": 5}),
+            "Port cycle device",
+            r#""Rack \"A\"", port 5"#,
+        ),
+        (
+            "firewall_policies_configure",
+            json!({
+                "id": "7c1e",
+                "operation": "update",
+                "policy": {
+                    "action": {"type": "BLOCK"},
+                    "enabled": true,
+                    "name": "Guest to LAN",
+                    "source": {"zoneId": "guest"},
+                },
+            }),
+            "Update firewall policy",
+            r#"id 7c1e, policy name "Guest to LAN""#,
+        ),
+        (
+            "protect_alarms_action",
+            json!({"action": "webhook", "triggerId": "front-gate"}),
+            "Run Protect alarm action",
+            "webhook, trigger id front-gate",
+        ),
+        (
+            "protect_devices_action",
+            json!({"action": {"kind": "relayActivate", "outputId": "2"}, "deviceId": "relay-1"}),
+            "Run action on Protect device",
+            "action kind relayActivate, action output id 2, device id relay-1",
+        ),
+        (
+            "port_forwards_configure",
+            json!({
+                "configuration": {"dst_port": "443", "fwd": "192.0.2.10"},
+                "operation": "create",
+            }),
+            "Create port forward",
+            "configuration dst port 443, configuration fwd 192.0.2.10",
+        ),
+        (
+            "port_forwards_update",
+            json!({"changes": {"enabled": false, "name": "Web"}, "portForward": "65ab"}),
+            "Change port forward",
+            "65ab, changes name Web",
+        ),
+        (
+            "guests_authorize",
+            json!({"client": "02:00:00:00:00:01", "timeLimitMinutes": 60}),
+            "Allow guest access",
+            "client device 02:00:00:00:00:01",
+        ),
+        (
+            "acl_rules_ordering_configure",
+            json!({"orderedAclRuleIds": ["a", "b"]}),
+            "Reorder all ACL rules",
+            "",
+        ),
+    ] {
+        let spec = TOOL_REGISTRY.iter().find(|spec| spec.name == tool).unwrap();
+        assert_eq!(
+            heading(spec.approval_action, arguments.as_object().unwrap()),
+            SummaryLine::new(action, target),
+        );
+    }
 }
 
 #[test]

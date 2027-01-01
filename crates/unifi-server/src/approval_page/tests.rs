@@ -191,6 +191,10 @@ async fn approver_sees_requests_and_approval_admits_the_retry() {
     assert_eq!(body["approver"], "alice");
     assert_eq!(body["requests"][0]["requestId"], id);
     assert_eq!(body["requests"][0]["tool"], "protect_alarms_action");
+    assert_eq!(
+        body["requests"][0]["heading"]["label"],
+        "Run Protect alarm action"
+    );
     assert_eq!(body["requests"][0]["summary"][0]["value"], "cameras");
     assert!(!body.to_string().contains(&token));
 
