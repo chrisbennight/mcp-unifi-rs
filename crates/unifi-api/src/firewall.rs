@@ -56,7 +56,44 @@ fn ports(endpoint: &mut Value, next: &Value) -> Result<(), &'static str> {
     Ok(())
 }
 
-/// Check directly comparable traffic restrictions on a raw MAC readback.
+fn same_values(left: &Value, right: &Value) -> bool {
+    if left == right {
+        return true;
+    }
+    let (Some(left), Some(right)) = (left.as_array(), right.as_array()) else {
+        return false;
+    };
+    let sorted = |items: &[Value]| {
+        let mut values: Vec<_> = items.iter().map(Value::to_string).collect();
+        values.sort_unstable();
+        values
+    };
+    sorted(left) == sorted(right)
+}
+
+fn destination_matches(filter: &Value, actual: &Value) -> bool {
+    if matches!(
+        filter["type"].as_str(),
+        Some("SITE_TO_SITE_VPN_TUNNEL" | "VPN_SERVER")
+    ) {
+        return true;
+    }
+    let mut expected = json!({});
+    destination(&mut expected, filter).is_ok()
+        && expected.as_object().is_some_and(|fields| {
+            fields.iter().all(|(key, value)| match key.as_str() {
+                "ip_group_id" => actual[key].as_str().is_some_and(|id| !id.is_empty()),
+                "network_ids" => {
+                    actual[key].as_array().map(Vec::len) == value.as_array().map(Vec::len)
+                }
+                "matching_target_type" if value == "ANY" && actual[key].is_null() => true,
+                _ if value == false && actual[key].is_null() => true,
+                _ => same_values(value, &actual[key]),
+            })
+        })
+}
+
+/// Check directly comparable traffic restrictions across both API views.
 /// Integration verifies reference identities and Integration-only settings.
 #[must_use]
 pub fn controls_match(requested: &Value, native: &Value) -> bool {
@@ -80,7 +117,8 @@ pub fn controls_match(requested: &Value, native: &Value) -> bool {
         if native["connection_state_type"].as_str().unwrap_or("ALL") != "ALL" {
             return false;
         }
-    } else if states != &native["connection_states"] || native["connection_state_type"] != "CUSTOM"
+    } else if !same_values(states, &native["connection_states"])
+        || native["connection_state_type"] != "CUSTOM"
     {
         return false;
     }
@@ -88,8 +126,14 @@ pub fn controls_match(requested: &Value, native: &Value) -> bool {
     if times.as_object().is_none_or(|settings| {
         settings
             .iter()
-            .any(|(key, value)| native["schedule"][key] != *value)
+            .any(|(key, value)| !same_values(value, &native["schedule"][key]))
     }) {
+        return false;
+    }
+    if !destination_matches(
+        &requested["destination"]["trafficFilter"],
+        &native["destination"],
+    ) {
         return false;
     }
     ["source", "destination"].into_iter().all(|side| {

@@ -407,6 +407,12 @@ impl UnifiMcp {
             let stored = self
                 .native_policy(before.as_object().expect("checked record"))
                 .await?;
+            if !enforcement_matches(&before, &stored) || !firewall::controls_match(&before, &stored)
+            {
+                return Err(invalid(
+                    "policy controls disagree across APIs, refresh before changing source",
+                ));
+            }
             before["sourceSelection"] = json!({"mode":selection(&stored["source"])?.0});
             (Some(before), wanted)
         } else {

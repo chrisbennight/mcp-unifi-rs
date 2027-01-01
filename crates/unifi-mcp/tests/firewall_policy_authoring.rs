@@ -619,7 +619,15 @@ async fn explicit_port_and_clear_edits_use_intent_even_if_public_state_already_m
         json!({"type":"PORTS","items":[{"type":"PORT_NUMBER","value":443}],"matchOpposite":false});
     record["destination"]["trafficFilter"] = json!({"type":"PORT","portFilter":ports});
     official(&server, &record).await;
-    native_rows(&server, &native, 1).await;
+    native_rows(&server, &native, 2).await;
+    let departure = call(
+        json!({"operation":"update","id":POLICY_ID,"confirm":true,"edit":{"source":{"mode":"any"}}}),
+    );
+    let error = handler_for(&server)
+        .call(&departure, None)
+        .await
+        .unwrap_err();
+    assert!(error.message.contains("disagree"));
     let result = configure(&handler_for(&server),json!({"operation":"update","id":POLICY_ID,
         "edit":{"source":{"clearPorts":true},"destination":{"portFilter":ports},"clear":["description"],"ipProtocolScope":{"ipVersion":"IPV4"}}})).await;
     let proposed = &result["requested"];
@@ -667,7 +675,15 @@ async fn membership_ops_are_symmetric_and_keep_existing_ports_and_simultaneous_e
 #[tokio::test]
 async fn raw_create_checks_native_mode_even_when_official_addresses_match() {
     for mismatch in [
-        "none", "mode", "ports", "action", "enabled", "return", "protocol", "ipsec",
+        "none",
+        "mode",
+        "ports",
+        "action",
+        "enabled",
+        "return",
+        "protocol",
+        "ipsec",
+        "destination",
     ] {
         let server = MockServer::start().await;
         mount_site(&server).await;
@@ -696,6 +712,12 @@ async fn raw_create_checks_native_mode_even_when_official_addresses_match() {
         }
         let mut edit = policy();
         edit.as_object_mut().unwrap().remove("ipsecFilter");
+        if mismatch == "destination" {
+            let filter = json!({"type":"IP_ADDRESS","ipAddressFilter":{"type":"IP_ADDRESSES","matchOpposite":false,
+                "items":[{"type":"IP_ADDRESS","value":"192.0.2.1"}]}});
+            edit["destination"]["trafficFilter"] = filter.clone();
+            record["destination"]["trafficFilter"] = filter;
+        }
         edit["source"]["mode"] = json!("macs");
         edit["source"]["members"] = json!({"operation":"replace","macs":record["source"]["trafficFilter"]["macAddressFilter"]["macAddresses"]});
         let source = &mut record["source"]["trafficFilter"];
