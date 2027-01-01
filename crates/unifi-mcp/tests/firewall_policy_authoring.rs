@@ -460,10 +460,12 @@ fn selection_pair(devices: bool) -> (Value, Value) {
         .map(|i| format!("02:00:00:00:00:{i:02x}"))
         .collect();
     let mut record = policy();
+    record.as_object_mut().unwrap().remove("ipsecFilter");
     record["index"] = json!(42);
     record["id"] = json!(POLICY_ID);
     record["source"]["trafficFilter"] = json!({"type":"MAC_ADDRESS","macAddressFilter":{"macAddresses":macs},"portFilter":{"type":"PORTS","items":[{"type":"PORT_NUMBER","value":443}],"matchOpposite":true}});
     let mut native = json!({"_id":"policy-object","index":42,"name":"Lab egress","enabled":true,"logging":true,"action":"ALLOW","create_allow_respond":true,
+        "description":record["description"],"ip_version":"BOTH","protocol":"all","connection_state_type":"CUSTOM","connection_states":record["connectionStateFilter"],
         "source":{"matching_target_type":"SPECIFIC","zone_id":"native-zone","port_matching_type":"SPECIFIC","port":"443","match_opposite_ports":true,"extension":1},
         "destination":{"zone_id":"native-wan","matching_target":"ANY"},"schedule":{"mode":"ALWAYS"},"extension":{"nested":true}});
     let (mode, key) = if devices {
@@ -514,6 +516,12 @@ async fn mode_switch_retains_offline_members_ports_and_unrelated_properties_in_b
 
 #[tokio::test]
 async fn device_creation_uses_one_native_post_with_verified_zone_mapping() {
+    for encrypted_only in [false, true] {
+        check_device_creation(encrypted_only).await;
+    }
+}
+
+async fn check_device_creation(encrypted_only: bool) {
     let server = MockServer::start().await;
     mount_site(&server).await;
     native_login(&server).await;
@@ -548,12 +556,13 @@ async fn device_creation_uses_one_native_post_with_verified_zone_mapping() {
         .await;
     expected["_id"] = json!("new");
     expected["index"] = json!(10001);
+    expected["match_ip_sec"] = json!(encrypted_only);
     native_rows(&server, &expected, 1).await;
     let result=configure(&handler_for(&server),json!({"operation":"create","confirm":true,
         "edit":{"name":"lab","action":{"type":"BLOCK"},"connectionStateFilter":["NEW"],"enabled":true,
         "source":{"zoneId":"lan","mode":"devices","members":{"operation":"replace","macs":members}},
         "destination":{"zoneId":"wan","mode":"any"}}})).await;
-    assert_eq!(result["verified"], true);
+    assert_eq!(result["verified"], !encrypted_only);
     assert_eq!(result["after"], expected);
     assert_eq!(
         server
@@ -565,6 +574,21 @@ async fn device_creation_uses_one_native_post_with_verified_zone_mapping() {
             .count(),
         2
     );
+}
+
+#[tokio::test]
+async fn cannot_clear_unverified_ipsec_restriction_alongside_rename() {
+    let server = MockServer::start().await;
+    mount_site(&server).await;
+    native_login(&server).await;
+    let (mut record, native) = selection_pair(true);
+    record["ipsecFilter"] = json!("MATCH_NOT_ENCRYPTED");
+    official(&server, &record).await;
+    native_rows(&server, &native, 1).await;
+    let request = call(json!({"operation":"update","id":POLICY_ID,"confirm":true,
+        "edit":{"name":"renamed","clear":["ipsecFilter"]}}));
+    let error = handler_for(&server).call(&request, None).await.unwrap_err();
+    assert!(error.message.contains("IPsec"));
 }
 
 #[tokio::test]
@@ -612,6 +636,7 @@ async fn raw_create_checks_native_mode_even_when_official_addresses_match() {
             source.insert("port_matching_type".into(), json!("ANY"));
         }
         let mut edit = policy();
+        edit.as_object_mut().unwrap().remove("ipsecFilter");
         edit["source"]["mode"] = json!("macs");
         edit["source"]["members"] = json!({"operation":"replace","macs":record["source"]["trafficFilter"]["macAddressFilter"]["macAddresses"]});
         let source = &mut record["source"]["trafficFilter"];

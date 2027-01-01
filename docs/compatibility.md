@@ -245,6 +245,8 @@ names in both APIs and a complete official inventory within 200 entries.
 Native edits preserve unchanged VPN destinations and IPsec settings. Changing
 a VPN destination or setting unencrypted-only IPsec on that route is refused
 because no equivalent native representation has been verified.
+Native edits can clear an IPsec restriction only when both APIs identify
+encrypted-only matching.
 
 ## VPN configuration
 

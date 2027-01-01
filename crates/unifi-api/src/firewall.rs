@@ -285,6 +285,11 @@ pub fn native_policy(
             Some("MATCH_NOT_ENCRYPTED") => {
                 return Err("unencrypted-only IPsec matching is not verified on the native route");
             }
+            _ if !prior["ipsecFilter"].is_null()
+                && (prior["ipsecFilter"] != "MATCH_ENCRYPTED" || out["match_ip_sec"] != true) =>
+            {
+                return Err("cannot verify the current native IPsec restriction to clear it");
+            }
             _ => clear(&mut out, &["match_ip_sec"]),
         }
     }

@@ -533,7 +533,8 @@ fn native_matches(wanted: &Value, after: &Value, update: bool) -> bool {
     if update {
         actual == *wanted
     } else {
-        requested_json_matches(wanted, &actual)
+        (wanted["match_ip_sec"] == true) == (actual["match_ip_sec"] == true)
+            && requested_json_matches(wanted, &actual)
     }
 }
 
