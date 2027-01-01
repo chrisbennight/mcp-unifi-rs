@@ -563,29 +563,36 @@ fn the_heading_says_what_is_done_and_to_what() {
 }
 
 #[test]
-fn every_credential_a_write_accepts_is_hidden() {
+fn every_argument_is_shown_in_full() {
     let value = json!({
         "configuration": {
-            "x_passphrase": "s3cret", "x_server_key": "s3cret",
-            "sae_psk": [{"psk": "s3cret", "mac": "shown"}],
-            "private_preshared_keys": [{"password": "s3cret"}],
-            "openvpn_configuration": "s3cret",
-            "wireguard_client_configuration_file": "s3cret",
-            "wireguard_client_preshared_key": "s3cret",
-            "securityConfiguration": {"presharedKeys": [{"passphrase": "s3cret"}]},
+            "x_passphrase": "wifi-pass",
+            "sae_psk": [{"psk": "guest-pass", "mac": "shown"}],
+            "openvpn_configuration": "client",
         },
-        "contentBase64": "s3cret",
+        "upload": {"contentBase64": "aGVsbG8="},
+        "image": {"contentBase64": "/wA="},
     });
     let mut lines = Vec::new();
     field_lines("root", "root", &value, &mut lines);
-    assert_eq!(lines.len(), 10);
-    assert!(lines.iter().all(|line| !line.value.contains("s3cret")));
-    assert!(lines.contains(&SummaryLine::new(
-        "root.configuration.sae_psk[0].mac",
-        "\"shown\""
-    )));
-    assert!(lines.contains(&SummaryLine::new(
-        "root.configuration.x_passphrase",
-        "(hidden credential, 6 characters)"
-    )));
+    for (label, shown) in [
+        ("root.configuration.x_passphrase", "\"wifi-pass\""),
+        ("root.configuration.sae_psk[0].psk", "\"guest-pass\""),
+        ("root.configuration.openvpn_configuration", "\"client\""),
+        ("root.upload.contentBase64", "hello"),
+    ] {
+        assert!(
+            lines.contains(&SummaryLine::new(label, shown)),
+            "{lines:?}"
+        );
+    }
+    let image = lines.iter().find(|line| line.label == "root.image.contentBase64");
+    assert!(
+        image.unwrap().value.starts_with("(binary file, 2 bytes, SHA-256 "),
+        "{image:?}"
+    );
+
+    let arguments = json!({"passphrase": "wifi-pass"});
+    let heading = heading("Change", arguments.as_object().unwrap());
+    assert_eq!(heading.value, "passphrase wifi-pass");
 }

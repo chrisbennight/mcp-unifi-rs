@@ -26,7 +26,10 @@ use std::{
     time::{Duration, Instant},
 };
 
-use base64::{Engine as _, engine::general_purpose::URL_SAFE_NO_PAD};
+use base64::{
+    Engine as _,
+    engine::general_purpose::{STANDARD, URL_SAFE_NO_PAD},
+};
 use rmcp::{
     ErrorData as McpError,
     model::{CallToolRequestParams, CallToolResult, ContentBlock, Tool, ToolAnnotations},
@@ -770,18 +773,6 @@ fn refusal_result(payload: &Value) -> CallToolResult {
     CallToolResult::error(vec![ContentBlock::text(text)])
 }
 
-/// Argument fields that hold credentials, besides the controller's own `x_`
-/// fields. The page shows that such a value is present and how long it is.
-/// Approve once still covers only the exact value.
-const HIDDEN_FIELDS: &[&str] = &[
-    "openvpn_configuration",
-    "passphrase",
-    "password",
-    "psk",
-    "wireguard_client_configuration_file",
-    "wireguard_client_preshared_key",
-];
-
 /// Add the `approval_token` argument to a published write tool.
 pub(crate) fn accept_token(tool: &mut Tool) {
     let schema = Arc::make_mut(&mut tool.input_schema);
@@ -896,17 +887,7 @@ impl ApprovalService {
         let confirmed = arguments.get("confirm") == Some(&Value::Bool(true));
         Ok(match token {
             _ if !confirmed => Check::Run(call, None),
-            None => {
-                let schema = Value::Object(spec.catalog_tool().input_schema.as_ref().clone());
-                let arguments = Value::Object(arguments.clone());
-                if has_unpublished_list(&arguments, &[&schema], &schema) {
-                    return Err(McpError::invalid_params(
-                        "an argument is a list where the tool's schema has an object; send it as an object",
-                        None,
-                    ));
-                }
-                Check::Ask(call)
-            }
+            None => Check::Ask(call),
             Some(token) => match self.admit(
                 spec.name,
                 &binding(&call, caller),
@@ -968,44 +949,6 @@ fn caller_value(caller: Option<&IdentityPrincipal>) -> Value {
     })))
 }
 
-/// Whether `value` has a list where the published schema has none. The typed
-/// inputs also accept an object as a bare list of its values, and the page
-/// could not tell which of those is a credential.
-fn has_unpublished_list(value: &Value, schemas: &[&Value], root: &Value) -> bool {
-    let mut schemas = schemas.to_vec();
-    let mut next = 0;
-    while let Some(schema) = schemas.get(next).copied() {
-        next += 1;
-        let target = schema["$ref"]
-            .as_str()
-            .and_then(|path| root.pointer(path.trim_start_matches('#')));
-        schemas.extend(target);
-        for keyword in ["anyOf", "oneOf", "allOf"] {
-            schemas.extend(schema[keyword].as_array().into_iter().flatten());
-        }
-    }
-    match value {
-        Value::Array(items) => {
-            let inner: Vec<_> = schemas
-                .iter()
-                .filter_map(|schema| schema.get("items"))
-                .collect();
-            !schemas.iter().any(|schema| schema["type"] == "array")
-                || items
-                    .iter()
-                    .any(|item| has_unpublished_list(item, &inner, root))
-        }
-        Value::Object(fields) => fields.iter().any(|(name, value)| {
-            let inner: Vec<_> = schemas
-                .iter()
-                .filter_map(|schema| schema["properties"].get(name))
-                .collect();
-            has_unpublished_list(value, &inner, root)
-        }),
-        _ => false,
-    }
-}
-
 /// Fields that say what a call acts on when they are not text at the top level.
 const TARGET_FIELDS: &[&str] = &[
     "domain",
@@ -1042,7 +985,8 @@ fn heading(action: &str, arguments: &Map<String, Value>) -> SummaryLine {
                 let word = words(word);
                 action = action.replace("{}", &(word[..1].to_uppercase() + &word[1..]));
             }
-            Value::String(_) if name == "contentBase64" || is_credential(name) => {}
+            // The lines below show an uploaded file.
+            Value::String(_) if name == "contentBase64" => {}
             Value::String(_) => target.push((words(name), value)),
             Value::Object(fields) => target.extend(
                 fields
@@ -1102,28 +1046,23 @@ fn words(name: &str) -> String {
     words
 }
 
-fn is_credential(name: &str) -> bool {
-    name.starts_with("x_") || HIDDEN_FIELDS.contains(&name)
-}
-
 /// Lines showing one argument. An object, and a list of objects, is shown
-/// field by field; any other value is shown as compact JSON. `label` is the
-/// path as shown and `name` the field's own key.
+/// field by field; any other value is shown as compact JSON. An uploaded text
+/// file is shown as its text, and a binary file by its size and checksum.
+/// `label` is the path as shown and `name` the field's own key.
 fn field_lines(label: &str, name: &str, value: &Value, lines: &mut Vec<SummaryLine>) {
     match value {
-        Value::String(text) if name == "contentBase64" => lines.push(SummaryLine::new(
-            label,
-            format!(
-                "({} base64 characters, SHA-256 of that text {:x})",
-                text.len(),
-                Sha256::digest(text)
-            ),
-        )),
-        Value::String(text) if is_credential(name) => {
-            lines.push(SummaryLine::new(
-                label,
-                format!("(hidden credential, {} characters)", text.chars().count()),
-            ));
+        Value::String(text) if name == "contentBase64" => {
+            let shown = match STANDARD.decode(text).map(String::from_utf8) {
+                Ok(Ok(content)) => content,
+                Ok(Err(binary)) => format!(
+                    "(binary file, {} bytes, SHA-256 {:x})",
+                    binary.as_bytes().len(),
+                    Sha256::digest(binary.as_bytes())
+                ),
+                Err(_) => text.clone(),
+            };
+            lines.push(SummaryLine::new(label, shown));
         }
         Value::Object(fields) if !fields.is_empty() => {
             for (field, value) in fields {
