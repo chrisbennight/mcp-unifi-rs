@@ -488,8 +488,9 @@ async fn mode_switch_retains_offline_members_ports_and_unrelated_properties_in_b
         let (record, before) = selection_pair(devices);
         official(&server, &record).await;
         native_rows(&server, &before, 2).await;
-        let (_, after) = selection_pair(!devices);
+        let (_, mut after) = selection_pair(!devices);
         let mut expected = after.clone();
+        after["match_ip_sec"] = json!(false);
         expected["source"].as_object_mut().unwrap().remove("_class");
         Mock::given(method("PUT"))
             .and(path(format!("{V2}/policy-object")))
@@ -516,12 +517,12 @@ async fn mode_switch_retains_offline_members_ports_and_unrelated_properties_in_b
 
 #[tokio::test]
 async fn device_creation_uses_one_native_post_with_verified_zone_mapping() {
-    for encrypted_only in [false, true] {
-        check_device_creation(encrypted_only).await;
+    for (encrypted_only, echo_only) in [(false, false), (true, false), (false, true)] {
+        check_device_creation(encrypted_only, echo_only).await;
     }
 }
 
-async fn check_device_creation(encrypted_only: bool) {
+async fn check_device_creation(encrypted_only: bool, echo_only: bool) {
     let server = MockServer::start().await;
     mount_site(&server).await;
     native_login(&server).await;
@@ -544,7 +545,7 @@ async fn check_device_creation(encrypted_only: bool) {
         .mount(&server)
         .await;
     let members = json!(["02:00:00:00:00:01"]);
-    let mut expected = json!({"name":"lab","action":"BLOCK","create_allow_respond":false,"enabled":true,"logging":false,"ip_version":"BOTH","protocol":"all","match_opposite_protocol":false,"schedule":{"mode":"ALWAYS"},"connection_state_type":"CUSTOM","connection_states":["NEW"],
+    let mut expected = json!({"name":"lab","action":"BLOCK","create_allow_respond":false,"enabled":true,"logging":false,"ip_version":"IPV4","protocol":"icmp","match_opposite_protocol":false,"schedule":{"mode":"ALWAYS"},"connection_state_type":"CUSTOM","connection_states":["NEW"],
         "source":{"zone_id":"bb","matching_target":"CLIENT","matching_target_type":"SPECIFIC","client_macs":members,"port_matching_type":"ANY"},
         "destination":{"zone_id":"aa","matching_target":"ANY","matching_target_type":"ANY","port_matching_type":"ANY"}});
     Mock::given(method("POST"))
@@ -557,12 +558,16 @@ async fn check_device_creation(encrypted_only: bool) {
     expected["_id"] = json!("new");
     expected["index"] = json!(10001);
     expected["match_ip_sec"] = json!(encrypted_only);
+    if echo_only {
+        expected["icmp_typename"] = json!("ECHO_REQUEST");
+    }
     native_rows(&server, &expected, 1).await;
     let result=configure(&handler_for(&server),json!({"operation":"create","confirm":true,
         "edit":{"name":"lab","action":{"type":"BLOCK"},"connectionStateFilter":["NEW"],"enabled":true,
+        "ipProtocolScope":{"ipVersion":"IPV4","protocolFilter":{"type":"NAMED_PROTOCOL","matchOpposite":false,"protocol":{"name":"icmp"}}},
         "source":{"zoneId":"lan","mode":"devices","members":{"operation":"replace","macs":members}},
         "destination":{"zoneId":"wan","mode":"any"}}})).await;
-    assert_eq!(result["verified"], !encrypted_only);
+    assert_eq!(result["verified"], !encrypted_only && !echo_only);
     assert_eq!(result["after"], expected);
     assert_eq!(
         server

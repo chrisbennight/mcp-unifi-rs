@@ -530,11 +530,29 @@ fn native_matches(wanted: &Value, after: &Value, update: bool) -> bool {
             .remove("_class");
     }
     actual["source"][key] = wanted["source"][key].clone();
+    // Protocol, port modes and connection states are explicit on create.
+    // Also verify restrictions the controller can supply when omitted.
+    let mut defaults = vec![("match_ip_sec", json!(false))];
+    match wanted["protocol"].as_str() {
+        Some("icmp" | "1") => defaults.push(("icmp_typename", json!("ANY"))),
+        Some("icmpv6" | "58") => defaults.push(("icmp_v6_typename", json!("ANY"))),
+        _ => {}
+    }
+    for (field, default) in defaults {
+        let expected = wanted.get(field);
+        if expected.unwrap_or(&default) != actual.get(field).unwrap_or(&default) {
+            return false;
+        }
+        if expected.is_none() {
+            actual.as_object_mut().expect("native policy").remove(field);
+        } else if actual.get(field).is_none() {
+            actual[field] = default;
+        }
+    }
     if update {
         actual == *wanted
     } else {
-        (wanted["match_ip_sec"] == true) == (actual["match_ip_sec"] == true)
-            && requested_json_matches(wanted, &actual)
+        requested_json_matches(wanted, &actual)
     }
 }
 
