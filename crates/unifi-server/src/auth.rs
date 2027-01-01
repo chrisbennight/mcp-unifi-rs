@@ -25,6 +25,8 @@ const IDENTITY_HEADER: &str = "x-mcp-identity";
 const MINIMUM_BEARER_BYTES: usize = 32;
 const MAXIMUM_JWKS_BYTES: usize = 64 * 1024;
 const MAXIMUM_IDENTITY_ACTOR_BYTES: usize = 256;
+/// The one caller name for every request that sends only the shared key.
+const SHARED_KEY_CALLER: &str = "shared-key";
 const CLOCK_SKEW_SECONDS: i64 = 30;
 /// Shortest interval between JWKS fetches driven by unknown key IDs; a
 /// legitimate gateway key rotation recovers within this window while a
@@ -149,6 +151,9 @@ struct CachedKeys {
 #[derive(Debug, Deserialize)]
 struct ActorClaim {
     sub: String,
+    /// Earlier actor. Only logged, so any shape is accepted.
+    #[serde(default)]
+    act: serde_json::Value,
 }
 
 #[derive(Debug, Deserialize)]
@@ -289,6 +294,7 @@ impl IdentityVerifier {
             issuer: self.settings.issuer.clone(),
             subject: claims.sub,
             groups: claims.groups,
+            program: None,
         })
     }
 
@@ -526,6 +532,7 @@ impl AuthentikVerifier {
             issuer: self.settings.issuer.clone(),
             subject: claims.sub,
             groups: Vec::new(),
+            program: claims.act.act["sub"].as_str().map(str::to_owned),
         })
     }
 }
@@ -632,7 +639,7 @@ fn unix_timestamp() -> Result<i64, std::time::SystemTimeError> {
 #[derive(Clone)]
 pub struct IngressAuth {
     bearers: Arc<GatewayBearers>,
-    verifier: IdentityVerifier,
+    verifier: Option<IdentityVerifier>,
     allowed_hosts: Arc<[String]>,
     allowed_origins: Arc<[String]>,
     authentik: Option<AuthentikVerifier>,
@@ -642,7 +649,7 @@ impl IngressAuth {
     #[must_use]
     pub fn new(
         bearers: Arc<GatewayBearers>,
-        verifier: IdentityVerifier,
+        verifier: Option<IdentityVerifier>,
         allowed_hosts: Vec<String>,
         allowed_origins: Vec<String>,
     ) -> Self {
@@ -675,6 +682,11 @@ pub async fn require_gateway(
 ) -> Response {
     match authenticate(&auth, request.headers()).await {
         Ok(principal) => {
+            tracing::info!(
+                user = principal.subject,
+                program = principal.program,
+                "gateway login accepted"
+            );
             request.extensions_mut().insert(principal);
             next.run(request).await
         }
@@ -714,11 +726,18 @@ async fn authenticate(
     if !auth.bearers.accepts(bearer.as_bytes()) {
         return authenticate_authentik(auth, headers, bearer);
     }
-    let identity = headers
-        .get(IDENTITY_HEADER)
-        .and_then(|value| value.to_str().ok())
-        .ok_or(())?;
-    auth.verifier.verify(identity).await.map_err(|_| ())
+    let Some(identity) = headers.get(IDENTITY_HEADER) else {
+        return Ok(IdentityPrincipal {
+            // Configured issuers are never empty, so no token can name this caller.
+            issuer: String::new(),
+            subject: SHARED_KEY_CALLER.into(),
+            groups: Vec::new(),
+            program: None,
+        });
+    };
+    let identity = identity.to_str().map_err(|_| ())?;
+    let verifier = auth.verifier.as_ref().ok_or(())?;
+    verifier.verify(identity).await.map_err(|_| ())
 }
 
 /// Accept a bearer that is not a static gateway bearer only when it is a
@@ -1240,7 +1259,7 @@ mod tests {
                 GatewayBearers::new(CURRENT_BEARER.into(), Some(PREVIOUS_BEARER.into()))
                     .expect("bearers"),
             ),
-            verifier,
+            Some(verifier),
             vec!["unifi-mcp:8000".into()],
             vec!["https://gateway.test".into()],
         );
@@ -1279,14 +1298,44 @@ mod tests {
             invalid.insert(header_name, HeaderValue::from_static(value));
             assert!(authenticate(&auth, &invalid).await.is_err());
         }
-        for missing in [
-            header::HOST,
-            header::AUTHORIZATION,
-            axum::http::HeaderName::from_static("x-mcp-identity"),
-        ] {
+        for missing in [header::HOST, header::AUTHORIZATION] {
             let mut invalid = valid.clone();
             invalid.remove(missing);
             assert!(authenticate(&auth, &invalid).await.is_err());
+        }
+    }
+
+    #[tokio::test]
+    async fn shared_key_alone_is_one_fixed_caller_with_or_without_identity_settings() {
+        let (verifier, signing, _server) = verifier().await;
+        let identity = HeaderValue::from_str(&token(&signing, &valid_claims())).expect("identity");
+        for (verifier, accepts_identity) in [(Some(verifier), true), (None, false)] {
+            let auth = IngressAuth::new(
+                Arc::new(GatewayBearers::new(CURRENT_BEARER.into(), None).expect("bearers")),
+                verifier,
+                vec!["unifi-mcp:8000".into()],
+                Vec::new(),
+            );
+            let mut headers = HeaderMap::new();
+            headers.insert(header::HOST, HeaderValue::from_static("unifi-mcp:8000"));
+            headers.insert(
+                header::AUTHORIZATION,
+                HeaderValue::from_str(&format!("Bearer {CURRENT_BEARER}")).expect("authorization"),
+            );
+            let principal = authenticate(&auth, &headers).await.expect("shared key");
+            assert_eq!(principal.issuer, "");
+            assert_eq!(principal.subject, "shared-key");
+
+            headers.insert("x-mcp-identity", identity.clone());
+            assert_eq!(
+                authenticate(&auth, &headers).await.is_ok(),
+                accepts_identity
+            );
+            for invalid in [&b""[..], b"invalid", b"\xff"] {
+                let invalid = HeaderValue::from_bytes(invalid).expect("header");
+                headers.insert("x-mcp-identity", invalid);
+                assert!(authenticate(&auth, &headers).await.is_err());
+            }
         }
     }
 
@@ -1305,7 +1354,7 @@ mod tests {
             "sub": "authentik-subject",
             "iat": now,
             "exp": now + 240,
-            "act": {"sub": AUTHENTIK_ACTOR, "act": {"sub": "nested-actor-is-ignored"}}
+            "act": {"sub": AUTHENTIK_ACTOR, "act": {"sub": "program-client"}}
         })
     }
 
@@ -1645,8 +1694,13 @@ mod tests {
                 .verify(&authentik_token(&authentik_claims()))
                 .expect("valid Authentik token");
             assert_eq!(principal.subject, "authentik-subject");
+            assert_eq!(principal.program.as_deref(), Some("program-client"));
             assert_eq!(principal.groups, [] as [String; 0]);
         }
+        let mut direct = authentik_claims();
+        direct["act"] = serde_json::json!({"sub": AUTHENTIK_ACTOR});
+        let principal = verifier.verify(&authentik_token(&direct)).expect("direct");
+        assert_eq!(principal.program, None);
         let mut single_audience = authentik_claims();
         single_audience["aud"] = AUTHENTIK_AUDIENCE.into();
         assert!(verifier.verify(&authentik_token(&single_audience)).is_ok());
@@ -1725,11 +1779,11 @@ mod tests {
         let hosts = vec!["unifi-mcp:8000".into()];
         let without_authentik = IngressAuth::new(
             Arc::clone(&bearers),
-            gateway_verifier.clone(),
+            Some(gateway_verifier.clone()),
             hosts.clone(),
             Vec::new(),
         );
-        let with_authentik = IngressAuth::new(bearers, gateway_verifier, hosts, Vec::new())
+        let with_authentik = IngressAuth::new(bearers, Some(gateway_verifier), hosts, Vec::new())
             .with_authentik(Some(authentik));
 
         let mut static_path = HeaderMap::new();
@@ -1746,9 +1800,6 @@ mod tests {
             let principal = authenticate(auth, &static_path).await.expect("static path");
             assert_eq!(principal.subject, "user:codex");
             assert_eq!(principal.groups, ["unifi"]);
-            let mut missing_identity = static_path.clone();
-            missing_identity.remove("x-mcp-identity");
-            assert!(authenticate(auth, &missing_identity).await.is_err());
         }
 
         let mut exchanged = HeaderMap::new();

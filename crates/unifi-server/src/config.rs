@@ -25,9 +25,10 @@ pub struct Settings {
     pub max_concurrent_requests: usize,
     pub max_body_bytes: usize,
     pub bearers: Arc<GatewayBearers>,
-    pub identity: IdentityVerifierSettings,
+    /// Optional verification of `X-MCP-Identity` sent with the shared key.
+    pub identity: Option<IdentityVerifierSettings>,
     /// Optional acceptance of Authentik tokens exchanged by Tyk; `None` keeps
-    /// only the static bearer and gateway identity path.
+    /// only the static bearer path.
     pub authentik: Option<IdentityVerifierSettings>,
     /// Present only when confirmed writes need a named person's approval.
     pub approval: Option<ApprovalSettings>,
@@ -167,10 +168,6 @@ impl Settings {
         let surface = surface_from_environment(environment)?;
         let current = required_secret(environment, "UNIFI_MCP_GATEWAY_BEARER_CURRENT")?;
         let previous = optional_secret(environment, "UNIFI_MCP_GATEWAY_BEARER_PREVIOUS")?;
-        let jwks_url = parse_url(
-            "UNIFI_MCP_IDENTITY_JWKS_URL",
-            &required(environment, "UNIFI_MCP_IDENTITY_JWKS_URL")?,
-        )?;
 
         let bearers = Arc::new(GatewayBearers::from_protected(current, previous)?);
 
@@ -213,19 +210,7 @@ impl Settings {
             )?,
             approval: approval_settings(environment, &bearers)?,
             bearers,
-            identity: {
-                let identity = IdentityVerifierSettings {
-                    jwks_url,
-                    issuer: required(environment, "UNIFI_MCP_IDENTITY_ISSUER")?,
-                    actor: required_unmodified(environment, "UNIFI_MCP_IDENTITY_ACTOR")?,
-                    audience: identity_audience(environment, surface)?,
-                    request_timeout: Duration::from_secs(3),
-                    cache_ttl: Duration::from_mins(5),
-                };
-                // Trust anchors fail closed at load, not first use.
-                identity.validate()?;
-                identity
-            },
+            identity: identity_settings(environment, surface)?,
             authentik: authentik_settings(environment)?,
             runtime: match surface {
                 ToolSurface::Network => {
@@ -256,6 +241,34 @@ impl Settings {
             port: parse_number(environment, "UNIFI_MCP_PORT", 8000_u16, 1, u16::MAX)?,
         })
     }
+}
+
+/// Read the three settings for the gateway's separate identity token, which must
+/// be all present or all absent.
+fn identity_settings(
+    environment: &EnvironmentLookup<'_>,
+    surface: ToolSurface,
+) -> Result<Option<IdentityVerifierSettings>, SettingsError> {
+    const JWKS_URL: &str = "UNIFI_MCP_IDENTITY_JWKS_URL";
+    const ISSUER: &str = "UNIFI_MCP_IDENTITY_ISSUER";
+    const ACTOR: &str = "UNIFI_MCP_IDENTITY_ACTOR";
+    if [JWKS_URL, ISSUER, ACTOR]
+        .iter()
+        .all(|variable| optional(environment, variable).is_none())
+    {
+        return Ok(None);
+    }
+    let identity = IdentityVerifierSettings {
+        jwks_url: parse_url(JWKS_URL, &required(environment, JWKS_URL)?)?,
+        issuer: required(environment, ISSUER)?,
+        actor: required_unmodified(environment, ACTOR)?,
+        audience: identity_audience(environment, surface)?,
+        request_timeout: Duration::from_secs(3),
+        cache_ttl: Duration::from_mins(5),
+    };
+    // Trust anchors fail closed at load, not first use.
+    identity.validate()?;
+    Ok(Some(identity))
 }
 
 const AUTHENTIK_VARIABLES: [&str; 4] = [
@@ -868,14 +881,14 @@ pub(crate) mod test_support {
                 GatewayBearers::new("0123456789abcdef0123456789abcdef".into(), None)
                     .expect("bearer"),
             ),
-            identity: IdentityVerifierSettings {
+            identity: Some(IdentityVerifierSettings {
                 jwks_url: Url::parse("http://127.0.0.1:65534/jwks").expect("JWKS URL"),
                 issuer: "https://gateway.test".into(),
                 actor: "gateway.example.net".into(),
                 audience: "unifi".into(),
                 request_timeout: Duration::from_secs(1),
                 cache_ttl: Duration::from_mins(1),
-            },
+            }),
             authentik: None,
             approval: None,
             runtime: RuntimeSettings::Network(controller()),
@@ -936,6 +949,31 @@ mod tests {
     }
 
     #[test]
+    fn identity_settings_are_all_or_none() {
+        const NAMES: [&str; 3] = [
+            "UNIFI_MCP_IDENTITY_JWKS_URL",
+            "UNIFI_MCP_IDENTITY_ISSUER",
+            "UNIFI_MCP_IDENTITY_ACTOR",
+        ];
+        let absent = NAMES.map(|name| (name, ""));
+        let settings = Settings::from_environment(&environment_with(&absent)).expect("settings");
+        assert!(settings.identity.is_none());
+        for missing in NAMES {
+            let partial = |variable| {
+                if variable == missing {
+                    Err(env::VarError::NotPresent)
+                } else {
+                    complete_environment(variable)
+                }
+            };
+            assert!(matches!(
+                Settings::from_environment(&partial),
+                Err(SettingsError::Missing(name)) if name == missing
+            ));
+        }
+    }
+
+    #[test]
     fn authentik_settings_are_all_or_nothing() {
         assert!(
             Settings::from_environment(&complete_environment)
@@ -971,7 +1009,10 @@ mod tests {
             "https://auth.example.test/application/o/tyk-upstream-unifi-protect/"
         );
         // The gateway identity path keeps the surface audience.
-        assert_eq!(settings.identity.audience, "unifi-protect");
+        assert_eq!(
+            settings.identity.expect("identity").audience,
+            "unifi-protect"
+        );
 
         for (missing, _) in &complete[..4] {
             let partial: Vec<_> = complete
@@ -1107,7 +1148,10 @@ mod tests {
         };
         assert_eq!(protect.base_url.as_str(), "https://192.0.2.66/");
         assert_eq!(protect.name, "protect");
-        assert_eq!(settings.identity.audience, "unifi-protect");
+        assert_eq!(
+            settings.identity.expect("identity").audience,
+            "unifi-protect"
+        );
         assert!(
             settings
                 .allowed_hosts
@@ -1180,19 +1224,22 @@ mod tests {
         assert!(settings.allowed_hosts.contains(&"unifi-mcp".to_owned()));
         assert_eq!(settings.allowed_origins, [] as [String; 0]);
         assert_eq!(settings.max_concurrent_requests, 32);
-        assert_eq!(settings.identity.audience, "unifi");
+        assert_eq!(settings.identity.expect("identity").audience, "unifi");
     }
 
     #[test]
     fn identity_audience_override_replaces_the_surface_name() {
         let renamed = environment_with(&[("UNIFI_MCP_IDENTITY_AUDIENCE", "unifi_parents")]);
         let settings = Settings::from_environment(&renamed).expect("settings");
-        assert_eq!(settings.identity.audience, "unifi_parents");
+        assert_eq!(
+            settings.identity.expect("identity").audience,
+            "unifi_parents"
+        );
 
         // An empty value is treated as unset rather than as an empty audience.
         let empty = environment_with(&[("UNIFI_MCP_IDENTITY_AUDIENCE", "")]);
         let settings = Settings::from_environment(&empty).expect("settings");
-        assert_eq!(settings.identity.audience, "unifi");
+        assert_eq!(settings.identity.expect("identity").audience, "unifi");
 
         // Anything else is a trust anchor: it is never trimmed or repaired.
         for malformed in [
@@ -1419,7 +1466,7 @@ mod tests {
     #[test]
     fn valid_settings_construct_a_verifier() {
         let settings = Settings::from_environment(&complete_environment).expect("settings");
-        assert!(IdentityVerifier::new(settings.identity).is_ok());
+        assert!(IdentityVerifier::new(settings.identity.expect("identity")).is_ok());
     }
 
     #[test]

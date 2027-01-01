@@ -134,7 +134,11 @@ pub fn build_router(
     let handler = handler
         .with_request_limits(settings.max_concurrent_requests, settings.request_timeout)
         .with_approval(approval.clone());
-    let verifier = IdentityVerifier::new(settings.identity.clone())?;
+    let verifier = settings
+        .identity
+        .clone()
+        .map(IdentityVerifier::new)
+        .transpose()?;
     let authentik = settings
         .authentik
         .clone()
