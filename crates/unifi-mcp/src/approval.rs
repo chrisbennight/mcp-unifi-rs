@@ -1005,6 +1005,7 @@ const TARGET_FIELDS: &[&str] = &[
     "mac",
     "name",
     "operation",
+    "outputId",
     "port",
     "slot",
     "type",
@@ -1036,6 +1037,8 @@ fn heading(action: &str, arguments: &Map<String, Value>) -> SummaryLine {
             _ => {}
         }
     }
+    // The object that the action names comes first.
+    target.sort_by_key(|(label, _)| !action.ends_with(label.as_str()));
     let target = target
         .into_iter()
         .filter(|(_, value)| value.is_string() || value.is_number())

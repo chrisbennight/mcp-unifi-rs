@@ -512,6 +512,18 @@ fn the_heading_says_what_is_done_and_to_what() {
             "webhook, trigger id front-gate",
         ),
         (
+            "protect_devices_action",
+            json!({"action": {"kind": "relayActivate", "outputId": "2"}, "deviceId": "relay-1"}),
+            "Run action on Protect device",
+            "action kind relayActivate, action output id 2, device id relay-1",
+        ),
+        (
+            "port_forwards_update",
+            json!({"changes": {"enabled": false, "name": "Web"}, "portForward": "65ab"}),
+            "Change port forward",
+            "65ab, changes name Web",
+        ),
+        (
             "guests_authorize",
             json!({"client": "02:00:00:00:00:01", "timeLimitMinutes": 60}),
             "Allow guest access",
