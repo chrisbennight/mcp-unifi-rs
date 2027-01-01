@@ -37,8 +37,7 @@ pub struct Settings {
 pub struct ApprovalSettings {
     /// Public approval origin, without path, query, or credentials.
     pub public_url: Url,
-    /// Credential the sign-in proxy adds on approval routes; never an MCP
-    /// credential.
+    /// Credential the sign-in proxy adds on approval routes.
     pub proxy_bearer: Zeroizing<String>,
     /// Exact socket peer addresses allowed to assert an approver's identity.
     pub trusted_proxy_ips: Vec<IpAddr>,
