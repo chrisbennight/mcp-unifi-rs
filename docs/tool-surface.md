@@ -289,6 +289,13 @@ response with a separate diagnostic. The detail tool accepts `kind` and the
 official `id`, returning the complete record. A large record is carried in
 MCP content and marked by `recordInContent`.
 
+On a firewall policy with a `MAC_ADDRESS` source, set `includeSourceSelection`
+to true to see whether the controller stores selected devices (`mode: "devices"`)
+or raw addresses (`mode: "macs"`). The `sourceSelection` result lists every
+member by MAC with its active client alias or hostname when available.
+It moves to labeled content with a large record. The native and official
+records must agree on name, ordering index and membership.
+
 `acl_rules_configure`, `dns_policies_configure`, and
 `traffic_matching_lists_configure` accept
 `operation` (`create`, `update`, or `delete`) and preview by default. Create
@@ -324,9 +331,9 @@ from `network_inventory_list` with `kind: "countries"`. Cross-field validation
 belongs to the controller.
 Complete accepted records and readback errors use the shared policy response
 contract. Read full records with `network_policy_list` or `network_policy_detail` and
-`kind: "firewallPolicies"`. The existing `firewall_policies_update` remains a
-shortcut for changing `enabled` and/or `loggingEnabled` while preserving other
-fields. Logging-only changes use the documented PATCH route.
+`kind: "firewallPolicies"`. Full replacements inspect the existing source and
+refuse to erase a device selection, even when the new source omits the filter.
+Use `firewall_policies_update` for device and flag edits.
 
 The compact `firewall_read` policy summary supports earlier string action and
 protocol fields and the current structured fields. It reports the original
@@ -1262,16 +1269,30 @@ its complete rejection remains available.
 
 Not idempotent, and says so — each call mints another batch.
 
-### Firewall policy flag changes
+### Firewall policy device and flag changes
 
-`firewall_policies_update` takes `policy` and `changes` containing `enabled`,
+For a selected-device source, preview one membership change with
+`firewall_policies_update` and the official policy id. For example,
+`{"policy":"…","device":{"operation":"add","mac":"02:00:00:00:00:01"}}`
+adds one client. Use `remove` to remove one. Pass `confirm: true` to apply.
+Repeated requests that already match do nothing. Removing the last device
+is refused because an empty selection could change the scope of the rule.
+Submit flag changes separately.
+
+For flags, `firewall_policies_update` takes `policy` and `changes` containing `enabled`,
 `loggingEnabled`, or both. A logging change uses PATCH when the requested
 `enabled` value is absent or already present. That sends only `loggingEnabled`
 and leaves the other controller fields to the controller.
 
 There is no partial update that can flip a policy's switch: the API's `PATCH`
 accepts only the policy's logging flag, and its `PUT` requires the whole
-policy. When `enabled` needs to change, this reads the policy, alters the
+policy. Device edits and evaluation changes on device selections resend the
+native policy. Their `beforeResponse` and `afterResponse` contain the native
+records as JSON. If the native list no longer contains this policy,
+`readbackError` reports that absence without returning unrelated policies.
+Verification checks selection mode, membership regardless
+of order and all remaining settings. For other sources, when `enabled` needs
+to change, this reads the Integration policy, alters the
 requested flags, and sends every other
 property back exactly as it arrived — including properties this server does not
 model, which is the point. A write that sent back only what it understood would
@@ -1371,9 +1392,9 @@ the error includes the complete controller body and the missing field.
 
 ### Rule deletion: `firewall_policies_delete`
 
-`firewall_policies_update` returns the controller's exact `beforeResponse` in
+`firewall_policies_update` returns the complete `beforeResponse` in
 its preview. A confirmed write also returns the accepted `responseStatus` and
-`responseBody` and, when available, the exact `afterResponse`. Readback
+`responseBody` and, when available, the complete `afterResponse`. Readback
 failure is reported alongside the accepted write. Large response fields move
 to MCP content with explicit markers.
 

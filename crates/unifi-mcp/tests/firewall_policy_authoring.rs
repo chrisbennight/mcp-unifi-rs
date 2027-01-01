@@ -125,7 +125,7 @@ async fn replacement_verification_detects_retained_optional_constraints() {
         Mock::given(method("GET"))
             .and(path(&route))
             .respond_with(ResponseTemplate::new(200).set_body_json(&observed))
-            .expect(1)
+            .expect(2)
             .mount(&server)
             .await;
         let output = handler_for(&server)
@@ -290,7 +290,7 @@ async fn create_and_replace_send_full_policies_and_preserve_additional_response_
     Mock::given(method("GET"))
         .and(path(format!("{route}/{POLICY_ID}")))
         .respond_with(ResponseTemplate::new(200).set_body_json(accepted.clone()))
-        .expect(2)
+        .expect(3)
         .mount(&server)
         .await;
     for (operation, id, status) in [("create", None, 201), ("update", Some(POLICY_ID), 200)] {
@@ -331,6 +331,7 @@ async fn accepted_large_policy_survives_failed_readback_and_rejection_text_is_pr
         .respond_with(
             ResponseTemplate::new(503).set_body_string("policy readback controller detail"),
         )
+        .up_to_n_times(1)
         .expect(1)
         .mount(&server)
         .await;
@@ -355,6 +356,14 @@ async fn accepted_large_policy_survives_failed_readback_and_rejection_text_is_pr
             .expect("upstream text")
             .contains("policy readback controller detail")
     );
+    let mut current = policy();
+    current["id"] = json!(POLICY_ID);
+    Mock::given(method("GET"))
+        .and(path(format!("{route}/{POLICY_ID}")))
+        .respond_with(ResponseTemplate::new(200).set_body_json(current))
+        .expect(1)
+        .mount(&server)
+        .await;
     Mock::given(method("PUT"))
         .and(path(format!("{route}/{POLICY_ID}")))
         .respond_with(

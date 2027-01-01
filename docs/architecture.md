@@ -97,7 +97,12 @@ for logging-only changes and resends the original policy for evaluation changes,
 changing only requested flags. `firewall_policies_configure` provides full
 creation and replacement through the published typed policy contract.
 
-Each property travels as the bytes the controller sent. Complete response
+The published MAC filter cannot distinguish selected clients from raw MAC
+addresses. The server reads the native v2 policy before resending a MAC
+source. Device edits and flag replacements on selected devices use the
+native policy to preserve that choice.
+
+On the Integration flag update path each property travels as the bytes the controller sent. Complete response
 values preserve numeric precision, but parsing and serializing can still change
 whitespace and other JSON formatting. This write path retains the original
 property text; parsed values are used only to inspect the properties it changes.

@@ -170,6 +170,12 @@ impl std::fmt::Debug for RecordFingerprint {
 }
 
 impl RecordFingerprint {
+    /// Compare complete native settings by value, including controller extensions.
+    #[must_use]
+    pub fn from_properties(record: &serde_json::Map<String, serde_json::Value>) -> Self {
+        Self(record.clone())
+    }
+
     /// Take a fingerprint of a record held as its original JSON text.
     ///
     /// Each property is compared as the bytes the controller sent, so two
@@ -1010,6 +1016,31 @@ impl LegacyClient {
         Ok(serde_json::Value::Array(groups))
     }
 
+    /// Read the native policies, which distinguish device and raw MAC sources.
+    /// # Errors
+    /// Returns an [`ApiError`] for session, transport, controller or decoding failures.
+    pub async fn firewall_policies(&self, site: &str) -> Result<Vec<serde_json::Value>, ApiError> {
+        let bytes = self.v2_read(site, &["firewall-policies"], &[]).await?;
+        serde_json::from_slice(&bytes).map_err(|error| crate::error::decode_failure(&error, &bytes))
+    }
+
+    /// Submit one native policy once, retaining the complete response.
+    /// # Errors
+    /// Returns an [`ApiError`] for session, transport or controller failures.
+    pub async fn replace_firewall_policy(
+        &self,
+        site: &str,
+        id: &str,
+        policy: &serde_json::Value,
+    ) -> Result<(u16, Vec<u8>), ApiError> {
+        self.ensure_session().await?;
+        let request = self
+            .v2_request(Method::PUT, site, &["firewall-policies", id], &[])
+            .await?;
+        self.execute_request_bytes(RequestClass::Mutation, request.json(policy))
+            .await
+    }
+
     /// The body of one read from the controller's v2 API, which the web
     /// interface uses for data the legacy REST routes do not carry. An expired
     /// session is refreshed once, and a short rate limit is waited out once.
@@ -1044,25 +1075,41 @@ impl LegacyClient {
         tail: &[&str],
         query: &[(&str, String)],
     ) -> Result<Vec<u8>, ApiError> {
-        let kind =
-            self.session.lock().await.kind.ok_or_else(|| {
-                ApiError::Config("session used before console detection".to_owned())
-            })?;
+        let request = self.v2_request(Method::GET, site, tail, query).await?;
+        let (_, bytes) = self
+            .execute_request_bytes(RequestClass::IdempotentRead, request)
+            .await?;
+        Ok(bytes)
+    }
+
+    async fn v2_request(
+        &self,
+        method: Method,
+        site: &str,
+        tail: &[&str],
+        query: &[(&str, String)],
+    ) -> Result<reqwest::RequestBuilder, ApiError> {
+        let session = self.session.lock().await;
+        let kind = session
+            .kind
+            .ok_or_else(|| ApiError::Config("session used before console detection".to_owned()))?;
         let mut segments: Vec<&str> = match kind {
             ConsoleKind::UnifiOs => vec!["proxy", "network", "v2", "api", "site", site],
             ConsoleKind::Standalone => vec!["v2", "api", "site", site],
         };
         segments.extend_from_slice(tail);
         let url = http::build_url(&self.base, &segments, query)?;
-        let (_, bytes) = self
-            .execute_request_bytes(
-                RequestClass::IdempotentRead,
-                self.http
-                    .get(url)
-                    .header(reqwest::header::ACCEPT, "application/json"),
-            )
-            .await?;
-        Ok(bytes)
+        let mut request = self
+            .http
+            .request(method.clone(), url)
+            .header(header::ACCEPT, "application/json");
+        if method != Method::GET
+            && kind == ConsoleKind::UnifiOs
+            && let Some(token) = &session.csrf
+        {
+            request = request.header(CSRF_HEADER, token);
+        }
+        Ok(request)
     }
 
     /// Disconnect one wireless client; it may reconnect immediately. Returns

@@ -50,6 +50,7 @@ use crate::{
 
 mod activity;
 mod device_ports;
+mod firewall_devices;
 mod firewall_policy_request;
 mod legacy_configuration;
 mod legacy_wlan_request;
@@ -2725,11 +2726,17 @@ struct NetworkPolicyListOutput {
 struct NetworkPolicyDetailInput {
     kind: NetworkPolicyKind,
     id: String,
+    /// For firewall policies with MAC filters, distinguish selected devices
+    /// from raw MACs and include active client aliases or hostnames.
+    #[serde(default)]
+    include_source_selection: bool,
 }
 
 #[derive(Debug, Serialize, JsonSchema)]
 #[serde(rename_all = "camelCase")]
 struct NetworkPolicyDetailOutput {
+    #[serde(skip_serializing_if = "Option::is_none")]
+    source_selection: Option<Value>,
     #[serde(skip_serializing_if = "Option::is_none")]
     record: Option<Value>,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -3785,9 +3792,9 @@ struct GuestStatusOutput {
 }
 
 /// What `firewall_policies_update` can change on one zone-based policy.
-/// This shortcut changes flags and preserves all other controller fields.
+/// This shortcut changes flags or the membership of a device selection.
 /// Full creation and replacement use `firewall_policies_configure`.
-#[derive(Debug, Deserialize, JsonSchema)]
+#[derive(Debug, Default, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields, rename_all = "camelCase")]
 struct FirewallPolicyChanges {
     /// Whether the policy is evaluated.
@@ -3801,6 +3808,9 @@ struct FirewallPolicyChanges {
 struct FirewallPoliciesUpdateInput {
     /// Zone-based policy id, as `firewall_read` reports it under `policies`.
     policy: String,
+    /// Edit one selected device by MAC. Submit separately from flag changes.
+    device: Option<firewall_devices::DeviceEdit>,
+    #[serde(default)]
     changes: FirewallPolicyChanges,
     /// Apply the change. Absent or false describes it without writing.
     confirm: Option<bool>,
@@ -3848,8 +3858,8 @@ struct FirewallPoliciesUpdateOutput {
     /// True when every requested field persisted and nothing else moved.
     #[serde(skip_serializing_if = "Option::is_none")]
     verified: Option<bool>,
-    /// The complete controller response when read-back did not identify the
-    /// policy that was changed.
+    /// A failed single-policy read retains the complete controller response.
+    /// A native list missing this policy reports its absence without other policies.
     #[serde(skip_serializing_if = "Option::is_none")]
     readback_error: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -8180,6 +8190,14 @@ impl UnifiMcp {
         params: &CallToolRequestParams,
     ) -> Result<CallToolResult, McpError> {
         let input = parse::<NetworkPolicyDetailInput>(params)?;
+        if input.include_source_selection
+            && !matches!(input.kind, NetworkPolicyKind::FirewallPolicies)
+        {
+            return Err(McpError::invalid_params(
+                "includeSourceSelection requires firewallPolicies",
+                None,
+            ));
+        }
         if input.id.trim().is_empty()
             || input.id.len() > 256
             || matches!(input.id.as_str(), "." | "..")
@@ -8195,7 +8213,19 @@ impl UnifiMcp {
             .network_policy_detail(&site_id, input.kind.collection(), &input.id)
             .await
             .map_err(api_error)?;
+        let source_selection = if input.include_source_selection {
+            if record["id"] != input.id {
+                return Err(McpError::invalid_params(
+                    "controller returned a different policy",
+                    None,
+                ));
+            }
+            Some(self.source_selection(&record).await?)
+        } else {
+            None
+        };
         network_policy_detail_result(NetworkPolicyDetailOutput {
+            source_selection,
             record: Some(record),
             record_in_content: None,
         })
@@ -8238,6 +8268,10 @@ impl UnifiMcp {
             requested,
             input.confirm,
         )?;
+        if matches!(plan.operation, NetworkPolicyWriteOperation::Update) {
+            self.guard_policy_replacement(plan.id.as_deref().expect("validated id"))
+                .await?;
+        }
         self.network_policy_write(plan).await
     }
 
@@ -8299,6 +8333,7 @@ impl UnifiMcp {
             .await
             .map_err(api_error)?;
         network_policy_detail_result(NetworkPolicyDetailOutput {
+            source_selection: None,
             record: Some(record),
             record_in_content: None,
         })
@@ -8408,6 +8443,7 @@ impl UnifiMcp {
             .await
             .map_err(api_error)?;
         network_policy_detail_result(NetworkPolicyDetailOutput {
+            source_selection: None,
             record: Some(record),
             record_in_content: None,
         })
@@ -8886,6 +8922,7 @@ impl UnifiMcp {
             .is_some_and(|value| value.to_string().len() > STRUCTURED_CONTENT_TARGET_BYTES)
         {
             return network_policy_detail_result(NetworkPolicyDetailOutput {
+                source_selection: None,
                 record: Some(Value::Object(record)),
                 record_in_content: None,
             });
@@ -9607,6 +9644,10 @@ impl UnifiMcp {
         let started = tokio::time::Instant::now();
         reject_unknown_change_fields(params, FIREWALL_POLICY_CHANGE_FIELDS)?;
         let input = parse::<FirewallPoliciesUpdateInput>(params)?;
+        legacy_configuration::validate_id(&input.policy)?;
+        if let Some(edit) = &input.device {
+            edit.validate(&input.changes)?;
+        }
         let requested: Map<String, Value> = [
             ("enabled", input.changes.enabled),
             ("loggingEnabled", input.changes.logging_enabled),
@@ -9614,7 +9655,7 @@ impl UnifiMcp {
         .into_iter()
         .filter_map(|(field, value)| value.map(|value| (field.to_owned(), Value::Bool(value))))
         .collect();
-        if requested.is_empty() {
+        if requested.is_empty() && input.device.is_none() {
             return Err(McpError::invalid_params(
                 "changes names no field to change",
                 None,
@@ -9642,6 +9683,23 @@ impl UnifiMcp {
         }
         let before_response_text = before_response.to_string();
         let before = policy_projection(&record);
+        let enabled_changes = input
+            .changes
+            .enabled
+            .is_some_and(|wanted| record.get("enabled").and_then(Value::as_bool) != Some(wanted));
+        if input.device.is_some()
+            || (enabled_changes
+                && record
+                    .get("source")
+                    .is_some_and(|s| s["trafficFilter"]["type"] == "MAC_ADDRESS"))
+        {
+            let policy = self.native_policy(&record).await?;
+            if input.device.is_some() || policy["source"]["matching_target"] == "CLIENT" {
+                return self
+                    .update_device_policy(&input, &record, policy, started)
+                    .await;
+            }
+        }
         let warnings = input
             .changes
             .enabled
@@ -9699,10 +9757,6 @@ impl UnifiMcp {
         // A change to enabled requires full replacement. Logging can use the
         // partial route when enabled needs no change. Full replacement retains
         // the original bytes of every unrequested controller property.
-        let enabled_changes = input
-            .changes
-            .enabled
-            .is_some_and(|wanted| record.get("enabled").and_then(Value::as_bool) != Some(wanted));
         let (response_status, response_body) = if enabled_changes {
             let mut sent = raw;
             for (field, value) in &requested {
@@ -14190,8 +14244,14 @@ fn network_policy_detail_result(
         .is_some_and(|value| value.to_string().len() > STRUCTURED_CONTENT_TARGET_BYTES)
     {
         let record = output.record.take().expect("policy record exists");
+        let selection = output.source_selection.take();
         output.record_in_content = Some(true);
         let mut result = structured(output)?;
+        if let Some(selection) = selection {
+            result
+                .content
+                .push(ContentBlock::text(format!("sourceSelection: {selection}")));
+        }
         result
             .content
             .push(ContentBlock::text(format!("record: {record}")));
