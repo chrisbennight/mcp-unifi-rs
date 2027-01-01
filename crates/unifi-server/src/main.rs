@@ -1,4 +1,4 @@
-use std::net::IpAddr;
+use std::net::{IpAddr, SocketAddr};
 
 use anyhow::{Context, Result};
 use clap::{Parser, ValueEnum};
@@ -120,10 +120,15 @@ async fn main() -> Result<()> {
         .context("bind listener")?;
     let address = listener.local_addr().context("read bound address")?;
     info!(%address, "UniFi MCP listening");
-    let result = axum::serve(listener, router)
-        .with_graceful_shutdown(shutdown(cancellation.clone()))
-        .await
-        .context("serve HTTP");
+    // The approval page trusts only exact proxy socket addresses, so the
+    // router needs each connection's peer address.
+    let result = axum::serve(
+        listener,
+        router.into_make_service_with_connect_info::<SocketAddr>(),
+    )
+    .with_graceful_shutdown(shutdown(cancellation.clone()))
+    .await
+    .context("serve HTTP");
     cancellation.cancel();
     if let Some(task) = task {
         task.await?;

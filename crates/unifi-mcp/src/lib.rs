@@ -9,6 +9,7 @@
 //! reading back, and report
 //! incomplete verification alongside the controller's response.
 
+pub mod approval;
 pub mod handler;
 pub mod mutation;
 pub mod registry;
@@ -23,6 +24,7 @@ pub use registry::{
 /// extensions.
 #[derive(Debug, Clone)]
 pub struct IdentityPrincipal {
+    pub issuer: String,
     pub subject: String,
     pub groups: Vec<String>,
 }

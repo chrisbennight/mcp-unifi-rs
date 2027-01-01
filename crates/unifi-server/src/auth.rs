@@ -89,6 +89,8 @@ pub enum AuthConfigError {
     InvalidIdentitySettings,
     #[error("failed to construct the identity verification client")]
     IdentityClient,
+    #[error("the approval page could not get random bytes")]
+    ApprovalEntropy,
 }
 
 fn validate_bearer(value: &str) -> Result<(), AuthConfigError> {
@@ -284,6 +286,7 @@ impl IdentityVerifier {
             return Err(IdentityError::Invalid);
         }
         Ok(IdentityPrincipal {
+            issuer: self.settings.issuer.clone(),
             subject: claims.sub,
             groups: claims.groups,
         })
@@ -520,6 +523,7 @@ impl AuthentikVerifier {
             return Err(IdentityError::Invalid);
         }
         Ok(IdentityPrincipal {
+            issuer: self.settings.issuer.clone(),
             subject: claims.sub,
             groups: Vec::new(),
         })
@@ -1567,6 +1571,8 @@ mod tests {
 
     #[tokio::test]
     async fn misses_do_not_shorten_the_backoff_while_fetches_fail() {
+        // Generating the key can outlast the retry delay, so do it first.
+        test_rsa_key();
         let server = MockServer::start().await;
         Mock::given(method("GET"))
             .respond_with(ResponseTemplate::new(503))

@@ -42,7 +42,8 @@ use unifi_api::{
 use zeroize::Zeroizing;
 
 use crate::{
-    IdentityPrincipal,
+    IdentityPrincipal, ToolSurface,
+    approval::Check,
     handler::UnifiMcp,
     mutation::{self, FieldOutcome, PlannedChange},
     registry::{ToolBehavior, ToolKind, ToolSpec},
@@ -5018,14 +5019,10 @@ impl UnifiMcp {
     ///
     /// Returns a caller error for unknown names or schema-violating arguments.
     /// Upstream faults preserve the complete accepted controller error body.
-    #[expect(
-        clippy::too_many_lines,
-        reason = "exhaustive dispatch states the handler for every registered tool"
-    )]
     pub async fn call(
         &self,
         params: &CallToolRequestParams,
-        _principal: Option<&IdentityPrincipal>,
+        principal: Option<&IdentityPrincipal>,
     ) -> Result<CallToolResult, McpError> {
         let spec = crate::registry::tools_for_surface(self.surface())
             .find(|spec| spec.name == params.name.as_ref())
@@ -5035,6 +5032,46 @@ impl UnifiMcp {
                     None,
                 )
             })?;
+        let Some(approval) = self
+            .approval()
+            .filter(|_| spec.kind.requires_write_access())
+        else {
+            return self.run(spec, params).await;
+        };
+        let refusal = match approval.check(spec, params, principal)? {
+            Check::Run(call) => return self.run(spec, &call).await,
+            Check::Refuse(refusal) => *refusal,
+            Check::Ask(call) => {
+                // A call its own preview refuses never asks a person.
+                let mut preview = call.clone();
+                preview
+                    .arguments
+                    .get_or_insert_default()
+                    .insert("confirm".to_owned(), Value::Bool(false));
+                let previewed = self.run(spec, &preview).await?;
+                if previewed.is_error == Some(true) {
+                    return Ok(previewed);
+                }
+                let console = match self.surface() {
+                    ToolSurface::Network => self.controller_name(),
+                    ToolSurface::Protect => self.protect_name(),
+                };
+                approval.ask(spec, console, &call, principal)
+            }
+        };
+        // The approval token in a refusal is a credential.
+        Ok(trust_annotated(refusal, spec.behavior.result_sensitive()))
+    }
+
+    #[expect(
+        clippy::too_many_lines,
+        reason = "exhaustive dispatch states the handler for every registered tool"
+    )]
+    async fn run(
+        &self,
+        spec: &ToolSpec,
+        params: &CallToolRequestParams,
+    ) -> Result<CallToolResult, McpError> {
         let result = match spec.kind {
             ToolKind::NetworkOverview => self.network_overview(params).await,
             ToolKind::ClientsSearch => self.clients_search(params).await,

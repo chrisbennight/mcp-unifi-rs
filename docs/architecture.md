@@ -156,6 +156,27 @@ contracts:
   one; the read-back reports which fields persisted instead of guessing from
   the acknowledgement.
 
+### Human approval
+
+When an operator [enables it](configuration.md#human-approval-optional), a call
+of any write tool with `confirm: true` needs a named person's approval. Reads
+and previews do not. The server first runs the call as a preview, so a call the
+preview refuses never asks a person. It then returns an `approval_required`
+error with the address of the approvals page and a token, and sends no write.
+After a person approves, the same call with `approval_token` added runs once.
+
+An approval covers the tool, its exact arguments, and the caller's issuer and
+subject. It is used up before the write is sent, so it is spent even if the
+write fails. A refused call sends no write and gives an `approval.reason`:
+`pending`, `denied`, `expired`, `consumed`, `requestMismatch` (another tool,
+other arguments, or another caller), `unknownSession` (or the server
+restarted), `capacity` (too much is waiting already), or `entropyUnavailable`.
+A request too large to show in full is refused with `approval_not_showable`.
+
+The page shows every argument. Credentials appear only as present with their
+length, and an uploaded file as the length and SHA-256 of its base64 text.
+Requests are kept in memory, and decisions are logged with the approver's name.
+
 ### Voucher readback
 
 The official voucher list and detail endpoints return codes. `vouchers_create`

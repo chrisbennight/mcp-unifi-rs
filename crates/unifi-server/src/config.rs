@@ -1,4 +1,4 @@
-use std::{env, sync::Arc, time::Duration};
+use std::{env, net::IpAddr, sync::Arc, time::Duration};
 
 use thiserror::Error;
 use unifi_api::{TlsMode, pinning};
@@ -29,7 +29,23 @@ pub struct Settings {
     /// Optional acceptance of Authentik tokens exchanged by Tyk; `None` keeps
     /// only the static bearer and gateway identity path.
     pub authentik: Option<IdentityVerifierSettings>,
+    /// Present only when confirmed writes need a named person's approval.
+    pub approval: Option<ApprovalSettings>,
     pub runtime: RuntimeSettings,
+}
+
+/// Operator settings for the human approval page behind the sign-in proxy.
+pub struct ApprovalSettings {
+    /// Public approval origin, without path, query, or credentials.
+    pub public_url: Url,
+    /// Credential the sign-in proxy adds on approval routes; never an MCP
+    /// credential.
+    pub proxy_bearer: Zeroizing<String>,
+    /// Exact socket peer addresses allowed to assert an approver's identity.
+    pub trusted_proxy_ips: Vec<IpAddr>,
+    pub approver_users: Vec<String>,
+    pub pending_ttl: Duration,
+    pub once_ttl: Duration,
 }
 
 /// Upstream configuration for the one console family this process serves.
@@ -154,6 +170,8 @@ impl Settings {
             &required(environment, "UNIFI_MCP_IDENTITY_JWKS_URL")?,
         )?;
 
+        let bearers = Arc::new(GatewayBearers::from_protected(current, previous)?);
+
         Ok(Self {
             host: listener.host,
             port: listener.port,
@@ -191,7 +209,8 @@ impl Settings {
                 1024,
                 4 * 1024 * 1024,
             )?,
-            bearers: Arc::new(GatewayBearers::from_protected(current, previous)?),
+            approval: approval_settings(environment, &bearers)?,
+            bearers,
             identity: {
                 let identity = IdentityVerifierSettings {
                     jwks_url,
@@ -314,6 +333,100 @@ fn authentik_settings(
             ))
         }
     }
+}
+
+/// Read the human approval settings. Approval is off unless
+/// `UNIFI_MCP_HUMAN_APPROVAL_ENABLED` is `true`; an enabled configuration that
+/// is incomplete or invalid is a startup error.
+fn approval_settings(
+    environment: &EnvironmentLookup<'_>,
+    bearers: &GatewayBearers,
+) -> Result<Option<ApprovalSettings>, SettingsError> {
+    const ENABLED: &str = "UNIFI_MCP_HUMAN_APPROVAL_ENABLED";
+    const PUBLIC_URL: &str = "UNIFI_MCP_APPROVAL_PUBLIC_URL";
+    const PROXY_BEARER: &str = "UNIFI_MCP_APPROVAL_PROXY_BEARER";
+    const PROXY_IPS: &str = "UNIFI_MCP_APPROVAL_TRUSTED_PROXY_IPS";
+    const APPROVERS: &str = "UNIFI_MCP_APPROVAL_APPROVER_USERS";
+    let invalid = |variable, message: &str| SettingsError::Invalid {
+        variable,
+        message: message.into(),
+    };
+    // An unreadable value must not turn approval off.
+    let enabled = match environment(ENABLED) {
+        Err(env::VarError::NotPresent) => false,
+        Ok(value) if value.is_empty() => false,
+        value => value
+            .ok()
+            .and_then(|value| value.parse().ok())
+            .ok_or_else(|| invalid(ENABLED, "must be true or false"))?,
+    };
+    if !enabled {
+        return Ok(None);
+    }
+    let public_url = parse_url(PUBLIC_URL, &required(environment, PUBLIC_URL)?)?;
+    if public_url.as_str() != format!("{}/", public_url.origin().ascii_serialization())
+        || !(public_url.scheme() == "https"
+            || public_url.scheme() == "http" && is_loopback_host(&public_url))
+    {
+        return Err(invalid(
+            PUBLIC_URL,
+            "must be a bare HTTPS origin, or HTTP on loopback",
+        ));
+    }
+    let proxy_bearer = required_secret(environment, PROXY_BEARER)?;
+    // The proxy sends it in an HTTP header, so other characters never match.
+    if proxy_bearer.len() < 32
+        || !proxy_bearer.bytes().all(|byte| byte.is_ascii_graphic())
+        || bearers.accepts(proxy_bearer.as_bytes())
+    {
+        return Err(invalid(
+            PROXY_BEARER,
+            "must be at least 32 visible ASCII characters and differ from the gateway bearers",
+        ));
+    }
+    let list = |variable, default: &str| -> Vec<String> {
+        value_or(environment, variable, default)
+            .split(',')
+            .map(|entry| entry.trim().to_owned())
+            .filter(|entry| !entry.is_empty())
+            .collect()
+    };
+    let trusted_proxy_ips = list(PROXY_IPS, "127.0.0.1,::1")
+        .iter()
+        .map(|entry| {
+            entry
+                .parse::<IpAddr>()
+                .map(|address| address.to_canonical())
+        })
+        .collect::<Result<Vec<_>, _>>()
+        .ok()
+        .filter(|addresses| !addresses.is_empty())
+        .ok_or_else(|| invalid(PROXY_IPS, "must list exact IP addresses"))?;
+    let approver_users = list(APPROVERS, "");
+    // The proxy sends the name in an HTTP header, so others never match.
+    if approver_users.is_empty() || !approver_users.iter().all(|user| user.is_ascii()) {
+        return Err(invalid(APPROVERS, "must name at least one ASCII username"));
+    }
+    Ok(Some(ApprovalSettings {
+        public_url,
+        proxy_bearer,
+        trusted_proxy_ips,
+        approver_users,
+        pending_ttl: Duration::from_secs(parse_number(
+            environment,
+            "UNIFI_MCP_APPROVAL_PENDING_TTL_SECONDS",
+            900,
+            1,
+            86_400,
+        )?),
+        once_ttl: Duration::from_secs(parse_number(
+            environment,
+            "UNIFI_MCP_APPROVAL_ONCE_TTL_SECONDS",
+            300,
+            1,
+            3_600,
+        )?),
+    }))
 }
 
 fn surface_from_environment(
@@ -755,6 +868,7 @@ pub(crate) mod test_support {
                 cache_ttl: Duration::from_mins(1),
             },
             authentik: None,
+            approval: None,
             runtime: RuntimeSettings::Network(controller()),
         }
     }
@@ -904,6 +1018,51 @@ mod tests {
                 ..
             })
         ));
+    }
+
+    #[test]
+    fn approval_is_off_unless_enabled_and_complete_when_enabled() {
+        const ENABLED: &str = "UNIFI_MCP_HUMAN_APPROVAL_ENABLED";
+        const URL: &str = "UNIFI_MCP_APPROVAL_PUBLIC_URL";
+        const BEARER: &str = "UNIFI_MCP_APPROVAL_PROXY_BEARER";
+        const IPS: &str = "UNIFI_MCP_APPROVAL_TRUSTED_PROXY_IPS";
+        const USERS: &str = "UNIFI_MCP_APPROVAL_APPROVER_USERS";
+        let load = |changed: &'static str, value: &'static str| {
+            Settings::from_environment(&move |variable| match variable {
+                _ if variable == changed => Ok(value.to_owned()),
+                ENABLED => Ok("true".to_owned()),
+                URL => Ok("https://approvals.example.test".to_owned()),
+                BEARER => Ok("approval-proxy-bearer-0123456789abcdef".to_owned()),
+                USERS => Ok("alice, carol".to_owned()),
+                _ => complete_environment(variable),
+            })
+            .map(|settings| settings.approval)
+        };
+        assert!(load(ENABLED, "false").expect("settings").is_none());
+        assert!(load(ENABLED, "").expect("settings").is_none());
+        let approval = load(ENABLED, "true").expect("settings").expect("enabled");
+        assert_eq!(approval.approver_users, ["alice", "carol"]);
+        assert_eq!(approval.trusted_proxy_ips.len(), 2);
+        assert_eq!(approval.pending_ttl.as_secs(), 900);
+        assert_eq!(approval.once_ttl.as_secs(), 300);
+        for (variable, value) in [
+            (ENABLED, "yes"),
+            (URL, ""),
+            (URL, "http://approvals.example.test"),
+            (URL, "https://approvals.example.test/path"),
+            (BEARER, ""),
+            (BEARER, "short"),
+            (BEARER, "approval-proxy-bearer-0123456789abcdef\n"),
+            (BEARER, "0123456789abcdef0123456789abcdef"),
+            (IPS, "10.0.0.0/8"),
+            (IPS, ","),
+            (USERS, ""),
+            (USERS, "zoë"),
+            ("UNIFI_MCP_APPROVAL_PENDING_TTL_SECONDS", "0"),
+            ("UNIFI_MCP_APPROVAL_ONCE_TTL_SECONDS", "3601"),
+        ] {
+            assert!(load(variable, value).is_err(), "{variable}={value:?}");
+        }
     }
 
     #[test]

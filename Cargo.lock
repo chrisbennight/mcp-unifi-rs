@@ -3113,6 +3113,7 @@ version = "0.1.0"
 dependencies = [
  "base64 0.22.1",
  "futures-util",
+ "getrandom 0.4.3",
  "http",
  "image",
  "jsonschema",
@@ -3120,6 +3121,7 @@ dependencies = [
  "schemars",
  "serde",
  "serde_json",
+ "sha2 0.10.9",
  "tokio",
  "tokio-tungstenite",
  "tracing",
@@ -3140,6 +3142,7 @@ dependencies = [
  "base64 0.22.1",
  "clap",
  "ed25519-dalek",
+ "getrandom 0.4.3",
  "jsonwebtoken",
  "reqwest",
  "rmcp",

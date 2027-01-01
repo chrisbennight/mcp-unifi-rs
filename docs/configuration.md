@@ -200,6 +200,29 @@ names an unknown key is refused and asks for one early refresh; early refreshes
 start at least thirty seconds after the previous fetch attempt, and while
 fetches are failing only the retry schedule starts a fetch.
 
+### Human approval (optional)
+
+With these settings, each confirmed write needs a named person's approval on a
+page this server serves at `/approval`; see
+[human approval](architecture.md#human-approval). An incomplete or invalid set
+stops the server at startup. Stdio and direct HTTP ignore these settings.
+
+| Variable | Requirement | Meaning |
+| --- | --- | --- |
+| `UNIFI_MCP_HUMAN_APPROVAL_ENABLED` | Optional | `true` enables approval; default `false` |
+| `UNIFI_MCP_APPROVAL_PUBLIC_URL` | Required when enabled | Origin people open, without a path; HTTPS, or HTTP on loopback |
+| `UNIFI_MCP_APPROVAL_PROXY_BEARER` | Required when enabled | Secret the sign-in proxy adds; at least 32 visible ASCII characters, different from the gateway bearers |
+| `UNIFI_MCP_APPROVAL_APPROVER_USERS` | Required when enabled | Comma-separated usernames that may decide |
+| `UNIFI_MCP_APPROVAL_TRUSTED_PROXY_IPS` | Optional | Exact proxy addresses; default `127.0.0.1,::1` |
+| `UNIFI_MCP_APPROVAL_PENDING_TTL_SECONDS` | Optional | Time to decide; default 900, at most 86400 |
+| `UNIFI_MCP_APPROVAL_ONCE_TTL_SECONDS` | Optional | Time to use an approval; default 300, at most 3600 |
+
+Put the page behind a sign-in proxy that admits people only, removes any
+`Authorization` and `X-Authentik-Username` the client sent, and then adds
+`Authorization: Bearer <approval proxy bearer>` and the verified
+`X-Authentik-Username`. It must keep the public `Host` and the browser's
+`Origin`. Route only `/approval` and paths under it, never `/mcp`.
+
 Operators own deployment-specific gateway policy and secret-provider settings.
 This repository supplies the executable, examples, and the manifest scaffold
 from `mcp-unifi-rs --emit-gateway-manifest`. The scaffold is not a published

@@ -20,9 +20,13 @@ use tower_http::{timeout::TimeoutLayer, trace::TraceLayer};
 use unifi_api::{
     ApiError, ControllerConfig, IntegrationClient, LegacyClient, LegacyConfig, ProtectClient,
 };
-use unifi_mcp::UnifiMcp;
+use unifi_mcp::{
+    UnifiMcp,
+    approval::{ApprovalLimits, ApprovalService},
+};
 
 use crate::{
+    approval_page::ApprovalSite,
     auth::{AuthentikVerifier, IdentityVerifier, IngressAuth, require_gateway},
     config::{RuntimeSettings, Settings},
 };
@@ -110,14 +114,25 @@ struct HealthResponse {
 ///
 /// # Errors
 ///
-/// Returns an error when the identity verifier cannot be constructed safely.
+/// Returns an error when the identity verifier cannot be constructed safely,
+/// or the approval page cannot get random bytes for its anti-forgery tokens.
 pub fn build_router(
     settings: &Settings,
     handler: UnifiMcp,
     cancellation: &CancellationToken,
 ) -> Result<Router, crate::auth::AuthConfigError> {
-    let handler =
-        handler.with_request_limits(settings.max_concurrent_requests, settings.request_timeout);
+    let approval = settings.approval.as_ref().map(|approval| {
+        Arc::new(ApprovalService::new(
+            &approval.public_url,
+            ApprovalLimits {
+                pending_ttl: approval.pending_ttl,
+                once_ttl: approval.once_ttl,
+            },
+        ))
+    });
+    let handler = handler
+        .with_request_limits(settings.max_concurrent_requests, settings.request_timeout)
+        .with_approval(approval.clone());
     let verifier = IdentityVerifier::new(settings.identity.clone())?;
     let authentik = settings
         .authentik
@@ -155,10 +170,13 @@ pub fn build_router(
             settings.request_timeout,
         ));
 
-    Ok(Router::new()
-        .route("/healthz", get(healthz))
-        .merge(mcp)
-        .layer(TraceLayer::new_for_http()))
+    let mut router = Router::new().route("/healthz", get(healthz)).merge(mcp);
+    if let (Some(service), Some(approval)) = (approval, settings.approval.as_ref()) {
+        let site = ApprovalSite::new(service, approval)
+            .map_err(|_| crate::auth::AuthConfigError::ApprovalEntropy)?;
+        router = router.merge(site.router());
+    }
+    Ok(router.layer(TraceLayer::new_for_http()))
 }
 
 async fn enforce_body_limit(State(limit): State<usize>, request: Request, next: Next) -> Response {
