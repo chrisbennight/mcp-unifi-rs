@@ -955,11 +955,11 @@ async fn network_edit_keeps_single_mac_binding_until_explicitly_cleared() {
 
 #[tokio::test]
 async fn leaving_devices_verifies_that_the_native_selection_was_removed() {
-    for mismatch in ["retained", "none", "binding", "disabled"] {
+    for mismatch in ["retained", "none", "binding", "disabled", "full"] {
         let server = MockServer::start().await;
         mount_site(&server).await;
         native_login(&server).await;
-        let (mut record, mut native) = selection_pair(true);
+        let (mut record, mut native) = selection_pair(mismatch != "full");
         let route = format!("{PREFIX}/sites/{SITE_ID}/firewall/policies/{POLICY_ID}");
         Mock::given(method("GET"))
             .and(path(&route))
@@ -985,7 +985,7 @@ async fn leaving_devices_verifies_that_the_native_selection_was_removed() {
             .expect(1)
             .mount(&server)
             .await;
-        if mismatch != "retained" {
+        if !matches!(mismatch, "retained" | "full") {
             native["source"]["matching_target"] = json!("ANY");
             native["source"]["matching_target_type"] = json!("ANY");
             native["source"]
@@ -1001,11 +1001,15 @@ async fn leaving_devices_verifies_that_the_native_selection_was_removed() {
             native["source"]["mac"] = json!("02:00:00:00:00:02");
         }
         native_rows(&server, &native, 1).await;
-        let result = configure(
-            &handler_for(&server),
-            json!({"operation":"update","id":POLICY_ID,"confirm":true,"edit":{"source":edit}}),
-        )
-        .await;
+        let mut request = json!({"operation":"update","id":POLICY_ID,"confirm":true});
+        if mismatch == "full" {
+            record.as_object_mut().unwrap().remove("id");
+            record.as_object_mut().unwrap().remove("index");
+            request["policy"] = record;
+        } else {
+            request["edit"] = json!({"source":edit});
+        }
+        let result = configure(&handler_for(&server), request).await;
         assert_eq!(result["verified"], mismatch == "none");
     }
 }

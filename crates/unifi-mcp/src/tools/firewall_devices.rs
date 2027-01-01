@@ -6,9 +6,9 @@ use std::collections::BTreeSet;
 use super::{
     BoundedMessage, CallToolResult, Deserialize, FIREWALL_UPDATE_READBACK_BUDGET,
     FIREWALL_UPDATE_RESPONSE_RESERVE, FirewallPoliciesUpdateInput, FirewallPoliciesUpdateOutput,
-    FirewallPolicyChanges, JsonSchema, Map, McpError, NetworkPolicyCollection, RecordFingerprint,
-    UnifiMcp, Value, api_error, bounded_policy_view, bounded_text, firewall_policy_warnings,
-    firewall_update_result, is_client_address, json, legacy_configuration, mutation, normalize_mac,
+    FirewallPolicyChanges, JsonSchema, Map, McpError, RecordFingerprint, UnifiMcp, Value,
+    api_error, bounded_policy_view, bounded_text, firewall_policy_warnings, firewall_update_result,
+    is_client_address, json, legacy_configuration, mutation, normalize_mac,
     policy_view_from_record, unrequested_changes,
 };
 
@@ -200,31 +200,28 @@ impl UnifiMcp {
         Ok(policy)
     }
 
-    pub(super) async fn guard_policy_replacement(&self, id: &str) -> Result<(), McpError> {
-        let record = self
-            .integration()
-            .network_policy_detail(
-                &self.site_id().await?,
-                NetworkPolicyCollection::FirewallPolicies,
-                id,
-            )
-            .await
-            .map_err(api_error)?;
+    pub(super) async fn guard_policy_replacement(
+        &self,
+        id: &str,
+    ) -> Result<Option<Value>, McpError> {
+        let mut record = self.official_policy(id).await?;
         if record["id"] != id || !record["source"].is_object() {
             return Err(unknown());
         }
-        if record["source"]["trafficFilter"]["type"] == "MAC_ADDRESS"
-            && self
-                .native_policy(record.as_object().ok_or_else(unknown)?)
-                .await?["source"]["matching_target"]
-                == "CLIENT"
-        {
+        if record["source"]["trafficFilter"]["type"] != "MAC_ADDRESS" {
+            return Ok(None);
+        }
+        let native = self
+            .native_policy(record.as_object().ok_or_else(unknown)?)
+            .await?;
+        if native["source"]["matching_target"] == "CLIENT" {
             return Err(McpError::invalid_params(
                 "replacement would erase selected devices, use firewall_policies_configure with edit to change modes explicitly",
                 None,
             ));
         }
-        Ok(())
+        record["sourceSelection"] = json!({"mode":"macs","nativeId":native["_id"]});
+        Ok(Some(record))
     }
 
     pub(super) async fn source_selection(&self, record: &Value) -> Result<Value, McpError> {

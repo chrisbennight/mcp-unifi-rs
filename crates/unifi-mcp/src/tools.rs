@@ -8300,7 +8300,7 @@ impl UnifiMcp {
             .map(serde_json::to_value)
             .transpose()
             .map_err(|error| McpError::invalid_params(error.to_string(), None))?;
-        let plan = policy_write_plan(
+        let mut plan = policy_write_plan(
             NetworkPolicyKind::FirewallPolicies,
             input.operation,
             input.id,
@@ -8308,7 +8308,8 @@ impl UnifiMcp {
             input.confirm,
         )?;
         if matches!(plan.operation, NetworkPolicyWriteOperation::Update) {
-            self.guard_policy_replacement(plan.id.as_deref().expect("validated id"))
+            plan.before = self
+                .guard_policy_replacement(plan.id.as_deref().expect("validated id"))
                 .await?;
         }
         self.network_policy_write(plan).await

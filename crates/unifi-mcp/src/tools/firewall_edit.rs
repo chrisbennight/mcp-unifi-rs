@@ -369,7 +369,7 @@ impl Edit {
 }
 
 impl UnifiMcp {
-    async fn official_policy(&self, id: &str) -> Result<Value, McpError> {
+    pub(super) async fn official_policy(&self, id: &str) -> Result<Value, McpError> {
         self.integration()
             .network_policy_detail(
                 &self.site_id().await?,
