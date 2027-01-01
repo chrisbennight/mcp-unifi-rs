@@ -1300,7 +1300,7 @@ impl IntegrationClient {
             Err(ApiError::RateLimited {
                 retry_after: Some(delay),
                 ..
-            }) if delay <= self.timeout => {
+            }) if crate::http::retry_fits(delay, self.timeout) => {
                 tokio::time::sleep(delay).await;
                 self.send(self.request_with_query(Method::GET, segments, query)?)
                     .await?

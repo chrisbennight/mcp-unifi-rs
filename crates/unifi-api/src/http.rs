@@ -4,6 +4,7 @@
 use std::{future::Future, sync::Arc, time::Duration};
 
 use reqwest::{Method, RequestBuilder, Response, header::RETRY_AFTER};
+use tokio::time::Instant;
 use url::Url;
 
 use crate::{ApiError, BoundedMessage};
@@ -13,6 +14,7 @@ pub type SubmissionGuard = Arc<dyn Fn() -> bool + Send + Sync>;
 
 tokio::task_local! {
     static SUBMISSION_GUARD: SubmissionGuard;
+    static DEADLINE: Instant;
 }
 
 /// Run `future` and check `guard` immediately before each changing request it
@@ -20,6 +22,22 @@ tokio::task_local! {
 /// be withdrawn.
 pub async fn with_submission_guard<F: Future>(guard: SubmissionGuard, future: F) -> F::Output {
     SUBMISSION_GUARD.scope(guard, future).await
+}
+
+/// Run `future`, which the caller stops at `deadline`. A rate-limited read
+/// whose `Retry-After` ends later returns the controller's answer at once
+/// instead of sleeping until it is stopped.
+pub async fn with_deadline<F: Future>(deadline: Instant, future: F) -> F::Output {
+    DEADLINE.scope(deadline, future).await
+}
+
+/// Whether waiting `delay` for one retry ends within the controller timeout
+/// and before the caller's deadline.
+pub(crate) fn retry_fits(delay: Duration, timeout: Duration) -> bool {
+    delay <= timeout
+        && DEADLINE
+            .try_with(|deadline| Instant::now() + delay < *deadline)
+            .unwrap_or(true)
 }
 
 pub(crate) async fn send(request: RequestBuilder) -> Result<Response, ApiError> {

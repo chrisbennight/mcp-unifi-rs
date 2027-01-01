@@ -555,6 +555,30 @@ async fn rate_limited_reads_retry_once_after_the_named_delay() {
 }
 
 #[tokio::test]
+async fn a_rate_limited_read_does_not_wait_past_the_callers_deadline() {
+    let server = MockServer::start().await;
+    Mock::given(method("GET"))
+        .and(path(format!("{PREFIX}/info")))
+        .respond_with(
+            ResponseTemplate::new(429)
+                .insert_header("Retry-After", "1")
+                .set_body_json(serde_json::json!({"message":"controller says wait"})),
+        )
+        .expect(1)
+        .mount(&server)
+        .await;
+
+    let deadline = tokio::time::Instant::now() + Duration::from_millis(900);
+    let error = unifi_api::with_deadline(deadline, client_for(&server).info())
+        .await
+        .expect_err("rate limited");
+    assert!(
+        error.to_string().contains("controller says wait"),
+        "{error}"
+    );
+}
+
+#[tokio::test]
 async fn rate_limited_reads_without_an_acceptable_delay_surface_the_error() {
     let server = MockServer::start().await;
     Mock::given(method("GET"))

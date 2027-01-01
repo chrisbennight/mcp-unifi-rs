@@ -351,8 +351,12 @@ impl ServerHandler for UnifiMcp {
         let _permit = self.requests.try_acquire().map_err(|_| {
             McpError::internal_error("all UNIFI_MCP_MAX_CONCURRENT_REQUESTS request slots are in use; no tool action was started", None)
         })?;
-        tokio::time::timeout(self.request_timeout, self.call(&request, principal.as_ref()))
-            .await.map_err(|_| McpError::internal_error("request exceeded UNIFI_MCP_REQUEST_TIMEOUT_SECONDS; a confirmed mutation may have taken effect; inspect controller state before another action", None))?
+        let deadline = tokio::time::Instant::now() + self.request_timeout;
+        let call =
+            unifi_api::with_deadline(deadline, Box::pin(self.call(&request, principal.as_ref())));
+        tokio::time::timeout_at(deadline, call)
+            .await.unwrap_or_else(|_| Err(McpError::internal_error("request exceeded UNIFI_MCP_REQUEST_TIMEOUT_SECONDS; a confirmed mutation may have taken effect; inspect controller state before another action", None)))
+            .inspect_err(|error| tracing::warn!(tool = %request.name, error = %error.message, "tool call failed"))
             .map(CallToolResponse::from)
     }
 }

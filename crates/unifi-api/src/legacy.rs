@@ -1087,7 +1087,7 @@ impl LegacyClient {
             Err(ApiError::RateLimited {
                 retry_after: Some(delay),
                 ..
-            }) if delay <= self.timeout => {
+            }) if crate::http::retry_fits(delay, self.timeout) => {
                 tokio::time::sleep(delay).await;
                 self.execute_v2_read(site, tail, query).await
             }
@@ -1281,7 +1281,7 @@ impl LegacyClient {
             Err(ApiError::RateLimited {
                 retry_after: Some(delay),
                 ..
-            }) if delay <= self.timeout => {
+            }) if crate::http::retry_fits(delay, self.timeout) => {
                 tokio::time::sleep(delay).await;
                 self.execute_protect_event_thumbnail(event_id).await
             }
@@ -1374,7 +1374,7 @@ impl LegacyClient {
             Err(ApiError::RateLimited {
                 retry_after: Some(delay),
                 ..
-            }) if delay <= self.timeout => {
+            }) if crate::http::retry_fits(delay, self.timeout) => {
                 tokio::time::sleep(delay).await;
                 self.execute_protect_bootstrap::<T>().await
             }
@@ -1402,7 +1402,7 @@ impl LegacyClient {
             Err(ApiError::RateLimited {
                 retry_after: Some(delay),
                 ..
-            }) if delay <= self.timeout => {
+            }) if crate::http::retry_fits(delay, self.timeout) => {
                 tokio::time::sleep(delay).await;
                 self.execute_dpi(site).await
             }
@@ -1585,7 +1585,7 @@ impl LegacyClient {
             Err(ApiError::RateLimited {
                 retry_after: Some(delay),
                 ..
-            }) if delay <= self.timeout => {
+            }) if crate::http::retry_fits(delay, self.timeout) => {
                 tokio::time::sleep(delay).await;
                 self.execute_protect_events(start, end, limit).await
             }
@@ -1786,7 +1786,9 @@ impl LegacyClient {
             Err(ApiError::RateLimited {
                 retry_after: Some(delay),
                 ..
-            }) if class == RequestClass::IdempotentRead && delay <= self.timeout => {
+            }) if class == RequestClass::IdempotentRead
+                && crate::http::retry_fits(delay, self.timeout) =>
+            {
                 tokio::time::sleep(delay).await;
                 self.execute_with_status_bytes(class, method, site, tail, body.as_ref())
                     .await

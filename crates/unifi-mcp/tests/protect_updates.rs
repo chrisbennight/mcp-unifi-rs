@@ -295,7 +295,7 @@ async fn invalid_input_is_rejected_before_connection() {
     let short = handler.with_request_limits(1, Duration::from_millis(500));
     assert!(
         short
-            .call(&call(json!({"source":"events","durationMs":200})), None)
+            .call(&call(json!({"source":"events","durationMs":500})), None)
             .await
             .is_err()
     );

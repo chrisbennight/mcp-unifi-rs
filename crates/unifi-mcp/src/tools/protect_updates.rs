@@ -93,10 +93,10 @@ impl UnifiMcp {
         if input.duration_ms == 0
             || input.max_messages == 0
             || input.max_bytes == 0
-            || duration + Duration::from_secs(1) > self.request_timeout()
+            || duration >= self.request_timeout()
         {
             return Err(McpError::invalid_params(
-                "durationMs, maxMessages and maxBytes must be positive, and durationMs must leave one second in the server request deadline",
+                "durationMs, maxMessages and maxBytes must be positive, and durationMs must be shorter than UNIFI_MCP_REQUEST_TIMEOUT_SECONDS",
                 None,
             ));
         }

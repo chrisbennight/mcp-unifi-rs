@@ -158,6 +158,9 @@ header, a host or origin that is not listed, a wrong shared key, or the failed
 token check, such as an expired token, a wrong audience or actor, or a signing
 key that could not be fetched and why. The token itself is never included.
 
+Each failed tool call logs one `tool call failed` warning with the tool name and
+the full error, including the controller's status and message.
+
 Gateway Host defaults are the selected service name (`unifi-mcp` or
 `unifi-protect-mcp`), that name with port 8000, localhost, and 127.0.0.1. Override
 `UNIFI_MCP_ALLOWED_HOSTS` when the Host header differs. The Origin allowlist is

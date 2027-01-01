@@ -749,8 +749,8 @@ body. Input and result sensitivity metadata tells the gateway what to govern.
 
 Observe the official Protect device or event WebSocket subscription with
 `source: "devices"` or `"events"`. The observation window includes connection
-setup. `durationMs` defaults to 1000 and must leave one second within the
-server request deadline. `maxMessages` defaults to 50 and `maxBytes` to 65536;
+setup. `durationMs` defaults to 1000 and must be shorter than the server
+request timeout. `maxMessages` defaults to 50 and `maxBytes` to 65536;
 all three must be positive.
 
 Each message retains its entire original payload, including unknown fields.
