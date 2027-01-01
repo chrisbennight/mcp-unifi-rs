@@ -270,33 +270,39 @@ fn used_approvals_are_kept_only_for_the_retention_window() {
     assert!(service.store().views().is_empty());
 }
 
-#[test]
-fn capacity_is_bounded_and_refuses_new_requests() {
-    let clock = TestClock::new();
-    let service = service(&clock);
-    for _ in 0..MAX_SESSIONS {
-        request(&service);
-    }
-    let result = service.request(TOOL, &binding(), Vec::new());
-    let payload = payload(&result);
-    assert_eq!(payload["approval"]["reason"], "capacity");
-    assert!(payload["approval"].get("approvalToken").is_none());
-    assert_eq!(service.store().views().len(), MAX_SESSIONS);
+/// Ask for approval of a call shown with `size` bytes of text.
+fn sized(service: &ApprovalService, size: usize) -> Value {
+    let lines = vec![SummaryLine::new("x", "a".repeat(size))];
+    payload(&service.request(TOOL, &binding(), lines))
 }
 
 #[test]
 fn finished_requests_do_not_use_up_capacity() {
     let clock = TestClock::new();
     let service = service(&clock);
-    for _ in 0..MAX_SESSIONS {
-        let (_, id) = request(&service);
+    for _ in 0..3 {
+        assert_eq!(
+            sized(&service, MAX_HELD_BYTES / 2)["approval"]["reason"],
+            "required"
+        );
+        let id = service.store().views()[0].request_id.clone();
         service
             .store()
             .decide(&id, "alice", Decision::Deny)
             .unwrap();
     }
-    request(&service);
-    assert_eq!(service.store().views().len(), 1);
+}
+
+#[test]
+fn small_requests_count_towards_the_held_memory() {
+    let clock = TestClock::new();
+    let service = service(&clock);
+    let mut held = 0;
+    while sized(&service, 1)["approval"]["reason"] == "required" {
+        held += 1;
+    }
+    assert!(held > 256);
+    assert!(held * size_of::<Session>() <= MAX_HELD_BYTES);
 }
 
 /// A binding with other arguments than [`binding`] and the given caller.
@@ -413,24 +419,21 @@ fn decisions_for_unknown_requests_are_refused() {
 }
 
 #[test]
-fn summaries_are_bounded_as_shown_for_one_request_and_together() {
+fn held_requests_are_bounded_only_together() {
     let clock = TestClock::new();
     let service = service(&clock);
-    let ask = |size: usize| {
-        let lines = vec![SummaryLine::new("x", "a".repeat(size))];
-        payload(&service.request(TOOL, &binding(), lines))
-    };
-    let refused = ask(MAX_SUMMARY_BYTES);
+    let refused = sized(&service, MAX_HELD_BYTES);
     assert_eq!(refused["error"]["code"], "approval_not_showable");
     assert!(refused.get("approval").is_none());
     assert!(service.store().views().is_empty());
-    for _ in 0..MAX_HELD_SUMMARY_BYTES / MAX_SUMMARY_BYTES {
-        assert_eq!(ask(MAX_SUMMARY_BYTES - 1)["approval"]["reason"], "required");
-    }
-    assert_eq!(ask(1)["approval"]["reason"], "capacity");
-    // Text is released when its request is dropped.
+    let large = sized(&service, MAX_HELD_BYTES - 4096);
+    assert_eq!(large["approval"]["reason"], "required");
+    let refused = sized(&service, 4096);
+    assert_eq!(refused["approval"]["reason"], "capacity");
+    assert!(refused["approval"].get("approvalToken").is_none());
+    // Memory is released when its request is dropped.
     clock.advance(Duration::from_mins(30));
-    assert_eq!(ask(1)["approval"]["reason"], "required");
+    assert_eq!(sized(&service, 4096)["approval"]["reason"], "required");
 }
 
 #[test]

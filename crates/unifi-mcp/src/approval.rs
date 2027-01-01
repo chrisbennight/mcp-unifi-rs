@@ -41,13 +41,9 @@ use zeroize::Zeroizing;
 
 use crate::{IdentityPrincipal, ToolSpec};
 
-/// Live and recently finished requests kept at once, across every client.
-const MAX_SESSIONS: usize = 256;
-/// Labels and values of one request together, as shown.
-const MAX_SUMMARY_BYTES: usize = 128 * 1024;
-/// Labels and values of every held request together, as shown. This bounds the
-/// memory held and the size of one approval page response.
-const MAX_HELD_SUMMARY_BYTES: usize = 4 * 1024 * 1024;
+/// Memory of every held request together. This also bounds the size of one
+/// approval page response.
+const MAX_HELD_BYTES: usize = 4 * 1024 * 1024;
 const TOKEN_BYTES: usize = 32;
 /// Length of an encoded approval token. Tool schemas use it as the bound.
 const ENCODED_TOKEN_LEN: usize = 43;
@@ -208,24 +204,25 @@ impl SummaryLine {
     }
 }
 
-/// A summary within the size limit, written the way the page shows it.
+/// A summary written the way the page shows it, with the memory its request
+/// holds.
 struct ShownSummary {
     lines: Vec<SummaryLine>,
     bytes: usize,
 }
 
 impl ShownSummary {
-    /// Returns `None` when the whole summary is over the limit.
-    fn new(summary: Vec<SummaryLine>) -> Option<Self> {
+    /// `bytes` is what the request holds besides the summary. Returns `None`
+    /// when the request alone is over the limit.
+    fn new(summary: Vec<SummaryLine>, mut bytes: usize) -> Option<Self> {
         let mut lines = Vec::with_capacity(summary.len());
-        let mut bytes = 0;
         for line in summary {
             let line = SummaryLine {
                 label: escape(&line.label),
                 value: escape(&line.value),
             };
-            bytes += line.label.len() + line.value.len();
-            if bytes > MAX_SUMMARY_BYTES {
+            bytes += size_of::<SummaryLine>() + line.label.len() + line.value.len();
+            if bytes > MAX_HELD_BYTES {
                 return None;
             }
             lines.push(line);
@@ -281,7 +278,7 @@ struct Session {
     fingerprint: [u8; 32],
     caller: Value,
     summary: Vec<SummaryLine>,
-    summary_bytes: usize,
+    bytes: usize,
     deadline: Instant,
     state: ApprovalState,
     mode: Option<ApprovalMode>,
@@ -381,8 +378,8 @@ impl ApprovalStore {
         let request_id = random_id()?;
         let (mut sessions, now) = self.lock();
         let full = |sessions: &HashMap<[u8; 32], Session>| {
-            let held: usize = sessions.values().map(|session| session.summary_bytes).sum();
-            sessions.len() >= MAX_SESSIONS || held + summary.bytes > MAX_HELD_SUMMARY_BYTES
+            let held: usize = sessions.values().map(|session| session.bytes).sum();
+            held + summary.bytes > MAX_HELD_BYTES
         };
         if full(&sessions) {
             // Finished requests are kept only to explain a refused retry.
@@ -397,7 +394,7 @@ impl ApprovalStore {
             fingerprint: fingerprint(tool, binding),
             caller: binding["caller"].clone(),
             summary: summary.lines,
-            summary_bytes: summary.bytes,
+            bytes: summary.bytes,
             deadline: now + self.limits.pending_ttl,
             state: ApprovalState::Pending,
             mode: None,
@@ -616,7 +613,10 @@ impl ApprovalService {
         binding: &Value,
         summary: Vec<SummaryLine>,
     ) -> CallToolResult {
-        let Some(summary) = ShownSummary::new(summary) else {
+        let bytes = size_of::<([u8; 32], Session)>()
+            + ENCODED_TOKEN_LEN
+            + binding["caller"].to_string().len();
+        let Some(summary) = ShownSummary::new(summary, bytes) else {
             return approval_not_showable(tool);
         };
         match self.store.request(tool, binding, summary) {
@@ -737,7 +737,7 @@ fn approval_not_showable(tool: &'static str) -> CallToolResult {
         "error": {
             "code": "approval_not_showable",
             "tool": tool,
-            "message": format!("this call cannot be shown in full to an approver because it is longer than {MAX_SUMMARY_BYTES} bytes; no approval was requested and no change was sent to UniFi. Split it into smaller changes"),
+            "message": format!("this call cannot be shown in full to an approver because it needs more than {MAX_HELD_BYTES} bytes; no approval was requested and no change was sent to UniFi. Split it into smaller changes"),
         }
     }))
 }
