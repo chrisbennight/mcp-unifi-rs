@@ -56,10 +56,42 @@ fn ports(endpoint: &mut Value, next: &Value) -> Result<(), &'static str> {
     Ok(())
 }
 
-/// Check native port restrictions against an Integration policy. List ids
-/// belong to different namespaces, so Integration verifies the list identity.
+/// Check directly comparable traffic restrictions on a raw MAC readback.
+/// Integration verifies reference identities and Integration-only settings.
 #[must_use]
-pub fn ports_match(requested: &Value, native: &Value) -> bool {
+pub fn controls_match(requested: &Value, native: &Value) -> bool {
+    let mut expected = json!({});
+    if protocol(&mut expected, &requested["ipProtocolScope"], true).is_err()
+        || expected["ip_version"] != native["ip_version"]
+        || expected["protocol"] != native["protocol"]
+        || (expected["match_opposite_protocol"] == true)
+            != (native["match_opposite_protocol"] == true)
+        || (requested["ipsecFilter"] == "MATCH_ENCRYPTED") != (native["match_ip_sec"] == true)
+    {
+        return false;
+    }
+    if let Some(key) = icmp_field(&expected)
+        && expected[key].as_str().unwrap_or("ANY") != native[key].as_str().unwrap_or("ANY")
+    {
+        return false;
+    }
+    let states = &requested["connectionStateFilter"];
+    if states.is_null() {
+        if native["connection_state_type"].as_str().unwrap_or("ALL") != "ALL" {
+            return false;
+        }
+    } else if states != &native["connection_states"] || native["connection_state_type"] != "CUSTOM"
+    {
+        return false;
+    }
+    let times = schedule(&requested["schedule"]);
+    if times.as_object().is_none_or(|settings| {
+        settings
+            .iter()
+            .any(|(key, value)| native["schedule"][key] != *value)
+    }) {
+        return false;
+    }
     ["source", "destination"].into_iter().all(|side| {
         let filter = &requested[side]["trafficFilter"]["portFilter"];
         let mut expected = json!({});
@@ -179,12 +211,27 @@ fn schedule(input: &Value) -> Value {
     out
 }
 
-fn protocol(out: &mut Value, scope: &Value) -> Result<(), &'static str> {
-    out["ip_version"] = if scope["ipVersion"] == "IPV4_AND_IPV6" {
-        json!("BOTH")
-    } else {
-        scope["ipVersion"].clone()
-    };
+/// The applicable optional subtype field for a native protocol.
+#[must_use]
+pub fn icmp_field(policy: &Value) -> Option<&'static str> {
+    match policy["protocol"].as_str() {
+        Some("icmp" | "1") => Some("icmp_typename"),
+        Some("icmpv6" | "58") => Some("icmp_v6_typename"),
+        _ => None,
+    }
+}
+
+fn protocol(out: &mut Value, scope: &Value, full: bool) -> Result<(), &'static str> {
+    if let Some(version) = scope.get("ipVersion") {
+        out["ip_version"] = if version == "IPV4_AND_IPV6" {
+            json!("BOTH")
+        } else {
+            version.clone()
+        };
+    }
+    if !full && scope.get("protocolFilter").is_none() {
+        return Ok(());
+    }
     let filter = &scope["protocolFilter"];
     clear(out, &["icmp_typename", "icmp_v6_typename"]);
     out["protocol"] = match filter["type"].as_str() {
@@ -271,7 +318,7 @@ pub fn native_policy(
         out["schedule"] = schedule(&wanted["schedule"]);
     }
     if changed("ipProtocolScope") {
-        protocol(&mut out, &wanted["ipProtocolScope"])?;
+        protocol(&mut out, &wanted["ipProtocolScope"], before.is_none())?;
     }
     for side in ["source", "destination"] {
         let endpoint = &mut out[side];

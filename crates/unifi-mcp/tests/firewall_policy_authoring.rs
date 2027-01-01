@@ -612,15 +612,20 @@ async fn explicit_port_and_clear_edits_use_intent_even_if_public_state_already_m
     let server = MockServer::start().await;
     mount_site(&server).await;
     native_login(&server).await;
-    let (mut record, native) = selection_pair(true);
+    let (mut record, mut native) = selection_pair(true);
+    native["protocol"] = json!("tcp");
+    native["match_opposite_protocol"] = json!(true);
     let ports =
         json!({"type":"PORTS","items":[{"type":"PORT_NUMBER","value":443}],"matchOpposite":false});
     record["destination"]["trafficFilter"] = json!({"type":"PORT","portFilter":ports});
     official(&server, &record).await;
     native_rows(&server, &native, 1).await;
     let result = configure(&handler_for(&server),json!({"operation":"update","id":POLICY_ID,
-        "edit":{"source":{"clearPorts":true},"destination":{"portFilter":ports},"clear":["description"]}})).await;
+        "edit":{"source":{"clearPorts":true},"destination":{"portFilter":ports},"clear":["description"],"ipProtocolScope":{"ipVersion":"IPV4"}}})).await;
     let proposed = &result["requested"];
+    assert_eq!(proposed["ip_version"], "IPV4");
+    assert_eq!(proposed["protocol"], "tcp");
+    assert_eq!(proposed["match_opposite_protocol"], true);
     assert_eq!(proposed["source"]["port_matching_type"], "ANY");
     assert!(proposed["source"].get("port").is_none());
     assert_eq!(proposed["destination"]["port"], "443");
@@ -661,11 +666,19 @@ async fn membership_ops_are_symmetric_and_keep_existing_ports_and_simultaneous_e
 
 #[tokio::test]
 async fn raw_create_checks_native_mode_even_when_official_addresses_match() {
-    for mismatch in ["none", "mode", "ports", "action", "enabled", "return"] {
+    for mismatch in [
+        "none", "mode", "ports", "action", "enabled", "return", "protocol", "ipsec",
+    ] {
         let server = MockServer::start().await;
         mount_site(&server).await;
         native_login(&server).await;
         let (mut record, mut stored) = selection_pair(mismatch == "mode");
+        if mismatch == "protocol" {
+            stored["protocol"] = json!("tcp");
+        }
+        if mismatch == "ipsec" {
+            stored["match_ip_sec"] = json!(true);
+        }
         if mismatch == "action" {
             stored["action"] = json!("BLOCK");
         }

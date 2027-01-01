@@ -224,12 +224,12 @@ impl Edit {
         let mut patch = json!({"source":{}, "destination":{}});
         for (key, value) in fields.as_object().expect("typed edit") {
             if !value.is_null() && !matches!(key.as_str(), "source" | "destination" | "clear") {
-                patch[key] = wanted[key].clone();
+                patch[key] = value.clone();
             }
         }
         for field in &self.clear {
             if matches!(field, Clear::ProtocolFilter) {
-                patch["ipProtocolScope"] = wanted["ipProtocolScope"].clone();
+                patch["ipProtocolScope"]["protocolFilter"] = Value::Null;
             } else {
                 patch[encode(field)?.as_str().expect("typed field")] = Value::Null;
             }
@@ -588,10 +588,8 @@ fn native_matches(wanted: &Value, after: &Value, update: bool) -> bool {
     // Protocol, port modes and connection states are explicit on create.
     // Also verify restrictions the controller can supply when omitted.
     let mut defaults = vec![("match_ip_sec", json!(false))];
-    match wanted["protocol"].as_str() {
-        Some("icmp" | "1") => defaults.push(("icmp_typename", json!("ANY"))),
-        Some("icmpv6" | "58") => defaults.push(("icmp_v6_typename", json!("ANY"))),
-        _ => {}
+    if let Some(key) = firewall::icmp_field(wanted) {
+        defaults.push((key, json!("ANY")));
     }
     for (field, default) in defaults {
         let expected = wanted.get(field);

@@ -8741,7 +8741,7 @@ impl UnifiMcp {
                                                     && firewall_edit::enforcement_matches(
                                                         requested, &policy,
                                                     )
-                                                    && unifi_api::firewall::ports_match(
+                                                    && unifi_api::firewall::controls_match(
                                                         requested, &policy,
                                                     ),
                                             );
