@@ -247,38 +247,24 @@ impl UnifiMcp {
         };
         let resolved = site_id
             .get_or_try_init(|| async {
-                let mut offset = 0_u64;
-                let mut sole: Option<String> = None;
-                loop {
-                    let page = integration
-                        .sites(PageRequest {
-                            offset,
-                            limit: SITES_PAGE_LIMIT,
-                        })
-                        .await
-                        .map_err(crate::tools::api_error)?;
-                    if let Some(site) = page.data.iter().find(|site| {
-                        site.internal_reference.as_deref() == Some(legacy_site.as_ref())
-                    }) {
-                        return Ok(site.id.clone());
-                    }
-                    if offset == 0
-                        && page.total_count == 1
-                        && let [only] = page.data.as_slice()
-                    {
-                        sole = Some(only.id.clone());
-                    }
-                    offset += page.data.len() as u64;
-                    if page.data.is_empty() || offset >= page.total_count {
-                        break;
-                    }
-                }
-                sole.ok_or_else(|| {
-                    McpError::internal_error(
+                let (sites, error) = crate::tools::paged_gather(|offset| {
+                    integration.sites(PageRequest {
+                        offset,
+                        limit: SITES_PAGE_LIMIT,
+                    })
+                })
+                .await;
+                let configured = sites
+                    .iter()
+                    .find(|site| site.internal_reference.as_deref() == Some(legacy_site.as_ref()));
+                match (configured, error, sites.as_slice()) {
+                    (Some(site), ..) | (None, None, [site]) => Ok(site.id.clone()),
+                    (None, Some(error), _) => Err(error),
+                    (None, None, _) => Err(McpError::internal_error(
                         "configured site was not found on the controller",
                         None,
-                    )
-                })
+                    )),
+                }
             })
             .await?;
         Ok(resolved.clone())
@@ -360,9 +346,11 @@ impl ServerHandler for UnifiMcp {
             .await.unwrap_or_else(|_| Err(McpError::internal_error("request exceeded UNIFI_MCP_REQUEST_TIMEOUT_SECONDS; a confirmed mutation may have taken effect; inspect controller state before another action", None)))
             .inspect_err(|error| tracing::warn!(tool = %request.name, error = %error.message, "tool call failed"))
             .inspect(|result| {
-                let error = result.structured_content.as_ref().and_then(|value| value.get("readbackError"));
-                if let Some(error) = error {
-                    tracing::warn!(tool = %request.name, error = %error, "readback failed");
+                let Some(output) = &result.structured_content else { return };
+                for field in ["readbackError", "readbackErrors", "readbackStopReason", "readError", "readErrors"] {
+                    if let Some(error) = output.get(field) {
+                        tracing::warn!(tool = %request.name, error = %error, "part of the tool call failed");
+                    }
                 }
             })
             .map(CallToolResponse::from)

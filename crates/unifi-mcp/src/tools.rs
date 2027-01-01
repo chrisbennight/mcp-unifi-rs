@@ -11684,7 +11684,7 @@ fn page_at(offset: u64) -> PageRequest {
 
 /// Follow one paginated Integration collection to its end. Returns the records
 /// read, and the error when a page failed before the end.
-async fn paged_gather<T, F, Fut>(mut fetch: F) -> (Vec<T>, Option<McpError>)
+pub(crate) async fn paged_gather<T, F, Fut>(mut fetch: F) -> (Vec<T>, Option<McpError>)
 where
     F: FnMut(u64) -> Fut,
     Fut: std::future::Future<Output = Result<unifi_api::models::Page<T>, ApiError>>,
