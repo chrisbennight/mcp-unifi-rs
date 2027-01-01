@@ -481,11 +481,25 @@ fn selection_pair(devices: bool) -> (Value, Value) {
 
 #[tokio::test]
 async fn mode_switch_retains_offline_members_ports_and_unrelated_properties_in_both_directions() {
-    for devices in [false, true] {
+    for (devices, dropped) in [(false, false), (true, false), (false, true)] {
         let server = MockServer::start().await;
         mount_site(&server).await;
         native_login(&server).await;
-        let (record, before) = selection_pair(devices);
+        let (mut record, before) = selection_pair(devices);
+        if dropped {
+            let mut prior = record.clone();
+            prior["ipsecFilter"] = json!("MATCH_NOT_ENCRYPTED");
+            Mock::given(method("GET"))
+                .and(path(format!(
+                    "{PREFIX}/sites/{SITE_ID}/firewall/policies/{POLICY_ID}"
+                )))
+                .respond_with(ResponseTemplate::new(200).set_body_json(prior))
+                .up_to_n_times(2)
+                .mount(&server)
+                .await;
+        } else {
+            record["ipsecFilter"] = json!("MATCH_NOT_ENCRYPTED");
+        }
         official(&server, &record).await;
         native_rows(&server, &before, 2).await;
         let (_, mut after) = selection_pair(!devices);
@@ -512,8 +526,50 @@ async fn mode_switch_retains_offline_members_ports_and_unrelated_properties_in_b
         request["confirm"] = json!(true);
         let applied = configure(&handler, request).await;
         assert_eq!(applied["after"], after);
-        assert_eq!(applied["verified"], true);
+        assert_eq!(applied["verified"], !dropped);
     }
+}
+
+#[tokio::test]
+async fn partial_raw_mac_edits_use_public_ids_and_accept_equivalent_native_defaults() {
+    let server = MockServer::start().await;
+    mount_site(&server).await;
+    native_login(&server).await;
+    let (mut record, mut native) = selection_pair(false);
+    record["source"]["trafficFilter"]["portFilter"]["items"]
+        .as_array_mut()
+        .unwrap()
+        .push(json!({"type":"PORT_NUMBER","value":80}));
+    native["source"]["port"] = json!("80,443");
+    for key in ["schedule", "protocol", "ip_version"] {
+        native.as_object_mut().unwrap().remove(key);
+    }
+    official(&server, &record).await;
+    native_rows(&server, &native, 2).await;
+    let handler = handler_for(&server);
+    let edit = json!({"destination":{"zoneId":"new-zone","portFilter":{"type":"TRAFFIC_MATCHING_LIST","matchOpposite":false,"trafficMatchingListId":"public-list"}}});
+    let preview = configure(
+        &handler,
+        json!({"operation":"update","id":POLICY_ID,"edit":edit}),
+    )
+    .await;
+    assert_eq!(preview["consequence"], "update this raw MAC policy");
+    assert_eq!(preview["requested"]["destination"]["zoneId"], "new-zone");
+    assert_eq!(
+        preview["requested"]["destination"]["trafficFilter"]["portFilter"],
+        edit["destination"]["portFilter"]
+    );
+    let vpn = json!({"type":"VPN_SERVER","vpnServerFilter":{"vpnServerIds":[POLICY_ID],"matchOpposite":false}});
+    let preview = configure(
+        &handler,
+        json!({"operation":"update","id":POLICY_ID,
+        "edit":{"ipsecFilter":"MATCH_NOT_ENCRYPTED","destination":{"trafficFilter":vpn}}}),
+    )
+    .await;
+    assert_eq!(preview["before"]["sourceSelection"]["mode"], "macs");
+    assert_eq!(preview["requested"]["ipsecFilter"], "MATCH_NOT_ENCRYPTED");
+    assert_eq!(preview["requested"]["destination"]["trafficFilter"], vpn);
+    assert_eq!(preview["requested"]["source"], record["source"]);
 }
 
 #[tokio::test]

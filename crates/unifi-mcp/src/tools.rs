@@ -3098,7 +3098,7 @@ struct FirewallWriteSchema {
 struct NetworkPolicyWritePlan {
     started: tokio::time::Instant,
     before: Option<Value>,
-    native: bool,
+    native_public_view: Option<Value>,
     kind: NetworkPolicyKind,
     operation: NetworkPolicyWriteOperation,
     id: Option<String>,
@@ -3144,7 +3144,7 @@ fn policy_write_plan(
     Ok(NetworkPolicyWritePlan {
         started: tokio::time::Instant::now(),
         before: None,
-        native: false,
+        native_public_view: None,
         kind,
         operation,
         id,
@@ -8632,9 +8632,9 @@ impl UnifiMcp {
             readback_error: None,
             readback_error_in_content: None,
         };
-        if plan.native {
+        if let Some(public_view) = plan.native_public_view {
             return self
-                .native_policy_write(output, plan.confirm, started)
+                .native_policy_write(output, plan.confirm, started, &public_view)
                 .await;
         }
         if let Some(prior) = output
@@ -8644,6 +8644,12 @@ impl UnifiMcp {
         {
             output.consequence = if prior == "devices" {
                 "replace the selected device restriction with the requested source"
+            } else if output
+                .requested
+                .as_ref()
+                .is_some_and(|p| p["source"]["trafficFilter"]["type"] == "MAC_ADDRESS")
+            {
+                "update this raw MAC policy"
             } else {
                 "replace the raw MAC restriction with the requested source"
             };

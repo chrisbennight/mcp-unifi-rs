@@ -101,10 +101,8 @@ fn destination_matches(filter: &Value, actual: &Value) -> bool {
     destination(&mut expected, filter).is_ok()
         && expected.as_object().is_some_and(|fields| {
             fields.iter().all(|(key, value)| match key.as_str() {
-                "ip_group_id" => actual[key].as_str().is_some_and(|id| !id.is_empty()),
-                "network_ids" => {
-                    actual[key].as_array().map(Vec::len) == value.as_array().map(Vec::len)
-                }
+                // Integration verifies the exact ids in its own namespace.
+                "ip_group_id" | "network_ids" => true,
                 "matching_target_type" if value == "ANY" && actual[key].is_null() => true,
                 _ if value == false && actual[key].is_null() => true,
                 _ => same_values(value, &actual[key]),
@@ -121,8 +119,8 @@ pub fn controls_match(requested: &Value, native: &Value) -> bool {
         || (requested["loggingEnabled"] == true) != (native["logging"] == true)
         || requested["description"].as_str().unwrap_or_default()
             != native["description"].as_str().unwrap_or_default()
-        || expected["ip_version"] != native["ip_version"]
-        || expected["protocol"] != native["protocol"]
+        || expected["ip_version"] != native["ip_version"].as_str().unwrap_or("BOTH")
+        || expected["protocol"] != native["protocol"].as_str().unwrap_or("all")
         || (expected["match_opposite_protocol"] == true)
             != (native["match_opposite_protocol"] == true)
         || (requested["ipsecFilter"] == "MATCH_ENCRYPTED") != (native["match_ip_sec"] == true)
@@ -144,12 +142,12 @@ pub fn controls_match(requested: &Value, native: &Value) -> bool {
     {
         return false;
     }
-    let times = schedule(&requested["schedule"]);
-    if times.as_object().is_none_or(|settings| {
-        settings
-            .iter()
-            .any(|(key, value)| !same_values(value, &native["schedule"][key]))
-    }) {
+    if let Some(settings) = schedule(&requested["schedule"]).as_object()
+        && settings.iter().any(|(key, value)| {
+            let observed = &native["schedule"][key];
+            !(same_values(value, observed) || observed.is_null() && value == "ALWAYS")
+        })
+    {
         return false;
     }
     if !destination_matches(
@@ -165,15 +163,21 @@ pub fn controls_match(requested: &Value, native: &Value) -> bool {
         ports(&mut expected, filter).is_ok()
             && actual["port_matching_type"].as_str().unwrap_or("ANY")
                 == expected["port_matching_type"]
-            && actual["port"].as_str().unwrap_or_default()
-                == expected["port"].as_str().unwrap_or_default()
-            && actual["port_group_id"]
-                .as_str()
-                .is_some_and(|id| !id.is_empty())
-                == (expected["port_matching_type"] == "OBJECT")
+            && port_values(actual) == port_values(&expected)
             && (actual["match_opposite_ports"] == true)
                 == (expected["match_opposite_ports"] == true)
     })
+}
+
+fn port_values(endpoint: &Value) -> Vec<&str> {
+    let mut ports: Vec<_> = endpoint["port"]
+        .as_str()
+        .unwrap_or_default()
+        .split(',')
+        .map(str::trim)
+        .collect();
+    ports.sort_unstable();
+    ports
 }
 
 fn reset_target(endpoint: &mut Value, target: &str) {

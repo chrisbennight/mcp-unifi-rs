@@ -354,6 +354,17 @@ impl Edit {
 }
 
 impl UnifiMcp {
+    async fn official_policy(&self, id: &str) -> Result<Value, McpError> {
+        self.integration()
+            .network_policy_detail(
+                &self.site_id().await?,
+                NetworkPolicyCollection::FirewallPolicies,
+                id,
+            )
+            .await
+            .map_err(api_error)
+    }
+
     pub(super) async fn edit_policy(
         &self,
         operation: Operation,
@@ -373,15 +384,7 @@ impl UnifiMcp {
         let started = tokio::time::Instant::now();
         let current = if let Some(id) = &id {
             legacy_configuration::validate_id(id)?;
-            let record = self
-                .integration()
-                .network_policy_detail(
-                    &self.site_id().await?,
-                    NetworkPolicyCollection::FirewallPolicies,
-                    id,
-                )
-                .await
-                .map_err(api_error)?;
+            let record = self.official_policy(id).await?;
             if record["id"] != *id
                 || !record["source"].is_object()
                 || !record["destination"].is_object()
@@ -393,27 +396,47 @@ impl UnifiMcp {
             None
         };
         let wanted = edit.merge(current.as_ref())?;
-        let was_mac = current
-            .as_ref()
-            .is_some_and(|p| p["source"]["trafficFilter"]["type"] == "MAC_ADDRESS");
         let mode = edit.source.as_ref().and_then(|e| e.mode);
-        let native = wanted["source"]["trafficFilter"]["type"] == "MAC_ADDRESS"
-            && (was_mac || mode == Some(Mode::Devices));
-        let (before, requested) = if native {
-            self.prepare_native(current.as_ref(), &wanted, &edit)
-                .await?
-        } else if was_mac {
-            let mut before = current.expect("current MAC source");
-            let stored = self
-                .native_policy(before.as_object().expect("checked record"))
+        let wants_mac = wanted["source"]["trafficFilter"]["type"] == "MAC_ADDRESS";
+        let stored = match current.as_ref().and_then(Value::as_object) {
+            Some(record) if record["source"]["trafficFilter"]["type"] == "MAC_ADDRESS" => {
+                Some(self.native_policy(record).await?)
+            }
+            _ => None,
+        };
+        let selected = stored
+            .as_ref()
+            .is_some_and(|p| p["source"]["matching_target"] == "CLIENT");
+        // A membership edit can preserve native extensions without mapping
+        // any references. Other raw MAC edits use the official IDs directly.
+        let members_only = stored.is_some()
+            && edit.destination.is_none()
+            && edit.ipsec_filter.is_none()
+            && edit.clear.is_empty()
+            && edit.source.as_ref().is_some_and(|s| {
+                s.members.is_some()
+                    && s.zone_id.is_none()
+                    && s.port_filter.is_none()
+                    && !s.clear_ports
+            });
+        let mut public_view = None;
+        let (before, requested) = if wants_mac
+            && (mode == Some(Mode::Devices) || selected || members_only)
+        {
+            let result = self
+                .prepare_native(current.as_ref(), &wanted, &edit, stored)
                 .await?;
+            public_view = Some(wanted);
+            result
+        } else if let Some(stored) = stored {
+            let mut before = current.expect("current MAC source");
             if !enforcement_matches(&before, &stored) || !firewall::controls_match(&before, &stored)
             {
                 return Err(invalid(
-                    "policy controls disagree across APIs, refresh before changing source",
+                    "policy controls disagree across APIs, refresh before editing",
                 ));
             }
-            before["sourceSelection"] = json!({"mode":selection(&stored["source"])?.0});
+            before["sourceSelection"] = json!({"mode":if selected {"devices"} else {"macs"}});
             (Some(before), wanted)
         } else {
             (current, wanted)
@@ -427,7 +450,7 @@ impl UnifiMcp {
         )?;
         plan.before = before;
         plan.started = started;
-        plan.native = native;
+        plan.native_public_view = public_view;
         self.network_policy_write(plan).await
     }
 
@@ -436,18 +459,30 @@ impl UnifiMcp {
         current: Option<&Value>,
         wanted: &Value,
         edit: &Edit,
+        stored: Option<Value>,
     ) -> Result<(Option<Value>, Value), McpError> {
-        let mode = edit.source.as_ref().and_then(|e| e.mode);
         let mut desired = if current.is_some() {
             edit.native_fields(wanted)?
         } else {
             wanted.clone()
         };
-        self.resolve_policy_references(&mut desired).await?;
+        let resolved = self.resolve_policy_references(&mut desired).await?;
         let before = if let Some(record) = current {
             let map = record.as_object().expect("checked policy");
-            let native = if record["source"]["trafficFilter"]["type"] == "MAC_ADDRESS" {
-                self.native_policy(map).await?
+            let native = if let Some(prior) = stored {
+                if resolved {
+                    let fresh = self.native_policy(map).await?;
+                    if prior["_id"] != fresh["_id"]
+                        || prior["source"]["matching_target"] != fresh["source"]["matching_target"]
+                    {
+                        return Err(invalid(
+                            "policy changed while resolving references, refresh before editing",
+                        ));
+                    }
+                    fresh
+                } else {
+                    prior
+                }
             } else {
                 self.match_native_policy(map).await?
             };
@@ -458,18 +493,14 @@ impl UnifiMcp {
         } else {
             None
         };
-        let devices = match mode {
-            Some(Mode::Devices) => true,
-            Some(Mode::Macs) => false,
-            _ => {
-                selection(
-                    &before
-                        .as_ref()
-                        .ok_or_else(|| invalid("select a source mode"))?["source"],
-                )?
-                .0 == "devices"
-            }
-        };
+        let devices = edit.source.as_ref().and_then(|s| s.mode).map_or_else(
+            || {
+                before
+                    .as_ref()
+                    .is_some_and(|p| p["source"]["matching_target"] == "CLIENT")
+            },
+            |mode| mode == Mode::Devices,
+        );
         if let Some(prior) = &before
             && matches!(
                 prior["source"]["matching_target"].as_str(),
@@ -495,6 +526,7 @@ impl UnifiMcp {
         mut output: NetworkPolicyWriteOutput,
         confirm: bool,
         started: tokio::time::Instant,
+        public_view: &Value,
     ) -> Result<CallToolResult, McpError> {
         let wanted = output.requested.as_ref().expect("edit body");
         output.consequence = if output.before.is_some() {
@@ -537,6 +569,7 @@ impl UnifiMcp {
                 .saturating_sub(started.elapsed())
                 .saturating_sub(NETWORK_POLICY_RESPONSE_RESERVE)
                 .min(NETWORK_POLICY_READBACK_BUDGET);
+            let readback_started = tokio::time::Instant::now();
             match tokio::time::timeout(budget, self.legacy().firewall_policies(self.legacy_site()))
                 .await
             {
@@ -553,6 +586,30 @@ impl UnifiMcp {
                 }
                 Ok(Err(error)) => output.readback_error = Some(error.to_string()),
                 Err(_) => output.readback_error = Some("native policy readback timed out".into()),
+            }
+            // Native updates can retain restrictions visible only in Integration.
+            if output.verified == Some(true)
+                && let Some(public_id) = output.id.as_deref()
+            {
+                let read = self.official_policy(public_id);
+                match tokio::time::timeout(budget.saturating_sub(readback_started.elapsed()), read)
+                    .await
+                {
+                    Ok(Ok(record)) => {
+                        output.verified = Some(
+                            record["id"] == public_id
+                                && record["index"] == wanted["index"]
+                                && super::firewall_policy_request::matches(public_view, &record),
+                        );
+                    }
+                    result => {
+                        output.verified = None;
+                        output.readback_error = Some(match result {
+                            Ok(Err(error)) => error.message.into_owned(),
+                            _ => "Integration policy readback timed out".into(),
+                        });
+                    }
+                }
             }
         } else {
             output.readback_error = Some("no native id returned for created policy".into());
@@ -672,12 +729,14 @@ impl UnifiMcp {
         Ok(response.data)
     }
 
-    async fn resolve_policy_references(&self, wanted: &mut Value) -> Result<(), McpError> {
+    async fn resolve_policy_references(&self, wanted: &mut Value) -> Result<bool, McpError> {
+        let mut resolved = false;
         let changed_zones: Vec<_> = ["source", "destination"]
             .into_iter()
             .filter(|side| wanted[*side].get("zoneId").is_some())
             .collect();
         if !changed_zones.is_empty() {
+            resolved = true;
             let official = self
                 .official_references(Some(NetworkPolicyCollection::FirewallZones))
                 .await?;
@@ -692,6 +751,7 @@ impl UnifiMcp {
         }
         let networks = "/destination/trafficFilter/networkFilter/networkIds";
         if let Some(ids) = wanted.pointer_mut(networks).and_then(Value::as_array_mut) {
+            resolved = true;
             let official = self.official_references(None).await?;
             let native: Vec<_> = self
                 .legacy()
@@ -715,6 +775,7 @@ impl UnifiMcp {
             .filter(|key| wanted.pointer(key).is_some())
             .collect();
         if !changed.is_empty() {
+            resolved = true;
             let official = self
                 .official_references(Some(NetworkPolicyCollection::TrafficMatchingLists))
                 .await?;
@@ -731,6 +792,6 @@ impl UnifiMcp {
                 )?;
             }
         }
-        Ok(())
+        Ok(resolved)
     }
 }

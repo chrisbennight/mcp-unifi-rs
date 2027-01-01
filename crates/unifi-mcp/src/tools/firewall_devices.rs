@@ -220,7 +220,7 @@ impl UnifiMcp {
                 == "CLIENT"
         {
             return Err(McpError::invalid_params(
-                "replacement would erase selected devices, use firewall_policies_update",
+                "replacement would erase selected devices, use firewall_policies_configure with edit to change modes explicitly",
                 None,
             ));
         }

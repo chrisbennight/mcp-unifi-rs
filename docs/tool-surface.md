@@ -334,7 +334,7 @@ Complete accepted records and readback errors use the shared policy response
 contract. Read full records with `network_policy_list` or `network_policy_detail` and
 `kind: "firewallPolicies"`. Full replacements inspect the existing source and
 refuse to erase a device selection, even when the new source omits the filter.
-Use `edit` to change modes explicitly or `firewall_policies_update` for
+Use `firewall_policies_configure` with `edit` to change modes explicitly or `firewall_policies_update` for
 single-device and flag shortcuts.
 
 #### Editing selections

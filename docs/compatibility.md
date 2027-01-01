@@ -238,9 +238,11 @@ Source IP, network and interface id filters can also bind one MAC.
 The controller decides zone and protocol compatibility. A native enum value
 alone does not establish support for DEVICE or client groups.
 
-Edits on existing device or MAC selections use the native route while keeping
-either selection. Creating a device policy uses a single native POST.
-Changed zone, network and IP or port list references require unique matching
+Ordinary raw MAC edits use Integration and its public IDs. Device edits,
+switches between devices and MACs, and direct membership edits use the native
+route to retain controller settings. Confirmed native updates verify both
+records. Creating a device policy uses a single native POST.
+On native writes, changed zone, network and IP or port list references require unique matching
 names in both APIs and a complete official inventory within 200 entries.
 Native edits preserve unchanged VPN destinations and IPsec settings. Changing
 a VPN destination or setting unencrypted-only IPsec on that route is refused
