@@ -2281,7 +2281,12 @@ fn envelope_rejection(bytes: &[u8]) -> Option<EnvelopeRejection> {
 }
 
 /// Keep the controller's rejection body while retaining its code for session handling.
+/// A rejection inside an HTTP 200 answer is logged here; other statuses are
+/// logged where their body is read.
 fn rejection(status: Option<u16>, code: Option<&str>, bytes: &[u8]) -> ApiError {
+    if status.is_none_or(|status| (200..300).contains(&status)) {
+        warn!(body = %String::from_utf8_lossy(bytes), "controller rejected a request");
+    }
     ApiError::Rejected {
         status,
         code: BoundedMessage::new(code.unwrap_or_default()),

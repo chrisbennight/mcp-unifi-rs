@@ -640,22 +640,11 @@ impl ProtectClient {
     /// Returns an [`ApiError`] when the request or decoding fails.
     pub async fn info(&self) -> Result<ProtectInfo, ApiError> {
         let info: ProtectInfo = self.get_json(&["meta", "info"]).await?;
-        if let Some((major, minor, patch)) = parse_application_version(&info.application_version) {
-            debug!(
-                endpoint = "meta.info",
-                application_version_valid = true,
-                application_version_major = major,
-                application_version_minor = minor,
-                application_version_patch = patch,
-                "Protect application identified"
-            );
-        } else {
-            debug!(
-                endpoint = "meta.info",
-                application_version_valid = false,
-                "Protect application identified"
-            );
-        }
+        debug!(
+            endpoint = "meta.info",
+            application_version = %info.application_version,
+            "Protect application identified"
+        );
         Ok(info)
     }
 
@@ -1663,14 +1652,6 @@ fn is_device_path(path: &str) -> bool {
     )
 }
 
-fn parse_application_version(raw: &str) -> Option<(u16, u16, u16)> {
-    let mut components = raw.split('.');
-    let major = components.next()?.parse().ok()?;
-    let minor = components.next()?.parse().ok()?;
-    let patch = components.next()?.parse().ok()?;
-    components.next().is_none().then_some((major, minor, patch))
-}
-
 pub(crate) fn decode_json<T: DeserializeOwned>(
     endpoint: &'static str,
     bytes: &[u8],
@@ -1688,7 +1669,7 @@ pub(crate) fn decode_json<T: DeserializeOwned>(
             },
             Category::Data | Category::Io => ApiError::SchemaMismatch {
                 endpoint,
-                path: BoundedMessage::new(&path),
+                path: BoundedMessage::new(&format!("{path}: {inner}")),
                 response: Some(BoundedMessage::from_controller_bytes(bytes)),
             },
         }
@@ -1822,32 +1803,14 @@ pub(crate) fn log_decode_failure(
     response_bytes: usize,
     error: &ApiError,
 ) {
-    match error {
-        ApiError::SchemaMismatch { path, .. } => warn!(
-            endpoint,
-            status,
-            response_bytes,
-            error_kind = "schema_mismatch",
-            schema_path = %path,
-            "Protect response decoding failed"
-        ),
-        ApiError::InvalidJson { line, column, .. } => warn!(
-            endpoint,
-            status,
-            response_bytes,
-            error_kind = "invalid_json",
-            error_line = line,
-            error_column = column,
-            "Protect response decoding failed"
-        ),
-        _ => warn!(
-            endpoint,
-            status,
-            response_bytes,
-            error_kind = error_kind(error),
-            "Protect response decoding failed"
-        ),
-    }
+    warn!(
+        endpoint,
+        status,
+        response_bytes,
+        error_kind = error_kind(error),
+        error = %error,
+        "Protect response decoding failed"
+    );
 }
 
 #[cfg(test)]
@@ -1858,7 +1821,7 @@ mod tests {
     use tracing::span::{Attributes, Id, Record};
     use tracing::{Event, Metadata, Subscriber, subscriber::with_default};
 
-    use super::{ProtectCamera, decode_json, log_decode_failure, parse_application_version};
+    use super::{ProtectCamera, decode_json, log_decode_failure};
 
     #[derive(Default)]
     struct CapturedFields(Arc<Mutex<Vec<(String, String)>>>);
@@ -1905,7 +1868,7 @@ mod tests {
     }
 
     #[test]
-    fn schema_failure_log_contains_only_the_structural_path() {
+    fn schema_failure_log_names_the_field_the_cause_and_the_response() {
         let fields = Arc::new(Mutex::new(Vec::new()));
         let subscriber = CaptureSubscriber(Arc::clone(&fields));
         let error = decode_json::<Vec<ProtectCamera>>(
@@ -1919,24 +1882,10 @@ mod tests {
         });
 
         let rendered = format!("{:?}", fields.lock().expect("fields lock"));
-        assert!(rendered.contains("schema_path"));
         assert!(rendered.contains("[0].name"));
         assert!(rendered.contains("response_bytes"));
         assert!(rendered.contains("123"));
-        assert!(!rendered.contains("987654321"));
-    }
-
-    #[test]
-    fn application_version_logging_accepts_only_three_bounded_numbers() {
-        assert_eq!(parse_application_version("7.1.87"), Some((7, 1, 87)));
-        for unsafe_value in [
-            "credential",
-            "1.2.3-extra",
-            "1.2.3.example.test",
-            "https://controller.test/1.2.3",
-            "65536.1.1",
-        ] {
-            assert_eq!(parse_application_version(unsafe_value), None);
-        }
+        assert!(rendered.contains("expected a string"));
+        assert!(rendered.contains("cam-sensitive"));
     }
 }
