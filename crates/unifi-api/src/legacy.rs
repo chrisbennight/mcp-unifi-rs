@@ -1903,9 +1903,7 @@ impl LegacyClient {
         class: RequestClass,
         request: reqwest::RequestBuilder,
     ) -> Result<(u16, Vec<u8>), ApiError> {
-        let response = request.send().await.map_err(|error| {
-            ApiError::Transport(BoundedMessage::new(&error.without_url().to_string()))
-        })?;
+        let response = http::send(request).await?;
         self.capture_csrf(&response).await;
         let status = response.status();
         if status == StatusCode::TOO_MANY_REQUESTS {

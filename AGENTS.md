@@ -39,6 +39,8 @@ trade the capability away to satisfy a stylistic or speculative concern.
   group authorization. Direct HTTP requires its separate rotating bearer;
   stdio trusts the process owner. The gateway controls caller access; tool
   annotations and confirmation arguments supply metadata and action intent.
+  The exception is optional human approval of confirmed writes, which this
+  server enforces itself.
 - Mutations preview by default, validate their complete bounded input before
   the upstream call, and are never retried after an ambiguous transport
   result. They verify persistence by reading back, because the controller

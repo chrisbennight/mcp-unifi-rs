@@ -9,14 +9,17 @@ description = "MCP schemas, tool registry, normalization, and dispatch for the U
 
 [dependencies]
 base64.workspace = true
+getrandom.workspace = true
 http.workspace = true
 rmcp.workspace = true
 schemars.workspace = true
 serde.workspace = true
 serde_json.workspace = true
+sha2.workspace = true
 tokio.workspace = true
 tracing.workspace = true
 unifi-api = { path = "../unifi-api" }
+url.workspace = true
 x25519-dalek.workspace = true
 zeroize.workspace = true
 
@@ -25,7 +28,6 @@ futures-util.workspace = true
 image.workspace = true
 jsonschema.workspace = true
 tokio-tungstenite.workspace = true
-url.workspace = true
 wiremock.workspace = true
 zeroize.workspace = true
 

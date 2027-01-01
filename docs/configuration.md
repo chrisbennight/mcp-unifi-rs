@@ -200,6 +200,30 @@ names an unknown key is refused and asks for one early refresh; early refreshes
 start at least thirty seconds after the previous fetch attempt, and while
 fetches are failing only the retry schedule starts a fetch.
 
+### Human approval (optional)
+
+With these settings, confirmed writes require a named person's approval on a
+page served by this server at `/approval`; see
+[human approval](architecture.md#human-approval). Incomplete or invalid
+settings stop startup. Stdio and direct HTTP ignore these settings.
+
+| Variable | Requirement | Meaning |
+| --- | --- | --- |
+| `UNIFI_MCP_HUMAN_APPROVAL_ENABLED` | Optional | `true` enables approval; default `false` |
+| `UNIFI_MCP_APPROVAL_PUBLIC_URL` | Required when enabled | Public origin without a path; HTTPS, or HTTP on loopback |
+| `UNIFI_MCP_APPROVAL_PROXY_BEARER` | Required when enabled | Secret added by the sign-in proxy; at least 32 visible ASCII characters, distinct from gateway bearers |
+| `UNIFI_MCP_APPROVAL_APPROVER_USERS` | Required when enabled | Comma-separated usernames allowed to decide |
+| `UNIFI_MCP_APPROVAL_TRUSTED_PROXY_IPS` | Optional | Exact proxy addresses; default `127.0.0.1,::1` |
+| `UNIFI_MCP_APPROVAL_PENDING_TTL_SECONDS` | Optional | Time to decide; default 900, max 86400 |
+| `UNIFI_MCP_APPROVAL_MAX_DURATION_SECONDS` | Optional | Max approval duration; default 86400 (1 day), max 1 year |
+| `UNIFI_MCP_APPROVAL_ONCE_TTL_SECONDS` | Optional | Single-approval TTL; default 300, max 3600 |
+
+Place the page behind a sign-in proxy that admits humans only, strips any
+client-sent `Authorization` and `X-Authentik-Username` headers, and sets
+`Authorization: Bearer <approval proxy bearer>` and the verified
+`X-Authentik-Username`. It must preserve the public `Host` and browser
+`Origin`. Route only `/approval` and subpaths, never `/mcp`.
+
 Operators own deployment-specific gateway policy and secret-provider settings.
 This repository supplies the executable, examples, and the manifest scaffold
 from `mcp-unifi-rs --emit-gateway-manifest`. The scaffold is not a published

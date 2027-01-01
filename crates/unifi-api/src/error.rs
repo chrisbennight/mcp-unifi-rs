@@ -114,6 +114,9 @@ pub enum ApiError {
         code: BoundedMessage,
         message: BoundedMessage,
     },
+    /// The approval for this call ended before this request was sent.
+    #[error("the approval ended, so this request was not sent to UniFi")]
+    ApprovalEnded,
     #[error("transport failure: {0}")]
     Transport(BoundedMessage),
     /// A read could not refresh its session. Both original upstream failures

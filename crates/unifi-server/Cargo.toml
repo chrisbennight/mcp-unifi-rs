@@ -15,6 +15,7 @@ path = "src/main.rs"
 anyhow.workspace = true
 axum.workspace = true
 clap.workspace = true
+getrandom.workspace = true
 jsonwebtoken.workspace = true
 reqwest.workspace = true
 rmcp.workspace = true

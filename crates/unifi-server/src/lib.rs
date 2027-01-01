@@ -4,6 +4,7 @@
 //! endpoint, gateway or direct bearer authentication, bounded stdio, the
 //! stateless Streamable HTTP MCP mount, and gateway manifest emission.
 
+pub mod approval_page;
 pub mod auth;
 pub mod collector;
 pub mod config;

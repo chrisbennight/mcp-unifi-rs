@@ -57,6 +57,7 @@ fn call(name: &str, arguments: &serde_json::Value) -> CallToolRequestParams {
 
 fn principal(groups: &[&str]) -> IdentityPrincipal {
     IdentityPrincipal {
+        issuer: "https://gateway.test".to_owned(),
         subject: "user:test".to_owned(),
         groups: groups.iter().map(|group| (*group).to_owned()).collect(),
     }

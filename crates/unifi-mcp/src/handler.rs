@@ -17,7 +17,10 @@ use rmcp::{
 use tokio::sync::{OnceCell, Semaphore};
 use unifi_api::{IntegrationClient, LegacyClient, ProtectClient, models::PageRequest};
 
-use crate::registry::{ToolSpec, ToolSurface, tools_for_surface};
+use crate::{
+    approval::{self, ApprovalService},
+    registry::{ToolSurface, tools_for_surface},
+};
 
 /// How long a `tools/list` result stays fresh for clients that cache.
 const CATALOG_TTL_MILLISECONDS: u64 = 300_000;
@@ -39,6 +42,7 @@ pub struct UnifiMcp {
     local_transport: bool,
     requests: Arc<Semaphore>,
     request_timeout: std::time::Duration,
+    approval: Option<Arc<ApprovalService>>,
 }
 
 enum Runtime {
@@ -68,6 +72,7 @@ impl UnifiMcp {
             local_transport: false,
             requests: Arc::new(Semaphore::new(32)),
             request_timeout: std::time::Duration::from_secs(30),
+            approval: None,
             runtime: Arc::new(Runtime::Network {
                 integration,
                 legacy,
@@ -89,6 +94,7 @@ impl UnifiMcp {
             local_transport: false,
             requests: Arc::new(Semaphore::new(32)),
             request_timeout: std::time::Duration::from_secs(30),
+            approval: None,
             runtime: Arc::new(Runtime::Protect {
                 protect,
                 protect_name: name.into(),
@@ -103,6 +109,17 @@ impl UnifiMcp {
     pub fn with_local_transport(mut self) -> Self {
         self.local_transport = true;
         self
+    }
+
+    /// Require a named person's approval for confirmed writes.
+    #[must_use]
+    pub fn with_approval(mut self, approval: Option<Arc<ApprovalService>>) -> Self {
+        self.approval = approval;
+        self
+    }
+
+    pub(crate) fn approval(&self) -> Option<&Arc<ApprovalService>> {
+        self.approval.as_ref()
     }
 
     pub(crate) fn request_timeout(&self) -> std::time::Duration {
@@ -289,7 +306,14 @@ impl ServerHandler for UnifiMcp {
         // caches stay byte-identical between calls.
         std::future::ready(Ok(ListToolsResult::with_all_items(
             tools_for_surface(self.surface())
-                .map(ToolSpec::catalog_tool)
+                .map(|spec| {
+                    let mut tool = spec.catalog_tool();
+                    if self.approval.is_some() && spec.kind.requires_write_access() {
+                        approval::accept_token(&mut tool);
+                    }
+                    tool
+                })
+                .chain(self.approval.is_some().then(approval::session_tool))
                 .collect(),
         )
         .with_ttl_ms(CATALOG_TTL_MILLISECONDS)))

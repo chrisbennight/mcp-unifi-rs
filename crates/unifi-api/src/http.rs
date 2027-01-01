@@ -1,9 +1,9 @@
 //! Crate-private HTTP plumbing shared by both controller clients: bounded
 //! body reads, segment-encoded URL assembly, and `Retry-After` extraction.
 
-use std::time::Duration;
+use std::{future::Future, sync::Arc, time::Duration};
 
-use reqwest::{Response, header::RETRY_AFTER};
+use reqwest::{Method, RequestBuilder, Response, header::RETRY_AFTER};
 use url::Url;
 
 use crate::{ApiError, BoundedMessage};
@@ -11,6 +11,34 @@ use crate::{ApiError, BoundedMessage};
 /// Hard budget for any response body. A payload beyond this is refused
 /// mid-stream rather than buffered.
 pub(crate) const MAXIMUM_RESPONSE_BYTES: usize = 4 * 1024 * 1024;
+
+/// Says whether a changing request may still be sent.
+pub type SubmissionGuard = Arc<dyn Fn() -> bool + Send + Sync>;
+
+tokio::task_local! {
+    static SUBMISSION_GUARD: SubmissionGuard;
+}
+
+/// Run `future` and check `guard` immediately before each changing request it
+/// sends. Reads and sign-in are not checked, and a request already sent cannot
+/// be withdrawn.
+pub async fn with_submission_guard<F: Future>(guard: SubmissionGuard, future: F) -> F::Output {
+    SUBMISSION_GUARD.scope(guard, future).await
+}
+
+pub(crate) async fn send(request: RequestBuilder) -> Result<Response, ApiError> {
+    let transport = |error: reqwest::Error| {
+        ApiError::Transport(BoundedMessage::new(&error.without_url().to_string()))
+    };
+    let (client, request) = request.build_split();
+    let request = request.map_err(transport)?;
+    if request.method() != Method::GET
+        && SUBMISSION_GUARD.try_with(|guard| !guard()).unwrap_or(false)
+    {
+        return Err(ApiError::ApprovalEnded);
+    }
+    client.execute(request).await.map_err(transport)
+}
 
 /// Read a response body in chunks against the hard byte budget so an
 /// oversized controller payload is refused mid-stream, never buffered whole.

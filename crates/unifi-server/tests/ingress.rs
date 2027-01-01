@@ -27,7 +27,7 @@ use unifi_server::{
         GatewayBearers, IdentityPrincipal, IdentityVerifier, IdentityVerifierSettings, IngressAuth,
         require_gateway,
     },
-    config::{ControllerSettings, RuntimeSettings, Settings},
+    config::{ApprovalSettings, ControllerSettings, RuntimeSettings, Settings},
     server::{build_handler, build_router},
 };
 use url::Url;
@@ -146,6 +146,7 @@ fn settings(jwks: &MockServer) -> Settings {
             cache_ttl: Duration::from_mins(1),
         },
         authentik: None,
+        approval: None,
         runtime: RuntimeSettings::Network(ControllerSettings {
             name: "unifi".into(),
             base_url: Url::parse("https://127.0.0.1:65531").expect("controller URL"),
@@ -264,6 +265,63 @@ async fn stateless_tools_list_round_trip_serves_the_registry_catalog() {
             .map(|spec| spec.name)
             .collect();
         assert_eq!(names, registry, "{payload}");
+    }
+}
+
+#[tokio::test]
+async fn approval_adds_its_page_and_a_token_argument_to_writes_only() {
+    let signing = signing_key();
+    let jwks = jwks_server(&signing).await;
+    let cancellation = CancellationToken::new();
+    let mut configured = settings(&jwks);
+    configured.approval = Some(ApprovalSettings {
+        public_url: Url::parse("https://approvals.example.test").expect("origin"),
+        proxy_bearer: Zeroizing::new("approval-proxy-bearer-0123456789abcdef".into()),
+        trusted_proxy_ips: vec!["127.0.0.1".parse().expect("address")],
+        approver_users: vec!["alice".into()],
+        pending_ttl: Duration::from_mins(15),
+        once_ttl: Duration::from_mins(5),
+        max_duration: Duration::from_hours(24),
+    });
+    for (settings, enabled) in [(settings(&jwks), false), (configured, true)] {
+        let router = build_router(&settings, handler(), &cancellation).expect("router");
+        let credentials = [
+            (header::AUTHORIZATION, format!("Bearer {BEARER}")),
+            (
+                header::HeaderName::from_static("x-mcp-identity"),
+                identity_token(&signing),
+            ),
+        ];
+        let response = router
+            .clone()
+            .oneshot(mcp_request(tools_list_body(), &credentials))
+            .await
+            .expect("response");
+        let bytes = to_bytes(response.into_body(), usize::MAX)
+            .await
+            .expect("body");
+        let payload: serde_json::Value = serde_json::from_slice(&bytes).expect("json");
+        for tool in payload["result"]["tools"].as_array().expect("tools") {
+            let write = tool["annotations"]["readOnlyHint"] == false;
+            let accepts = tool["inputSchema"]["properties"].get("approval_token");
+            assert_eq!(accepts.is_some(), enabled && write, "{}", tool["name"]);
+        }
+        let page = router
+            .oneshot(
+                Request::builder()
+                    .uri("/approval")
+                    .body(Body::empty())
+                    .expect("request"),
+            )
+            .await
+            .expect("response");
+        let expected = if enabled {
+            StatusCode::FORBIDDEN
+        } else {
+            // Like any unknown path, it gets no further than gateway sign-in.
+            StatusCode::UNAUTHORIZED
+        };
+        assert_eq!(page.status(), expected);
     }
 }
 
