@@ -56,7 +56,9 @@ fn ports(endpoint: &mut Value, next: &Value) -> Result<(), &'static str> {
     Ok(())
 }
 
-fn same_values(left: &Value, right: &Value) -> bool {
+/// Compare literal selector values independent of array order.
+#[must_use]
+pub fn same_values(left: &Value, right: &Value) -> bool {
     if left == right {
         return true;
     }
@@ -169,7 +171,9 @@ pub fn controls_match(requested: &Value, native: &Value) -> bool {
     })
 }
 
-fn port_values(endpoint: &Value) -> Vec<&str> {
+/// Native comma-separated port values in stable order for verification.
+#[must_use]
+pub fn port_values(endpoint: &Value) -> Vec<&str> {
     let mut ports: Vec<_> = endpoint["port"]
         .as_str()
         .unwrap_or_default()

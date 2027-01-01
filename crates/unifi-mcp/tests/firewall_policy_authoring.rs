@@ -485,25 +485,34 @@ async fn mode_switch_retains_offline_members_ports_and_unrelated_properties_in_b
         let server = MockServer::start().await;
         mount_site(&server).await;
         native_login(&server).await;
-        let (mut record, before) = selection_pair(devices);
+        let (mut record, mut before) = selection_pair(devices);
+        before["source"]["port"] = json!("443,80");
+        record["source"]["trafficFilter"]["portFilter"]["items"]
+            .as_array_mut()
+            .unwrap()
+            .push(json!({"type":"PORT_NUMBER","value":80}));
+        record["ipsecFilter"] = json!("MATCH_NOT_ENCRYPTED");
+        Mock::given(method("GET"))
+            .and(path(format!(
+                "{PREFIX}/sites/{SITE_ID}/firewall/policies/{POLICY_ID}"
+            )))
+            .respond_with(ResponseTemplate::new(200).set_body_json(&record))
+            .up_to_n_times(2)
+            .mount(&server)
+            .await;
+        record["source"]["trafficFilter"]["portFilter"]["items"]
+            .as_array_mut()
+            .unwrap()
+            .reverse();
         if dropped {
-            let mut prior = record.clone();
-            prior["ipsecFilter"] = json!("MATCH_NOT_ENCRYPTED");
-            Mock::given(method("GET"))
-                .and(path(format!(
-                    "{PREFIX}/sites/{SITE_ID}/firewall/policies/{POLICY_ID}"
-                )))
-                .respond_with(ResponseTemplate::new(200).set_body_json(prior))
-                .up_to_n_times(2)
-                .mount(&server)
-                .await;
-        } else {
-            record["ipsecFilter"] = json!("MATCH_NOT_ENCRYPTED");
+            record.as_object_mut().unwrap().remove("ipsecFilter");
         }
         official(&server, &record).await;
         native_rows(&server, &before, 2).await;
         let (_, mut after) = selection_pair(!devices);
         let mut expected = after.clone();
+        expected["source"]["port"] = json!("443,80");
+        after["source"]["port"] = json!("80,443");
         after["match_ip_sec"] = json!(false);
         after["destination"]["_class"] = json!("DESTINATION_ANY");
         expected["source"].as_object_mut().unwrap().remove("_class");
@@ -521,6 +530,12 @@ async fn mode_switch_retains_offline_members_ports_and_unrelated_properties_in_b
             json!({"operation":"update","id":POLICY_ID,"edit":{"source":{"mode":mode}}});
         let preview = configure(&handler, request.clone()).await;
         assert_eq!(preview["before"], before);
+        assert!(
+            preview["consequence"]
+                .as_str()
+                .unwrap()
+                .contains("unencrypted-only")
+        );
         assert_eq!(preview["requested"], expected);
         assert_eq!(preview["submitted"], false);
         request["confirm"] = json!(true);
@@ -528,6 +543,24 @@ async fn mode_switch_retains_offline_members_ports_and_unrelated_properties_in_b
         assert_eq!(applied["after"], after);
         assert_eq!(applied["verified"], !dropped);
     }
+}
+
+#[tokio::test]
+async fn adding_a_device_stops_if_any_already_changed_to_devices() {
+    let server = MockServer::start().await;
+    mount_site(&server).await;
+    native_login(&server).await;
+    let (mut record, stored) = selection_pair(true);
+    record["source"]
+        .as_object_mut()
+        .unwrap()
+        .remove("trafficFilter");
+    official(&server, &record).await;
+    native_rows(&server, &stored, 1).await;
+    let request = call(json!({"operation":"update","id":POLICY_ID,"confirm":true,
+        "edit":{"source":{"mode":"devices","members":{"operation":"add","macs":["02:00:00:00:00:ff"]}}}}));
+    let error = handler_for(&server).call(&request, None).await.unwrap_err();
+    assert!(error.message.contains("selection changed"));
 }
 
 #[tokio::test]

@@ -9,22 +9,32 @@ use serde::{Deserialize, Serialize};
 /// comparison of the typed configuration.
 pub(super) fn matches(requested: &serde_json::Value, observed: &serde_json::Value) -> bool {
     const MACS: &str = "/source/trafficFilter/macAddressFilter/macAddresses";
-    let mut normalized;
-    let requested = if let (Some(expected), Some(actual)) =
-        (requested.pointer(MACS), observed.pointer(MACS))
-        && expected != actual
-    {
-        let addresses = super::firewall_devices::addresses;
-        if !addresses(expected).is_ok_and(|set| addresses(actual).is_ok_and(|seen| seen == set)) {
-            return false;
+    let mut normalized = std::borrow::Cow::Borrowed(requested);
+    for path in [
+        MACS,
+        "/source/trafficFilter/portFilter/items",
+        "/destination/trafficFilter/portFilter/items",
+    ] {
+        if let (Some(expected), Some(actual)) = (requested.pointer(path), observed.pointer(path))
+            && expected != actual
+        {
+            if path == MACS {
+                let addresses = super::firewall_devices::addresses;
+                if !addresses(expected)
+                    .is_ok_and(|set| addresses(actual).is_ok_and(|seen| seen == set))
+                {
+                    return false;
+                }
+            } else if !unifi_api::firewall::same_values(expected, actual) {
+                continue;
+            }
+            *normalized
+                .to_mut()
+                .pointer_mut(path)
+                .expect("requested selector") = actual.clone();
         }
-        normalized = requested.clone();
-        *normalized.pointer_mut(MACS).expect("requested MACs") = actual.clone();
-        &normalized
-    } else {
-        requested
-    };
-    super::requested_json_matches(requested, observed)
+    }
+    super::requested_json_matches(&normalized, observed)
         && [
             "/connectionStateFilter",
             "/description",

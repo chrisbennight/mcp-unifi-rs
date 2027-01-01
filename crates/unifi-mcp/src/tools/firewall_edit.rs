@@ -484,7 +484,14 @@ impl UnifiMcp {
                     prior
                 }
             } else {
-                self.match_native_policy(map).await?
+                let fresh = self.match_native_policy(map).await?;
+                if matches!(
+                    fresh["source"]["matching_target"].as_str(),
+                    Some("CLIENT" | "MAC")
+                ) {
+                    return Err(invalid("source selection changed, refresh before editing"));
+                }
+                fresh
             };
             if !enforcement_matches(record, &native) {
                 return Err(invalid("policy state changed, refresh before editing"));
@@ -529,7 +536,9 @@ impl UnifiMcp {
         public_view: &Value,
     ) -> Result<CallToolResult, McpError> {
         let wanted = output.requested.as_ref().expect("edit body");
-        output.consequence = if output.before.is_some() {
+        output.consequence = if public_view["ipsecFilter"] == "MATCH_NOT_ENCRYPTED" {
+            "update this policy in place and retain the unencrypted-only IPsec restriction shown by Integration"
+        } else if output.before.is_some() {
             "replace this policy in place, including the explicit selection changes shown in requested"
         } else {
             "create one policy directly in the selected mode"
@@ -641,6 +650,12 @@ fn native_matches(wanted: &Value, after: &Value, update: bool) -> bool {
     let mut actual = after.clone();
     // The controller derives the class from matching_target on mode changes.
     for side in ["source", "destination"] {
+        if wanted[side]["port"].is_string()
+            && actual[side]["port"].is_string()
+            && firewall::port_values(&wanted[side]) == firewall::port_values(&actual[side])
+        {
+            actual[side]["port"] = wanted[side]["port"].clone();
+        }
         if wanted[side].get("_class").is_none()
             && let Some(endpoint) = actual[side].as_object_mut()
         {
