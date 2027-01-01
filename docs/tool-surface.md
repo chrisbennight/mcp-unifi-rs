@@ -363,7 +363,8 @@ For updates omit `mode` to retain it. The selection cannot become empty.
 Use `mode: "any"` explicitly to remove an address restriction. Use
 `clearPorts: true` separately to remove ports. Other selectors use the
 existing typed `trafficFilter` on the desired endpoint. Unspecified ports
-survive a selector change. Set `portFilter` on the endpoint for just ports.
+survive a selector change. An endpoint `portFilter` and a `trafficFilter` of
+type `PORT` both change only ports during an edit.
 Network, IP and IPv6 interface ID sources retain a single MAC binding across
 these selectors. Set `source.clearMacAddress` to true to remove that binding.
 Changing IP version alone retains the protocol filter. Omit other settings to

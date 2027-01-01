@@ -708,7 +708,16 @@ async fn explicit_port_and_clear_edits_use_intent_even_if_public_state_already_m
         json!({"type":"PORTS","items":[{"type":"PORT_NUMBER","value":443}],"matchOpposite":false});
     record["destination"]["trafficFilter"] = json!({"type":"PORT","portFilter":ports});
     official(&server, &record).await;
-    native_rows(&server, &native, 2).await;
+    native_rows(&server, &native, 3).await;
+    let preview = configure(
+        &handler_for(&server),
+        json!({"operation":"update","id":POLICY_ID,
+        "edit":{"source":{"trafficFilter":{"type":"PORT","portFilter":ports}}}}),
+    )
+    .await;
+    let source = &preview["requested"]["source"];
+    assert_eq!(source["client_macs"], native["source"]["client_macs"]);
+    assert_eq!(source["match_opposite_ports"], false);
     let departure = call(
         json!({"operation":"update","id":POLICY_ID,"confirm":true,"edit":{"source":{"mode":"any"}}}),
     );

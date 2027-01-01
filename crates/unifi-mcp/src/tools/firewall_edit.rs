@@ -140,7 +140,14 @@ impl<T: Serialize> Endpoint<T> {
         }
         let current = &endpoint["trafficFilter"];
         let mut filter = if self.traffic_filter.is_some() {
-            encode(&self.traffic_filter)?
+            let supplied = encode(&self.traffic_filter)?;
+            if supplied["type"] == "PORT" && current.is_object() {
+                let mut retained = current.clone();
+                retained["portFilter"] = supplied["portFilter"].clone();
+                retained
+            } else {
+                supplied
+            }
         } else if self.mode == Some(Mode::Any) {
             Value::Null
         } else if self.mode.is_some() || self.members.is_some() {
@@ -241,7 +248,11 @@ impl Edit {
             }
             let filter = &wanted[side]["trafficFilter"];
             let selection = &mut patch[side]["trafficFilter"];
-            if side == "source" || !edit["trafficFilter"].is_null() || !edit["mode"].is_null() {
+            let selector = &edit["trafficFilter"];
+            if side == "source"
+                || (!selector.is_null() && selector["type"] != "PORT")
+                || !edit["mode"].is_null()
+            {
                 *selection = filter.clone();
                 if let Some(obj) = selection.as_object_mut() {
                     obj.remove("portFilter");
