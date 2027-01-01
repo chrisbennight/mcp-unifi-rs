@@ -600,11 +600,17 @@ async fn membership_ops_are_symmetric_and_keep_existing_ports_and_simultaneous_e
 
 #[tokio::test]
 async fn raw_create_checks_native_mode_even_when_official_addresses_match() {
-    for selected in [false, true] {
+    for (selected, extra_ports) in [(false, false), (true, false), (false, true)] {
         let server = MockServer::start().await;
         mount_site(&server).await;
         native_login(&server).await;
-        let (mut record, stored) = selection_pair(selected);
+        let (mut record, mut stored) = selection_pair(selected);
+        if !extra_ports {
+            let source = stored["source"].as_object_mut().unwrap();
+            source.remove("port");
+            source.remove("match_opposite_ports");
+            source.insert("port_matching_type".into(), json!("ANY"));
+        }
         let mut edit = policy();
         edit["source"]["mode"] = json!("macs");
         edit["source"]["members"] = json!({"operation":"replace","macs":record["source"]["trafficFilter"]["macAddressFilter"]["macAddresses"]});
@@ -624,8 +630,40 @@ async fn raw_create_checks_native_mode_even_when_official_addresses_match() {
             json!({"operation":"create","confirm":true,"edit":edit}),
         )
         .await;
-        assert_eq!(result["verified"], !selected);
+        assert_eq!(result["verified"], !selected && !extra_ports);
     }
+}
+
+#[tokio::test]
+async fn changing_ip_version_retains_protocol_and_detects_reordering() {
+    let server = MockServer::start().await;
+    mount_site(&server).await;
+    let mut record = policy();
+    record["id"] = json!(POLICY_ID);
+    record["index"] = json!(42);
+    record["ipProtocolScope"] = json!({"ipVersion":"IPV4","protocolFilter":{"type":"NAMED_PROTOCOL","matchOpposite":false,"protocol":{"name":"tcp"}}});
+    let route = format!("{PREFIX}/sites/{SITE_ID}/firewall/policies/{POLICY_ID}");
+    Mock::given(method("GET"))
+        .and(path(&route))
+        .respond_with(ResponseTemplate::new(200).set_body_json(&record))
+        .up_to_n_times(1)
+        .mount(&server)
+        .await;
+    record["ipProtocolScope"]["ipVersion"] = json!("IPV4_AND_IPV6");
+    record["index"] = json!(43);
+    official(&server, &record).await;
+    Mock::given(method("PUT"))
+        .and(path(&route))
+        .respond_with(ResponseTemplate::new(200).set_body_json(&record))
+        .expect(1)
+        .mount(&server)
+        .await;
+    let result = configure(&handler_for(&server), json!({"operation":"update","id":POLICY_ID,"edit":{"ipProtocolScope":{"ipVersion":"IPV4_AND_IPV6"}},"confirm":true})).await;
+    assert_eq!(
+        result["requested"]["ipProtocolScope"],
+        record["ipProtocolScope"]
+    );
+    assert_eq!(result["verified"], false);
 }
 
 #[tokio::test]

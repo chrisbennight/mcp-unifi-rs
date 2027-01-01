@@ -62,6 +62,28 @@ fn ports(endpoint: &mut Value, prior: &Value, next: &Value) -> Result<(), &'stat
     Ok(())
 }
 
+/// Check native port restrictions against an Integration policy. List ids
+/// belong to different namespaces, so Integration verifies the list identity.
+#[must_use]
+pub fn ports_match(requested: &Value, native: &Value) -> bool {
+    ["source", "destination"].into_iter().all(|side| {
+        let filter = &requested[side]["trafficFilter"]["portFilter"];
+        let mut expected = json!({});
+        let actual = &native[side];
+        ports(&mut expected, &Value::Null, filter).is_ok()
+            && actual["port_matching_type"].as_str().unwrap_or("ANY")
+                == expected["port_matching_type"]
+            && actual["port"].as_str().unwrap_or_default()
+                == expected["port"].as_str().unwrap_or_default()
+            && actual["port_group_id"]
+                .as_str()
+                .is_some_and(|id| !id.is_empty())
+                == (expected["port_matching_type"] == "OBJECT")
+            && (actual["match_opposite_ports"] == true)
+                == (expected["match_opposite_ports"] == true)
+    })
+}
+
 fn reset_target(endpoint: &mut Value, target: &str) {
     if endpoint["matching_target"] != target {
         clear(endpoint, &["_class"]);

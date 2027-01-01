@@ -366,8 +366,9 @@ existing typed `trafficFilter` on the desired endpoint. Unspecified ports
 survive a selector change. Set `portFilter` on the endpoint for just ports.
 Network, IP and IPv6 interface ID sources retain a single MAC binding across
 these selectors. Set `source.clearMacAddress` to true to remove that binding.
-Omit other settings to preserve them, or supply `clear` with one or more of
-`description`, `connectionStateFilter`, `ipsecFilter` and `schedule`.
+Changing IP version alone retains the protocol filter. Omit other settings to
+preserve them, or supply `clear` with one or more of `description`,
+`connectionStateFilter`, `ipsecFilter`, `protocolFilter` and `schedule`.
 
 Native creation returns the controller record in `after`. For subsequent edits
 find the official id in `network_policy_list` using the name and ordering index,

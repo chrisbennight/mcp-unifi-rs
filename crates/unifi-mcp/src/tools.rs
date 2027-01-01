@@ -8707,7 +8707,14 @@ impl UnifiMcp {
                                             output.kind,
                                             NetworkPolicyKind::FirewallPolicies
                                         ) {
-                                            firewall_policy_request::matches(requested, &after)
+                                            output
+                                                .before
+                                                .as_ref()
+                                                .and_then(|p| p.get("index"))
+                                                .is_none_or(|index| after["index"] == *index)
+                                                && firewall_policy_request::matches(
+                                                    requested, &after,
+                                                )
                                         } else {
                                             requested_json_matches(requested, &after)
                                         },
@@ -8727,8 +8734,12 @@ impl UnifiMcp {
                                     .await
                                     {
                                         Ok(Ok(policy)) => {
-                                            output.verified =
-                                                Some(policy["source"]["matching_target"] == "MAC");
+                                            output.verified = Some(
+                                                policy["source"]["matching_target"] == "MAC"
+                                                    && unifi_api::firewall::ports_match(
+                                                        requested, &policy,
+                                                    ),
+                                            );
                                         }
                                         result => {
                                             output.verified = None;

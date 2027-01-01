@@ -39,6 +39,7 @@ pub(super) struct Edit {
 #[serde(rename_all = "camelCase")]
 enum Clear {
     Description,
+    ProtocolFilter,
     Schedule,
     IpsecFilter,
     ConnectionStateFilter,
@@ -261,13 +262,37 @@ impl Edit {
         for key in ["id", "index", "metadata"] {
             body.remove(key);
         }
-        let fields = encode(self)?;
+        let mut fields = encode(self)?;
+        if self.ip_protocol_scope.is_some()
+            && fields["ipProtocolScope"]["protocolFilter"].is_null()
+            && !self
+                .clear
+                .iter()
+                .any(|f| matches!(f, Clear::ProtocolFilter))
+            && let Some(filter) = current.and_then(|p| p.pointer("/ipProtocolScope/protocolFilter"))
+        {
+            fields["ipProtocolScope"]["protocolFilter"] = filter.clone();
+        }
         for (key, value) in fields.as_object().expect("typed edit") {
             if !value.is_null() && !matches!(key.as_str(), "source" | "destination" | "clear") {
                 body.insert(key.clone(), value.clone());
             }
         }
         for field in &self.clear {
+            if matches!(field, Clear::ProtocolFilter) {
+                if !fields["ipProtocolScope"]["protocolFilter"].is_null() {
+                    return Err(invalid(
+                        "a protocol filter cannot be set and cleared together",
+                    ));
+                }
+                if let Some(scope) = body
+                    .get_mut("ipProtocolScope")
+                    .and_then(Value::as_object_mut)
+                {
+                    scope.remove("protocolFilter");
+                }
+                continue;
+            }
             let key = encode(field)?;
             let key = key.as_str().expect("typed property");
             if !fields[key].is_null() {
