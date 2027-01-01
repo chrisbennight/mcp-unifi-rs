@@ -1024,6 +1024,44 @@ impl LegacyClient {
         serde_json::from_slice(&bytes).map_err(|error| crate::error::decode_failure(&error, &bytes))
     }
 
+    /// Native zone identifiers for device policy creation and zone edits.
+    /// # Errors
+    /// Returns an [`ApiError`] for session, transport, controller or decoding failures.
+    pub async fn firewall_zones(&self, site: &str) -> Result<Vec<serde_json::Value>, ApiError> {
+        let bytes = self.v2_read(site, &["firewall-zones"], &[]).await?;
+        serde_json::from_slice(&bytes).map_err(|error| crate::error::decode_failure(&error, &bytes))
+    }
+
+    /// Native IP and port objects referenced by firewall policies.
+    /// # Errors
+    /// Returns an [`ApiError`] for session, transport, controller or decoding failures.
+    pub async fn firewall_groups(&self, site: &str) -> Result<Vec<serde_json::Value>, ApiError> {
+        self.request_with_reauth(
+            RequestClass::IdempotentRead,
+            Method::GET,
+            site,
+            &["rest", "firewallgroup"],
+            None,
+        )
+        .await
+    }
+
+    /// Create a native policy directly, without installing a temporary rule.
+    /// # Errors
+    /// Returns an [`ApiError`] for session, transport or controller failures.
+    pub async fn create_firewall_policy(
+        &self,
+        site: &str,
+        policy: &serde_json::Value,
+    ) -> Result<(u16, Vec<u8>), ApiError> {
+        self.ensure_session().await?;
+        let request = self
+            .v2_request(Method::POST, site, &["firewall-policies"], &[])
+            .await?;
+        self.execute_request_bytes(RequestClass::Mutation, request.json(policy))
+            .await
+    }
+
     /// Submit one native policy once, retaining the complete response.
     /// # Errors
     /// Returns an [`ApiError`] for session, transport or controller failures.

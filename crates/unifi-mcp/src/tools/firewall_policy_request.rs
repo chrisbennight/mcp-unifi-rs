@@ -8,7 +8,33 @@ use serde::{Deserialize, Serialize};
 /// Controller extensions remain in the complete result and do not affect this
 /// comparison of the typed configuration.
 pub(super) fn matches(requested: &serde_json::Value, observed: &serde_json::Value) -> bool {
-    super::requested_json_matches(requested, observed)
+    const MACS: &str = "/source/trafficFilter/macAddressFilter/macAddresses";
+    let mut normalized = std::borrow::Cow::Borrowed(requested);
+    for path in [
+        MACS,
+        "/source/trafficFilter/portFilter/items",
+        "/destination/trafficFilter/portFilter/items",
+    ] {
+        if let (Some(expected), Some(actual)) = (requested.pointer(path), observed.pointer(path))
+            && expected != actual
+        {
+            if path == MACS {
+                let addresses = super::firewall_devices::addresses;
+                if !addresses(expected)
+                    .is_ok_and(|set| addresses(actual).is_ok_and(|seen| seen == set))
+                {
+                    return false;
+                }
+            } else if !unifi_api::firewall::same_values(expected, actual) {
+                continue;
+            }
+            *normalized
+                .to_mut()
+                .pointer_mut(path)
+                .expect("requested selector") = actual.clone();
+        }
+    }
+    super::requested_json_matches(&normalized, observed)
         && [
             "/connectionStateFilter",
             "/description",
@@ -711,6 +737,13 @@ pub(super) struct Source {
 #[derive(Debug, Deserialize, Serialize, JsonSchema)]
 #[serde(tag = "type", deny_unknown_fields)]
 pub(super) enum SourceTrafficFilter {
+    #[serde(rename = "DOMAIN")]
+    Domain {
+        #[serde(rename = "domainFilter")]
+        domain_filter: DomainFilter,
+        #[serde(skip_serializing_if = "Option::is_none", rename = "portFilter")]
+        port_filter: Option<PortFilter>,
+    },
     #[serde(rename = "IPV6_IID")]
     Ipv6Iid {
         #[serde(rename = "ipv6IidFilter")]

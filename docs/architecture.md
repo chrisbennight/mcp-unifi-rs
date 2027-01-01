@@ -96,6 +96,9 @@ requires a complete policy for `PUT`. `firewall_policies_update` uses `PATCH`
 for logging-only changes and resends the original policy for evaluation changes,
 changing only requested flags. `firewall_policies_configure` provides full
 creation and replacement through the published typed policy contract.
+Its `edit` input also merges partial changes into a fresh record. The native
+route creates a selected-device policy directly and preserves the difference
+between selected clients and raw addresses when editing membership.
 
 The published MAC filter cannot distinguish selected clients from raw MAC
 addresses. The server reads the native v2 policy before resending a MAC

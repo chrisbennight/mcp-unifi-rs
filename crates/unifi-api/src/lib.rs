@@ -21,6 +21,7 @@ mod client;
 pub mod collection;
 mod config;
 mod error;
+pub mod firewall;
 mod http;
 mod legacy;
 pub mod models;

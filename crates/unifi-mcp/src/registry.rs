@@ -872,7 +872,7 @@ pub const TOOL_REGISTRY: &[ToolSpec] = &[
     write_spec(
         ToolKind::FirewallPoliciesConfigure,
         "firewall_policies_configure",
-        "Preview or create, replace, or delete a zone-based firewall policy with typed action, zones, traffic filters, protocols, logging, connection states, and schedule. Returns complete accepted controller data and bounded readback. Read full policies through network_policy_list and network_policy_detail with kind firewallPolicies.",
+        "Preview or create, edit, replace, or delete a zone-based firewall policy. Use edit for partial settings and explicit source.mode devices, macs or any. Switching between devices and macs retains all members unless members is supplied. Use trafficFilter for other selectors and portFilter for port-only edits. Use policy for full replacement. Read current selection via network_policy_detail with includeSourceSelection.",
         ToolBehavior::write(false)
             .input_sensitive()
             .result_sensitive(),
