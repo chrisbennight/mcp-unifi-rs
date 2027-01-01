@@ -275,56 +275,6 @@ async fn upstream_failures_preserve_controller_text() {
     assert!(error.message.contains("controller-error-tail"));
 }
 
-#[tokio::test]
-async fn a_catalog_larger_than_the_scan_ceiling_is_refused_not_truncated() {
-    let server = MockServer::start().await;
-    // Every page is full, none holds the configured site, and the controller
-    // promises a catalog far past the server's ceiling. The expected request
-    // count pins the bound: without it the scan would chase the reported
-    // total, spending four times as many upstream calls before giving up.
-    let rows: Vec<serde_json::Value> = (0..100)
-        .map(|n| {
-            serde_json::json!({
-                "id": format!("site-{n}"),
-                "name": "Other",
-                "internalReference": "other",
-            })
-        })
-        .collect();
-    Mock::given(method("GET"))
-        .and(path(format!("{INTEGRATION}/sites")))
-        .respond_with(ResponseTemplate::new(200).set_body_json(serde_json::json!({
-            "offset": 0,
-            "limit": 100,
-            "count": 100,
-            "totalCount": 40_000,
-            "data": rows,
-        })))
-        .expect(100)
-        .mount(&server)
-        .await;
-    Mock::given(method("GET"))
-        .and(path(format!("{INTEGRATION}/info")))
-        .respond_with(
-            ResponseTemplate::new(200)
-                .set_body_json(serde_json::json!({"applicationVersion": "10.6.106"})),
-        )
-        .mount(&server)
-        .await;
-    minimal_legacy_mocks(&server).await;
-
-    let handler = handler_for(&server);
-    let error = handler
-        .call(&overview_params(), None)
-        .await
-        .expect_err("the scan must refuse past its ceiling");
-    assert!(
-        error.message.contains("site-scan ceiling"),
-        "{}",
-        error.message
-    );
-}
-
 async fn minimal_legacy_mocks(server: &MockServer) {
     Mock::given(method("POST"))
         .and(path("/api/auth/login"))

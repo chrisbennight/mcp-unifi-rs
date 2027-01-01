@@ -21,12 +21,12 @@ pub(super) enum UpdateSource {
 #[serde(deny_unknown_fields, rename_all = "camelCase")]
 pub(super) struct ProtectUpdatesInput {
     source: UpdateSource,
-    /// Observation window including connection setup, 1-20000 milliseconds.
+    /// Observation window including connection setup, in milliseconds.
     #[serde(default = "default_duration")]
     duration_ms: u32,
     #[serde(default = "default_count")]
     max_messages: u16,
-    /// Total payload byte budget, 1-4194304. An oversized message is reported.
+    /// Total payload byte budget. An oversized message is reported.
     #[serde(default = "default_bytes")]
     max_bytes: usize,
 }
@@ -90,13 +90,13 @@ impl UnifiMcp {
     ) -> Result<CallToolResult, McpError> {
         let input = parse::<ProtectUpdatesInput>(params)?;
         let duration = Duration::from_millis(u64::from(input.duration_ms));
-        if !(1..=20000).contains(&input.duration_ms)
-            || !(1..=200).contains(&input.max_messages)
-            || !(1..=4 * 1024 * 1024).contains(&input.max_bytes)
+        if input.duration_ms == 0
+            || input.max_messages == 0
+            || input.max_bytes == 0
             || duration + Duration::from_secs(1) > self.request_timeout()
         {
             return Err(McpError::invalid_params(
-                "durationMs must be 1-20000 and leave one second in the server request deadline, maxMessages 1-200, and maxBytes 1-4194304",
+                "durationMs, maxMessages and maxBytes must be positive, and durationMs must leave one second in the server request deadline",
                 None,
             ));
         }

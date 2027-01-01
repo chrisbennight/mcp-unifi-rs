@@ -69,12 +69,10 @@ impl ProtectClient {
         max_messages: u16,
         max_bytes: usize,
     ) -> Result<ProtectSubscriptionBatch, ApiError> {
-        if duration.is_zero()
-            || duration > Duration::from_secs(20)
-            || !(1..=200).contains(&max_messages)
-            || !(1..=http::MAXIMUM_RESPONSE_BYTES).contains(&max_bytes)
-        {
-            return Err(ApiError::Config("subscription duration must be positive and at most 20 seconds, maxMessages 1-200, and maxBytes 1-4194304".to_owned()));
+        if duration.is_zero() || max_messages == 0 || max_bytes == 0 {
+            return Err(ApiError::Config(
+                "subscription duration, maxMessages and maxBytes must be positive".to_owned(),
+            ));
         }
         let deadline = Instant::now() + duration;
         let socket = timeout_at(deadline, self.subscription_socket(source, max_bytes))
@@ -188,15 +186,13 @@ impl ProtectClient {
             .header("Sec-WebSocket-Key", &key)
             .send()
             .await
-            .map_err(|error| {
-                ApiError::Transport(BoundedMessage::new(&error.without_url().to_string()))
-            })?;
+            .map_err(http::transport_failure)?;
         let status = response.status();
         if status != StatusCode::SWITCHING_PROTOCOLS {
             if status == StatusCode::TOO_MANY_REQUESTS {
                 return Err(http::rate_limited(response).await?);
             }
-            let body = http::read_bounded_body(response).await?;
+            let body = http::read_body(response).await?;
             return Err(ApiError::Status {
                 status: status.as_u16(),
                 message: BoundedMessage::from_controller_bytes(&body),
@@ -225,9 +221,7 @@ impl ProtectClient {
         }
         // Upgrade the existing HTTP client's connection so certificate roots,
         // pins, redirects, credentials, and console origin remain identical.
-        let stream = response.upgrade().await.map_err(|error| {
-            ApiError::Transport(BoundedMessage::new(&error.without_url().to_string()))
-        })?;
+        let stream = response.upgrade().await.map_err(http::transport_failure)?;
         let config = WebSocketConfig::default()
             .read_buffer_size(4096)
             .write_buffer_size(0)

@@ -59,22 +59,23 @@ sink requests have timeouts; cancellation interrupts pending network work.
 | Variable | Default | Contract |
 | --- | --- | --- |
 | `UNIFI_MCP_COLLECTION_ENABLED` | `false` | `true` enables collection; otherwise no sink or state access |
-| `UNIFI_MCP_COLLECTION_ID` | required when enabled | Stable controller/site identity, up to 128 ASCII letters, digits, dots, dashes, underscores |
+| `UNIFI_MCP_COLLECTION_ID` | required when enabled | Stable controller/site identity of ASCII letters, digits, dots, dashes, underscores |
 | `UNIFI_MCP_COLLECTION_INFLUX_URL` | required when enabled | HTTP(S) origin, without credentials, query, fragment, or path prefix |
 | `UNIFI_MCP_COLLECTION_INFLUX_ORG` | required when enabled | Destination organization |
 | `UNIFI_MCP_COLLECTION_INFLUX_BUCKET` | required when enabled | Dedicated traffic bucket |
 | `UNIFI_MCP_COLLECTION_INFLUX_TOKEN` | required when enabled | Runtime-injected bucket-write token |
 | `UNIFI_MCP_COLLECTION_STATE_DIR` | required when enabled | Persistent service-owned state directory |
-| `UNIFI_MCP_COLLECTION_CADENCE_SECONDS` | `300` | Delay between cycles, 60–3600 seconds |
-| `UNIFI_MCP_COLLECTION_DELAY_SECONDS` | `600` | Settlement delay after an hour ends, 0–86400 seconds |
-| `UNIFI_MCP_COLLECTION_HISTORY_HOURS` | `24` | Recovery window, 1–168 hours; bounds the worker's in-memory hourly scheduling state, independently of API history windows |
+| `UNIFI_MCP_COLLECTION_CADENCE_SECONDS` | `300` | Delay between cycles in seconds |
+| `UNIFI_MCP_COLLECTION_DELAY_SECONDS` | `600` | Settlement delay after an hour ends, in seconds; can be 0 |
+| `UNIFI_MCP_COLLECTION_HISTORY_HOURS` | `24` | Recovery window in hours |
 | `UNIFI_MCP_COLLECTION_CORRECTION_HOURS` | `3` | Re-read recent hours, 1–history hours |
-| `UNIFI_MCP_COLLECTION_INTERVALS_PER_CYCLE` | `4` | Maximum intervals per cycle, 1–24 |
+| `UNIFI_MCP_COLLECTION_INTERVALS_PER_CYCLE` | `4` | Maximum intervals per cycle |
+| `UNIFI_MCP_COLLECTION_SINK_TIMEOUT_SECONDS` | `30` | Each InfluxDB write in seconds |
 
 The worker requests aligned, completed UTC hours using the same explicit start
 and end for all sources. A round-robin cursor covers missing intervals and recent
 corrections without repeatedly favoring the oldest failure. There is a one-second
-pause between intervals and a bounded cycle deadline. Older missing intervals
+pause between intervals. Older missing intervals
 eventually leave the configured recovery window and increment `expired_gaps`.
 No historical measurement is fabricated. There is no promise of backfilling data
 the controller no longer provides.
@@ -89,9 +90,7 @@ and application detail. Collection is restricted to these report endpoints;
 it is not a generic API proxy. Authentication headers and session credentials
 are not part of report data.
 
-Each source response is bounded by the existing API client's body limit. Typed
-record bounds are explicit failures, never silently accepted subsets. These
-sources currently return complete bounded reports rather than upstream pages.
+These sources currently return complete reports rather than upstream pages.
 The collector bypasses MCP display pagination and top-N truncation. An
 unrecognized JSON report is retained with an unrecognized status. A failed
 source retains the controller's status and response body in its archived
@@ -113,8 +112,8 @@ Immutable records also carry a SHA-256 `revision` tag of the archived snapshot.
 
 `name_json` contains a JSON string or `null` inside an InfluxDB string, preserving
 newlines, quotes and other name characters without line-protocol injection.
-The archive preserves names exactly. Raw report data never enters operational
-status or routine logs.
+The archive preserves names exactly. Operational status and logs carry no report
+data of their own; an InfluxDB error can quote a rejected line.
 
 Client bytes use the client perspective: receive/download and transmit/upload.
 WAN counters retain the source's receive/transmit values. Client and application
@@ -154,13 +153,13 @@ The status file and service log indicate that publication needs attention.
 
 `status.json` in the state directory contains only last collected/published
 intervals, update time, publication lag, written point count, sink availability,
-bounded failure categories, the recent interval success map, and expired gap
+the last error with its full cause, the recent interval success map, and expired gap
 count. Its own update time distinguishes a stopped worker from a recent success.
 An interval is complete only when all sources were retrieved and its publication
 was acknowledged. Empty reports count as retrieved reports. Source status is
 also stored in `unifi_interval` for dashboard use.
 
-Traffic records and credentials are excluded from this status file. Protect the
+Credentials are excluded from this status file. Protect the
 state directory nevertheless: `pending.json` holds the complete report. Reading
 the destination is governed by the storage service; the gateway governs
 interactive MCP reads.

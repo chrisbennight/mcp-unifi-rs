@@ -16,7 +16,7 @@ use std::{
 use axum::{
     Extension, Json, Router,
     body::Body,
-    extract::{ConnectInfo, DefaultBodyLimit, Path, Request, State},
+    extract::{ConnectInfo, Path, Request, State},
     http::{HeaderMap, HeaderValue, StatusCode, header},
     middleware::{self, Next},
     response::{IntoResponse, Response},
@@ -31,11 +31,6 @@ use zeroize::Zeroizing;
 
 use crate::config::ApprovalSettings;
 
-const MAX_DECISION_BODY_BYTES: usize = 1024;
-/// Concurrent approval-page requests; the page is for a few people at a time.
-const MAX_IN_FLIGHT: usize = 16;
-/// Deadline for one approval-page request, including reading its body.
-const REQUEST_TIMEOUT: Duration = Duration::from_secs(10);
 const CSRF_HEADER: &str = "x-csrf-token";
 const USERNAME_HEADER: &str = "x-authentik-username";
 const CSRF_TOKEN_BYTES: usize = 32;
@@ -52,6 +47,7 @@ pub struct ApprovalSite {
     /// startup.
     csrf_tokens: HashMap<String, Zeroizing<String>>,
     permits: Arc<Semaphore>,
+    request_timeout: Duration,
     max_duration: Duration,
 }
 
@@ -66,6 +62,8 @@ impl ApprovalSite {
     pub fn new(
         service: Arc<ApprovalService>,
         settings: &ApprovalSettings,
+        max_concurrent_requests: usize,
+        request_timeout: Duration,
     ) -> Result<Arc<Self>, getrandom::Error> {
         let mut csrf_tokens = HashMap::with_capacity(settings.approver_users.len());
         for user in &settings.approver_users {
@@ -95,7 +93,8 @@ impl ApprovalSite {
             origin: settings.public_url.origin().ascii_serialization(),
             host,
             csrf_tokens,
-            permits: Arc::new(Semaphore::new(MAX_IN_FLIGHT)),
+            permits: Arc::new(Semaphore::new(max_concurrent_requests)),
+            request_timeout,
             max_duration: settings.max_duration,
         }))
     }
@@ -107,7 +106,6 @@ impl ApprovalSite {
             .route("/approval/app.css", get(styles))
             .route("/approval/api", get(snapshot))
             .route("/approval/api/requests/{id}", post(decide))
-            .layer(DefaultBodyLimit::max(MAX_DECISION_BODY_BYTES))
             .layer(middleware::from_fn_with_state(
                 Arc::clone(self),
                 authenticate,
@@ -115,14 +113,24 @@ impl ApprovalSite {
             .with_state(Arc::clone(self))
     }
 
-    fn approver(&self, request: &Request) -> Option<Approver> {
-        let peer = request.extensions().get::<ConnectInfo<SocketAddr>>()?;
-        if !self.trusted_proxy_ips.contains(&peer.0.ip().to_canonical()) {
-            return None;
+    /// The signed-in approver, or why the request was refused.
+    fn approver(&self, request: &Request) -> Result<Approver, String> {
+        let peer = request
+            .extensions()
+            .get::<ConnectInfo<SocketAddr>>()
+            .ok_or("The sender address is unknown")?
+            .0
+            .ip()
+            .to_canonical();
+        if !self.trusted_proxy_ips.contains(&peer) {
+            return Err(format!("{peer} is not a trusted sign-in proxy"));
         }
         let headers = request.headers();
-        if single_header(headers, header::HOST.as_str())?.to_ascii_lowercase() != self.host {
-            return None;
+        let host = single_header(headers, header::HOST.as_str())
+            .ok_or("The request needs exactly one Host header")?
+            .to_ascii_lowercase();
+        if host != self.host {
+            return Err(format!("{host} is not the approval host"));
         }
         let mut authorization = headers.get_all(header::AUTHORIZATION).iter();
         let bearer = authorization
@@ -134,13 +142,14 @@ impl ApprovalSite {
                 bool::from(bearer.as_bytes().ct_eq(self.proxy_bearer.as_slice()))
             })
         {
-            return None;
+            return Err("The sign-in proxy did not send its own credential".into());
         }
-        let user = single_header(headers, USERNAME_HEADER)?;
+        let user = single_header(headers, USERNAME_HEADER)
+            .ok_or("The sign-in proxy did not name exactly one user")?;
         if !self.csrf_tokens.contains_key(user) {
-            return None;
+            return Err(format!("{user} is not an approver"));
         }
-        Some(Approver(user.to_owned()))
+        Ok(Approver(user.to_owned()))
     }
 
     fn csrf_token(&self, user: &str) -> String {
@@ -150,17 +159,17 @@ impl ApprovalSite {
             .unwrap_or_default()
     }
 
-    fn valid_decision_request(&self, headers: &HeaderMap, user: &str) -> bool {
+    fn check_decision_request(&self, headers: &HeaderMap, user: &str) -> Result<(), &'static str> {
         if single_header(headers, header::ORIGIN.as_str()) != Some(self.origin.as_str()) {
-            return false;
+            return Err("The request did not come from the approval page");
         }
-        let (Some(sent), Some(expected)) = (
-            single_header(headers, CSRF_HEADER),
-            self.csrf_tokens.get(user),
-        ) else {
-            return false;
-        };
-        bool::from(sent.as_bytes().ct_eq(expected.as_bytes()))
+        let valid = single_header(headers, CSRF_HEADER)
+            .zip(self.csrf_tokens.get(user))
+            .is_some_and(|(sent, expected)| bool::from(sent.as_bytes().ct_eq(expected.as_bytes())));
+        if !valid {
+            return Err("The page is out of date; refresh the approval page before deciding");
+        }
+        Ok(())
     }
 }
 
@@ -176,10 +185,10 @@ async fn authenticate(
     next: Next,
 ) -> Response {
     let mut response = match site.approver(&request) {
-        Some(approver) => match Arc::clone(&site.permits).try_acquire_owned() {
+        Ok(approver) => match Arc::clone(&site.permits).try_acquire_owned() {
             Ok(_permit) => {
                 request.extensions_mut().insert(approver);
-                tokio::time::timeout(REQUEST_TIMEOUT, next.run(request))
+                tokio::time::timeout(site.request_timeout, next.run(request))
                     .await
                     .unwrap_or_else(|_| {
                         refusal(StatusCode::REQUEST_TIMEOUT, "The request took too long")
@@ -190,10 +199,10 @@ async fn authenticate(
                 "The approval page is busy; refresh in a moment",
             ),
         },
-        None => refusal(
-            StatusCode::FORBIDDEN,
-            "Human approval requires the configured sign-in proxy and an approver account",
-        ),
+        Err(reason) => {
+            tracing::warn!(reason, "approval page request refused");
+            refusal(StatusCode::FORBIDDEN, &reason)
+        }
     };
     let headers = response.headers_mut();
     headers.insert(header::CACHE_CONTROL, HeaderValue::from_static("no-store"));
@@ -284,17 +293,12 @@ async fn decide(
     headers: HeaderMap,
     body: Result<Json<DecisionBody>, axum::extract::rejection::JsonRejection>,
 ) -> Response {
-    if !site.valid_decision_request(&headers, &approver.0) {
-        return refusal(
-            StatusCode::FORBIDDEN,
-            "Refresh the approval page before deciding",
-        );
+    if let Err(reason) = site.check_decision_request(&headers, &approver.0) {
+        return refusal(StatusCode::FORBIDDEN, reason);
     }
-    let Ok(Json(body)) = body else {
-        return refusal(
-            StatusCode::BAD_REQUEST,
-            "Choose approve, timed, deny or revoke",
-        );
+    let body = match body {
+        Ok(Json(body)) => body,
+        Err(error) => return refusal(error.status(), &error.body_text()),
     };
     let store = site.service.store();
     let decide = |decision| store.decide(&request_id, &approver.0, decision);

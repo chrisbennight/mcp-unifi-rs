@@ -2,10 +2,9 @@
 //! raw MAC addresses share the official representation but need distinct writes.
 
 use super::{
-    CallToolResult, Deserialize, JsonSchema, MAXIMUM_POLICY_REQUEST_BYTES, McpError,
-    NETWORK_POLICY_READBACK_BUDGET, NETWORK_POLICY_RESPONSE_RESERVE, NetworkPolicyCollection,
-    NetworkPolicyKind, NetworkPolicyWriteOperation as Operation, NetworkPolicyWriteOutput,
-    Serialize, UnifiMcp, Value, api_error, firewall_attribute_name,
+    CallToolResult, Deserialize, JsonSchema, McpError, NetworkPolicyCollection, NetworkPolicyKind,
+    NetworkPolicyWriteOperation as Operation, NetworkPolicyWriteOutput, Serialize, UnifiMcp, Value,
+    api_error, firewall_attribute_name,
     firewall_devices::{addresses, selection},
     firewall_policy_request::{
         Action, ConnectionState, DestinationTrafficFilter, IpProtocolScope, IpsecFilter,
@@ -291,12 +290,8 @@ impl Edit {
             ));
         }
         let fields = encode(self)?;
-        if self.name.as_ref().is_some_and(|n| n.trim().is_empty())
-            || fields.to_string().len() > MAXIMUM_POLICY_REQUEST_BYTES
-        {
-            return Err(invalid(
-                "policy requires a nonempty name and a request within 1 MiB",
-            ));
+        if self.name.as_ref().is_some_and(|n| n.trim().is_empty()) {
+            return Err(invalid("policy requires a nonempty name"));
         }
         for field in &self.clear {
             let key = encode(field)?;
@@ -595,11 +590,7 @@ impl UnifiMcp {
         let accepted = serde_json::from_slice::<Value>(&bytes).ok();
         let accepted_id = accepted.as_ref().and_then(|a| a["_id"].as_str());
         if let Some(id) = current_id.or(accepted_id) {
-            let budget = self
-                .request_timeout()
-                .saturating_sub(started.elapsed())
-                .saturating_sub(NETWORK_POLICY_RESPONSE_RESERVE)
-                .min(NETWORK_POLICY_READBACK_BUDGET);
+            let budget = self.readback_budget(started);
             let readback_started = tokio::time::Instant::now();
             match tokio::time::timeout(budget, self.legacy().firewall_policies(self.legacy_site()))
                 .await
@@ -771,31 +762,23 @@ impl UnifiMcp {
         kind: Option<NetworkPolicyCollection>,
     ) -> Result<Vec<Value>, McpError> {
         let site = self.site_id().await?;
-        let page = super::PageRequest {
-            offset: 0,
-            limit: super::MAXIMUM_INTEGRATION_LIMIT,
-        };
-        let response = if let Some(kind) = kind {
-            self.integration()
-                .network_policy_page(&site, kind, page, None)
-                .await
-                .map_err(api_error)?
-                .0
-        } else {
-            let (rows, body) = self
-                .integration()
-                .network_records(&site, page, None)
-                .await
-                .map_err(api_error)?;
-            serde_json::from_value(rows)
-                .map_err(|_| super::page_validation_error(&body, "invalid network inventory"))?
-        };
-        if response.offset != 0 || response.total_count != response.data.len() as u64 {
-            return Err(invalid(
-                "cannot map references from an incomplete inventory",
-            ));
-        }
-        Ok(response.data)
+        let site: &str = &site;
+        super::paged_gather(|offset| async move {
+            let page = super::page_at(offset);
+            if let Some(kind) = kind {
+                return self
+                    .integration()
+                    .network_policy_page(site, kind, page, None)
+                    .await
+                    .map(|(page, _)| page);
+            }
+            let (rows, response) = self.integration().network_records(site, page, None).await?;
+            serde_json::from_value(rows).map_err(|error| super::ApiError::DecodeResponse {
+                response,
+                diagnostic: error.to_string().into(),
+            })
+        })
+        .await
     }
 
     async fn resolve_policy_references(&self, wanted: &mut Value) -> Result<bool, McpError> {

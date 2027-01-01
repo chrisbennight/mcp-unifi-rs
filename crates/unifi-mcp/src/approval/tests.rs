@@ -34,11 +34,14 @@ impl TestClock {
     }
 }
 
+const MAX_HELD_BYTES: usize = 4 * 1024 * 1024;
+
 fn limits() -> ApprovalLimits {
     ApprovalLimits {
         pending_ttl: Duration::from_mins(15),
         once_ttl: Duration::from_mins(5),
         max_duration: Duration::from_hours(24),
+        max_held_bytes: MAX_HELD_BYTES,
     }
 }
 

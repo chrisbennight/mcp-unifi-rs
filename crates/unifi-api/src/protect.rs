@@ -26,7 +26,6 @@ pub use subscription::{
 
 /// Path prefix every request lives under on the console origin.
 const PREFIX: [&str; 4] = ["proxy", "protect", "integration", "v1"];
-const MAXIMUM_DEVICE_IDENTIFIER_BYTES: usize = 256;
 
 /// Documented non-camera device families in the Protect integration API.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -590,6 +589,8 @@ pub struct ProtectClient {
     http: reqwest::Client,
     base: Url,
     api_key: Zeroizing<String>,
+    /// Longest `Retry-After` waited out before retrying a read once.
+    timeout: std::time::Duration,
 }
 
 impl ProtectClient {
@@ -628,6 +629,7 @@ impl ProtectClient {
             http,
             base: config.base_url.clone(),
             api_key: config.api_key.clone(),
+            timeout: config.timeout,
         })
     }
 
@@ -782,11 +784,9 @@ impl ProtectClient {
             )
             .await?;
         let status = response.status().as_u16();
-        let body = http::read_bounded_body(response)
-            .await
-            .inspect_err(|error| {
-                log_response_rejection("cameras.microphone.disable", status, error);
-            })?;
+        let body = http::read_body(response).await.inspect_err(|error| {
+            log_response_rejection("cameras.microphone.disable", status, error);
+        })?;
         Ok(ProtectActionResponse { status, body })
     }
 
@@ -876,11 +876,9 @@ impl ProtectClient {
             )
             .await?;
         let status = response.status().as_u16();
-        let body = http::read_bounded_body(response)
-            .await
-            .inspect_err(|error| {
-                log_response_rejection("protect.devices.settings.update", status, error);
-            })?;
+        let body = http::read_body(response).await.inspect_err(|error| {
+            log_response_rejection("protect.devices.settings.update", status, error);
+        })?;
         Ok(ProtectActionResponse { status, body })
     }
 
@@ -933,7 +931,7 @@ impl ProtectClient {
         }
         let response = self.send(request, endpoint).await?;
         let status = response.status().as_u16();
-        let body = http::read_bounded_body(response)
+        let body = http::read_body(response)
             .await
             .inspect_err(|error| log_response_rejection(endpoint, status, error))?;
         Ok(ProtectActionResponse { status, body })
@@ -1007,7 +1005,7 @@ impl ProtectClient {
         }
         let response = self.send(request, endpoint).await?;
         let status = response.status().as_u16();
-        let body = http::read_bounded_body(response)
+        let body = http::read_body(response)
             .await
             .inspect_err(|error| log_response_rejection(endpoint, status, error))?;
         Ok(ProtectActionResponse { status, body })
@@ -1273,7 +1271,7 @@ impl ProtectClient {
             .send(self.request(Method::POST, &segments)?, "cameras.ptz")
             .await?;
         let status = response.status().as_u16();
-        let body = http::read_bounded_body(response).await?;
+        let body = http::read_body(response).await?;
         Ok((status, body))
     }
 
@@ -1332,7 +1330,7 @@ impl ProtectClient {
         )?;
         let response = self.send(request, "cameras.streams.delete").await?;
         let status = response.status().as_u16();
-        let body = http::read_bounded_body(response).await?;
+        let body = http::read_body(response).await?;
         Ok((status, body))
     }
 
@@ -1470,7 +1468,7 @@ impl ProtectClient {
             Err(ApiError::RateLimited {
                 retry_after: Some(delay),
                 ..
-            }) if delay <= crate::client::MAXIMUM_RETRY_AFTER => {
+            }) if delay <= self.timeout => {
                 tokio::time::sleep(delay).await;
                 self.send(self.request(Method::GET, segments)?, endpoint)
                     .await
@@ -1482,7 +1480,7 @@ impl ProtectClient {
             }
         };
         let status = response.status().as_u16();
-        let bytes = http::read_bounded_body(response)
+        let bytes = http::read_body(response)
             .await
             .inspect_err(|error| log_response_rejection(endpoint, status, error))?;
         debug!(
@@ -1529,7 +1527,7 @@ impl ProtectClient {
     ) -> Result<(T, u16, Vec<u8>), ApiError> {
         let response = self.send(request, endpoint).await?;
         let status = response.status().as_u16();
-        let bytes = http::read_bounded_body(response)
+        let bytes = http::read_body(response)
             .await
             .inspect_err(|error| log_response_rejection(endpoint, status, error))?;
         debug!(
@@ -1584,7 +1582,7 @@ impl ProtectClient {
             return Err(http::rate_limited(response).await?);
         }
         let status_code = status.as_u16();
-        let bytes = http::read_bounded_body(response)
+        let bytes = http::read_body(response)
             .await
             .inspect_err(|error| log_response_rejection(endpoint, status_code, error))?;
         warn!(
@@ -1614,7 +1612,7 @@ pub(crate) async fn read_jpeg(response: Response) -> Result<Vec<u8>, ApiError> {
                 .next()
                 .is_some_and(|mime| mime.trim().eq_ignore_ascii_case("image/jpeg"))
         });
-    let bytes = http::read_bounded_body(response).await?;
+    let bytes = http::read_body(response).await?;
     if !jpeg {
         return if bytes.is_empty() {
             Err(ApiError::Decode(BoundedMessage::new(
@@ -1721,14 +1719,14 @@ fn validate_model_key(
 }
 
 fn validate_identifier(endpoint: &'static str, id: &str) -> Result<(), ApiError> {
-    if !id.is_empty() && id.len() <= MAXIMUM_DEVICE_IDENTIFIER_BYTES {
-        Ok(())
-    } else {
+    if id.is_empty() {
         Err(ApiError::SchemaMismatch {
             endpoint,
             path: BoundedMessage::new("id"),
             response: None,
         })
+    } else {
+        Ok(())
     }
 }
 
@@ -1794,33 +1792,24 @@ fn log_request_error(endpoint: &'static str, error: &ApiError) {
         _ => warn!(
             endpoint,
             error_kind = error_kind(error),
+            error = %error,
             "Protect request failed"
         ),
     }
 }
 
 fn log_response_rejection(endpoint: &'static str, status: u16, error: &ApiError) {
-    if let ApiError::ResponseTooLarge { limit } = error {
-        warn!(
-            endpoint,
-            status,
-            response_bytes_at_least = limit.saturating_add(1),
-            error_kind = "oversized_body",
-            "Protect response rejected"
-        );
-    } else {
-        warn!(
-            endpoint,
-            status,
-            error_kind = error_kind(error),
-            "Protect response rejected"
-        );
-    }
+    warn!(
+        endpoint,
+        status,
+        error_kind = error_kind(error),
+        error = %error,
+        "Protect response rejected"
+    );
 }
 
 fn error_kind(error: &ApiError) -> &'static str {
     match error {
-        ApiError::ResponseTooLarge { .. } => "oversized_body",
         ApiError::InvalidJson { .. } => "invalid_json",
         ApiError::SchemaMismatch { .. } => "schema_mismatch",
         _ => "upstream_failure",

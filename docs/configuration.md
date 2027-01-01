@@ -2,12 +2,12 @@
 
 The server reads environment variables at startup; restart it to change them.
 It does not load `.env` itself. The examples show how to supply a protected
-file through a shell or Docker Compose. Missing required values and invalid
-bounds fail startup. Controller connections are lazy, so liveness does not
+file through a shell or Docker Compose. Missing required values and numbers below
+their minimum fail startup. Controller connections are lazy, so liveness does not
 prove that a controller is reachable.
 
 Controller credentials are environment-injected and never selected by tool
-input. Secret values are limited to 16384 bytes. Selected controller response
+input. Selected controller response
 fields and error details are returned faithfully. See
 [Connecting a client](transports.md#access-and-limits).
 
@@ -18,12 +18,13 @@ fields and error details are returned faithfully. See
 | `UNIFI_MCP_SURFACE` | `network` | `network` or `protect`; one application per process |
 | `UNIFI_MCP_HOST` | Gateway: `0.0.0.0`; direct HTTP: `127.0.0.1` | Bind address; ignored by stdio |
 | `UNIFI_MCP_PORT` | `8000` | Integer from 1 to 65535 |
-| `UNIFI_MCP_LOG_LEVEL` | `info` | Tracing filter; application logs go to stderr; SDK payload logs remain disabled |
-| `UNIFI_MCP_REQUEST_TIMEOUT_SECONDS` | `30` | Request/tool deadline, 1 to 120 seconds |
-| `UNIFI_MCP_MAX_CONCURRENT_REQUESTS` | `32` | Concurrent request/tool work, 1 to 256 |
-| `UNIFI_MCP_MAX_BODY_BYTES` | `1048576` | Request bytes, 1024 to 4194304; includes newline framing in stdio |
+| `UNIFI_MCP_LOG_LEVEL` | `info` | Tracing filter; logs go to stderr. At `debug` and `trace` the MCP library logs complete requests and results |
+| `UNIFI_MCP_REQUEST_TIMEOUT_SECONDS` | `30` | Request/tool deadline in seconds |
+| `UNIFI_MCP_MAX_CONCURRENT_REQUESTS` | `32` | Concurrent request/tool work, including approval page requests |
+| `UNIFI_MCP_MAX_BODY_BYTES` | `1048576` | Request bytes; includes newline framing in stdio |
+| `UNIFI_MCP_EVENT_SCAN_ROWS` | `1000` | Newest system-log rows that `events_search` and `clients_context` read in one call |
 
-Out-of-range numbers are rejected, not clamped. Response limits are separate;
+Every number must be at least 1. For what a tool result can leave out,
 see [response bounds](architecture.md#response-bounds). A confirmed mutation can
 have taken effect before a timeout; check controller state before another action.
 The healthcheck reads only listener coordinates and needs no credentials.
@@ -56,9 +57,9 @@ explained in [compatibility](compatibility.md#connection-and-permission-requirem
 | `UNIFI_MCP_CONTROLLER_PASSWORD` | Required | Local account password |
 | `UNIFI_MCP_CONTROLLER_NAME` | `unifi` | Operator label in results |
 | `UNIFI_MCP_CONTROLLER_SITE` | `default` | Legacy site short name; no `/`, `.` or `..` path segments |
-| `UNIFI_MCP_CONTROLLER_TIMEOUT_SECONDS` | `15` | Each upstream request, 1 to 60 seconds |
+| `UNIFI_MCP_CONTROLLER_TIMEOUT_SECONDS` | `15` | Each upstream request in seconds |
 | `UNIFI_MCP_CONTROLLER_TLS` | `system` | `system`, `custom-ca`, `pinned`, or `accept-invalid` |
-| `UNIFI_MCP_CONTROLLER_CA_FILE` | Required with `custom-ca` | Readable PEM bundle, at most 65536 bytes |
+| `UNIFI_MCP_CONTROLLER_CA_FILE` | Required with `custom-ca` | Readable PEM bundle |
 | `UNIFI_MCP_CONTROLLER_CERT_SHA256` | Required with `pinned` | Comma-separated SHA-256 certificate fingerprints |
 
 ## Protect
@@ -74,9 +75,9 @@ to Protect. Its TLS settings are configured separately.
 | `UNIFI_MCP_PROTECT_USERNAME` | Unset | Optional dedicated local account for enrichment and historical events |
 | `UNIFI_MCP_PROTECT_PASSWORD` | Required with username | The account password; supplying only one of the pair fails startup |
 | `UNIFI_MCP_PROTECT_NAME` | `protect` | Operator label in results |
-| `UNIFI_MCP_PROTECT_TIMEOUT_SECONDS` | `15` | Each upstream request, 1 to 60 seconds |
+| `UNIFI_MCP_PROTECT_TIMEOUT_SECONDS` | `15` | Each upstream request in seconds |
 | `UNIFI_MCP_PROTECT_TLS` | `system` | Same TLS modes as Network |
-| `UNIFI_MCP_PROTECT_CA_FILE` | Required with `custom-ca` | Readable PEM bundle, at most 65536 bytes |
+| `UNIFI_MCP_PROTECT_CA_FILE` | Required with `custom-ca` | Readable PEM bundle |
 | `UNIFI_MCP_PROTECT_CERT_SHA256` | Required with `pinned` | Fingerprints of the Protect console certificate |
 
 The key alone supports basic camera and recorder inventory. A local account
@@ -151,6 +152,12 @@ Each accepted request logs one `gateway login accepted` event at the `info`
 level. The event includes `user` (the verified `sub`, or `shared-key`) and, for
 an Authentik token that has one, `program` (the token's `act.act.sub`).
 
+Each refused request logs one `gateway login refused` warning with its
+`reason`, and the 401 body carries the same `reason`: a missing or unreadable
+header, a host or origin that is not listed, a wrong shared key, or the failed
+token check, such as an expired token, a wrong audience or actor, or a signing
+key that could not be fetched and why. The token itself is never included.
+
 Gateway Host defaults are the selected service name (`unifi-mcp` or
 `unifi-protect-mcp`), that name with port 8000, localhost, and 127.0.0.1. Override
 `UNIFI_MCP_ALLOWED_HOSTS` when the Host header differs. The Origin allowlist is
@@ -180,7 +187,7 @@ configured outermost `act.sub`. The verified `sub` becomes the caller.
 
 Requests never fetch Authentik keys. When the four settings are present, a
 background task loads the Authentik JWKS at startup and refreshes it every five
-minutes, with a three-second timeout and a 64 KiB limit. If a fetch
+minutes, with a three-second timeout. If a fetch
 fails, the server keeps running with the last key set it has (none before the first success), retries with delays doubling from one second
 up to five minutes, and the static bearer path is unaffected. A key set more
 than fifteen minutes old is no longer trusted, so if fetches keep failing for
@@ -204,9 +211,10 @@ settings stop startup. Stdio and direct HTTP ignore these settings.
 | `UNIFI_MCP_APPROVAL_PROXY_BEARER` | Required when enabled | Secret added by the sign-in proxy; at least 32 visible ASCII characters |
 | `UNIFI_MCP_APPROVAL_APPROVER_USERS` | Required when enabled | Comma-separated usernames allowed to decide |
 | `UNIFI_MCP_APPROVAL_TRUSTED_PROXY_IPS` | Optional | Exact proxy addresses; default `127.0.0.1,::1` |
-| `UNIFI_MCP_APPROVAL_PENDING_TTL_SECONDS` | Optional | Time to decide; default 900, max 86400 |
-| `UNIFI_MCP_APPROVAL_MAX_DURATION_SECONDS` | Optional | Max approval duration; default 86400 (1 day), max 1 year |
-| `UNIFI_MCP_APPROVAL_ONCE_TTL_SECONDS` | Optional | Single-approval TTL; default 300, max 3600 |
+| `UNIFI_MCP_APPROVAL_PENDING_TTL_SECONDS` | Optional | Time to decide; default 900 |
+| `UNIFI_MCP_APPROVAL_MAX_DURATION_SECONDS` | Optional | Longest period an approver can choose; default 86400 (1 day) |
+| `UNIFI_MCP_APPROVAL_ONCE_TTL_SECONDS` | Optional | Single-approval TTL; default 300 |
+| `UNIFI_MCP_APPROVAL_MAX_HELD_BYTES` | Optional | Memory all held requests may use together; default 4194304 |
 
 Place the page behind a sign-in proxy that admits humans only, strips any
 client-sent `Authorization` and `X-Authentik-Username` headers, and sets

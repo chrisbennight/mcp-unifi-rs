@@ -15,7 +15,7 @@ pub mod mutation;
 pub mod registry;
 pub mod tools;
 
-pub use handler::UnifiMcp;
+pub use handler::{DEFAULT_EVENT_SCAN_ROWS, UnifiMcp};
 pub use registry::{
     TOOL_REGISTRY, ToolBehavior, ToolKind, ToolSpec, ToolSurface, tools_for_surface,
 };

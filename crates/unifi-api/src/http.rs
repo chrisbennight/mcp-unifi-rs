@@ -1,5 +1,5 @@
-//! Crate-private HTTP plumbing shared by both controller clients: bounded
-//! body reads, segment-encoded URL assembly, and `Retry-After` extraction.
+//! Crate-private HTTP plumbing shared by both controller clients:
+//! body reads, transport failures, segment-encoded URL assembly, and `Retry-After` extraction.
 
 use std::{future::Future, sync::Arc, time::Duration};
 
@@ -7,10 +7,6 @@ use reqwest::{Method, RequestBuilder, Response, header::RETRY_AFTER};
 use url::Url;
 
 use crate::{ApiError, BoundedMessage};
-
-/// Hard budget for any response body. A payload beyond this is refused
-/// mid-stream rather than buffered.
-pub(crate) const MAXIMUM_RESPONSE_BYTES: usize = 4 * 1024 * 1024;
 
 /// Says whether a changing request may still be sent.
 pub type SubmissionGuard = Arc<dyn Fn() -> bool + Send + Sync>;
@@ -27,40 +23,42 @@ pub async fn with_submission_guard<F: Future>(guard: SubmissionGuard, future: F)
 }
 
 pub(crate) async fn send(request: RequestBuilder) -> Result<Response, ApiError> {
-    let transport = |error: reqwest::Error| {
-        ApiError::Transport(BoundedMessage::new(&error.without_url().to_string()))
-    };
     let (client, request) = request.build_split();
-    let request = request.map_err(transport)?;
+    let request = request.map_err(transport_failure)?;
     if request.method() != Method::GET
         && SUBMISSION_GUARD.try_with(|guard| !guard()).unwrap_or(false)
     {
         return Err(ApiError::ApprovalEnded);
     }
-    client.execute(request).await.map_err(transport)
+    client.execute(request).await.map_err(transport_failure)
 }
 
-/// Read a response body in chunks against the hard byte budget so an
-/// oversized controller payload is refused mid-stream, never buffered whole.
-pub(crate) async fn read_bounded_body(mut response: Response) -> Result<Vec<u8>, ApiError> {
-    let mut body = Vec::new();
-    while let Some(chunk) = response.chunk().await.map_err(|error| {
-        ApiError::Transport(BoundedMessage::new(&error.without_url().to_string()))
-    })? {
-        if body.len() + chunk.len() > MAXIMUM_RESPONSE_BYTES {
-            return Err(ApiError::ResponseTooLarge {
-                limit: MAXIMUM_RESPONSE_BYTES,
-            });
-        }
-        body.extend_from_slice(&chunk);
+/// A transport failure with every cause below it: `reqwest` itself prints only
+/// "error sending request", not the refused connection or rejected certificate.
+pub(crate) fn transport_failure(error: reqwest::Error) -> ApiError {
+    let error = error.without_url();
+    let mut message = error.to_string();
+    let mut cause = std::error::Error::source(&error);
+    while let Some(next) = cause {
+        message.push_str(": ");
+        message.push_str(&next.to_string());
+        cause = next.source();
     }
-    Ok(body)
+    ApiError::Transport(BoundedMessage::new(&message))
+}
+
+pub(crate) async fn read_body(response: Response) -> Result<Vec<u8>, ApiError> {
+    response
+        .bytes()
+        .await
+        .map(Vec::from)
+        .map_err(transport_failure)
 }
 
 /// Retain the body of a rate-limit response along with its retry timing.
 pub(crate) async fn rate_limited(response: Response) -> Result<ApiError, ApiError> {
     let retry_after = retry_after(&response);
-    let bytes = read_bounded_body(response).await?;
+    let bytes = read_body(response).await?;
     Ok(ApiError::RateLimited {
         retry_after,
         message: BoundedMessage::from_controller_bytes(&bytes),

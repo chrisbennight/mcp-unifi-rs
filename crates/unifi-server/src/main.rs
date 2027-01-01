@@ -153,16 +153,10 @@ async fn shutdown(cancellation: CancellationToken) {
 }
 
 fn init_logging(level: &str) -> Result<()> {
-    // The SDK logs complete requests, results and notifications, including
-    // secret-bearing fields. A separate filter keeps those events disabled
-    // even when an operator selects a more specific debug/trace directive.
     let logs = tracing_subscriber::fmt::layer()
         .json()
         .with_writer(std::io::stderr)
-        .with_filter(EnvFilter::try_new(level).context("invalid log filter")?)
-        .with_filter(tracing_subscriber::filter::filter_fn(|metadata| {
-            !metadata.target().starts_with("rmcp")
-        }));
+        .with_filter(EnvFilter::try_new(level).context("invalid log filter")?);
     tracing_subscriber::registry().with(logs).init();
     Ok(())
 }

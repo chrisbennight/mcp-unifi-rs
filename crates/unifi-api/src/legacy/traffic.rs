@@ -5,7 +5,7 @@ use super::{
     CSRF_HEADER, ConsoleKind, LegacyClient, RequestClass, is_login_required, translate_failure,
 };
 use crate::{
-    ApiError, BoundedMessage, http,
+    ApiError, http,
     traffic::{ActivityBucket, ActivityRead, ActivityReport, ActivityWindow},
 };
 
@@ -136,15 +136,13 @@ impl LegacyClient {
         if let Some(token) = csrf {
             request = request.header(CSRF_HEADER, token);
         }
-        let response = request.send().await.map_err(|error| {
-            ApiError::Transport(BoundedMessage::new(&error.without_url().to_string()))
-        })?;
+        let response = request.send().await.map_err(http::transport_failure)?;
         self.capture_csrf(&response).await;
         let status = response.status();
         if status == StatusCode::TOO_MANY_REQUESTS {
             return Err(http::rate_limited(response).await?);
         }
-        let bytes = http::read_bounded_body(response).await?;
+        let bytes = http::read_body(response).await?;
         if matches!(status.as_u16(), 404 | 405) {
             return Ok((
                 ActivityRead::Unsupported {

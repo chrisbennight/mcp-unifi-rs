@@ -326,7 +326,7 @@ async fn an_unsupported_route_is_an_error_not_an_empty_result() {
 }
 
 #[tokio::test]
-async fn output_ceiling_is_signaled_not_silent() {
+async fn a_large_port_table_is_complete() {
     let ports: Vec<Value> = (1..=200)
         .map(|idx| json!({"port_idx": idx, "up": true, "rx_errors": 1}))
         .collect();
@@ -341,8 +341,7 @@ async fn output_ceiling_is_signaled_not_silent() {
         .expect("structured");
     assert_eq!(output["portsReported"], 200);
     assert_eq!(output["portsMatching"], 200);
-    assert_eq!(output["portsTruncated"], true);
-    assert_eq!(output["ports"].as_array().expect("ports").len(), 128);
+    assert_eq!(output["ports"].as_array().expect("ports").len(), 200);
 }
 
 #[tokio::test]

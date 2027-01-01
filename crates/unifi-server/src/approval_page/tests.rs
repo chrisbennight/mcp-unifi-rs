@@ -18,6 +18,8 @@ const ORIGIN: &str = "https://approval.example.test";
 const HOST: &str = "approval.example.test";
 const PROXY_IP: &str = "10.0.0.5";
 
+const MAX_CONCURRENT: usize = 16;
+
 fn settings() -> ApprovalSettings {
     ApprovalSettings {
         public_url: Url::parse(ORIGIN).unwrap(),
@@ -27,6 +29,7 @@ fn settings() -> ApprovalSettings {
         pending_ttl: Duration::from_mins(15),
         once_ttl: Duration::from_mins(5),
         max_duration: Duration::from_hours(24),
+        max_held_bytes: 4 * 1024 * 1024,
     }
 }
 
@@ -38,13 +41,20 @@ fn service() -> Arc<ApprovalService> {
             pending_ttl: settings.pending_ttl,
             once_ttl: settings.once_ttl,
             max_duration: settings.max_duration,
+            max_held_bytes: 4 * 1024 * 1024,
         },
     ))
 }
 
 fn site() -> (Arc<ApprovalService>, Router) {
     let service = service();
-    let site = ApprovalSite::new(Arc::clone(&service), &settings()).unwrap();
+    let site = ApprovalSite::new(
+        Arc::clone(&service),
+        &settings(),
+        MAX_CONCURRENT,
+        Duration::from_secs(10),
+    )
+    .unwrap();
     (service, site.router())
 }
 
@@ -304,9 +314,15 @@ async fn every_identity_check_refuses_when_broken() {
 
 #[tokio::test]
 async fn concurrent_page_requests_are_bounded() {
-    let site = ApprovalSite::new(service(), &settings()).unwrap();
+    let site = ApprovalSite::new(
+        service(),
+        &settings(),
+        MAX_CONCURRENT,
+        Duration::from_secs(10),
+    )
+    .unwrap();
     let held = Arc::clone(&site.permits)
-        .acquire_many_owned(u32::try_from(MAX_IN_FLIGHT).unwrap())
+        .acquire_many_owned(u32::try_from(MAX_CONCURRENT).unwrap())
         .await
         .unwrap();
     let router = site.router();
@@ -356,7 +372,7 @@ async fn decisions_require_the_approval_origin_and_the_approvers_csrf_token() {
     assert_eq!(service.store().views()[0].state, ApprovalState::Pending);
 
     let (status, _, _) = send(&router, Call::decide(&id, &csrf, "approve-forever")).await;
-    assert_eq!(status, StatusCode::BAD_REQUEST);
+    assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY);
     assert_eq!(service.store().views()[0].state, ApprovalState::Pending);
 }
 

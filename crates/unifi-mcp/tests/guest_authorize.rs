@@ -563,33 +563,6 @@ async fn an_address_the_controller_does_not_know_authorizes_nothing() {
     );
 }
 
-#[tokio::test]
-async fn a_scan_that_stopped_short_does_not_claim_the_client_is_unknown() {
-    let server = MockServer::start().await;
-    mount_site(&server).await;
-    // Full pages forever: the scan ends at its ceiling without reaching the
-    // address, which is not the same as the address not existing.
-    let rows: Vec<serde_json::Value> = (0..200)
-        .map(|index| {
-            serde_json::json!({"id": format!("c{index}"), "macAddress": format!("aa:bb:cc:00:00:{index:02x}")})
-        })
-        .collect();
-    mount_clients(&server, &serde_json::json!(rows), 100_000).await;
-
-    let error = handler_for(&server)
-        .call(
-            &authorize(&serde_json::json!({"client": MAC, "confirm": true})),
-            None,
-        )
-        .await
-        .expect_err("scan ceiling");
-    assert!(
-        error.message.contains("stopped at its ceiling"),
-        "{}",
-        error.message
-    );
-}
-
 fn result_content_text(content: &serde_json::Value, prefix: &str) -> String {
     content
         .as_array()

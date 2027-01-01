@@ -6,8 +6,8 @@ use std::collections::BTreeMap;
 use unifi_api::switch_ports::{SwitchPort, SwitchPortReport};
 
 use super::{
-    CallToolRequestParams, CallToolResult, Deserialize, JsonSchema, McpError, PORT_TABLE_CEILING,
-    Serialize, UnifiMcp, api_error, parse, structured,
+    CallToolRequestParams, CallToolResult, Deserialize, JsonSchema, McpError, Serialize, UnifiMcp,
+    api_error, parse, structured,
 };
 
 #[derive(Debug, Deserialize, JsonSchema)]
@@ -175,13 +175,10 @@ pub(super) struct DevicePortsOutput {
     #[serde(skip_serializing_if = "Option::is_none")]
     poe: Option<PoeSummary>,
     ports: Vec<PortDiagnostics>,
-    /// Ports the device reported, before filters and the output ceiling.
+    /// Ports the device reported, before filters.
     ports_reported: usize,
-    /// Ports matching the filters, before the output ceiling.
+    /// Ports matching the filters.
     ports_matching: usize,
-    /// Present when matching ports were cut at the output ceiling.
-    #[serde(skip_serializing_if = "Option::is_none")]
-    ports_truncated: Option<bool>,
     /// Counters accumulate from the last device reset and are not rates.
     counter_semantics: &'static str,
 }
@@ -190,8 +187,6 @@ pub(super) struct DevicePortsOutput {
 /// device families are refused so a caller learns the tool does not apply
 /// rather than receiving an unrelated one-port record.
 const PORT_FAMILIES: &[&str] = &["usw", "ugw", "uxg", "udm", "ucg"];
-/// Longest controller-reported family text echoed in a refusal.
-const MAXIMUM_ECHOED_FAMILY_CHARACTERS: usize = 32;
 
 const COUNTER_SEMANTICS: &str = "Error and drop counters are cumulative since the device last reset, not rates. Problem indicators are evidence to investigate, not verdicts.";
 
@@ -221,13 +216,9 @@ impl UnifiMcp {
         // gateway, so it is refused like any other family.
         let family = report.device_type.as_deref().unwrap_or("");
         if !PORT_FAMILIES.contains(&family.to_ascii_lowercase().as_str()) {
-            let shown: String = family
-                .chars()
-                .take(MAXIMUM_ECHOED_FAMILY_CHARACTERS)
-                .collect();
             return Err(McpError::invalid_params(
                 format!(
-                    "devices_ports supports switches and gateways; this device reports type \"{shown}\""
+                    "devices_ports supports switches and gateways; this device reports type \"{family}\""
                 ),
                 None,
             ));
@@ -255,23 +246,13 @@ fn build_output(
 ) -> DevicePortsOutput {
     let ports_reported = report.port_table.len();
     let poe = poe_summary(&report);
-    // Every port is evaluated so the matching count is exact, but only the
-    // ports that fit the output ceiling are retained.
-    let mut matching: Vec<PortDiagnostics> = Vec::new();
-    let mut ports_matching = 0_usize;
-    for port in report
+    let ports: Vec<PortDiagnostics> = report
         .port_table
         .iter()
         .map(port_diagnostics)
         .filter(|port| !only_problems || !port.problem_indicators.is_empty())
         .filter(|port| !sfp_only || port.sfp.is_some())
-    {
-        ports_matching += 1;
-        if matching.len() < PORT_TABLE_CEILING {
-            matching.push(port);
-        }
-    }
-    let truncated = ports_matching > PORT_TABLE_CEILING;
+        .collect();
     DevicePortsOutput {
         id,
         name: report.name,
@@ -279,10 +260,9 @@ fn build_output(
         mac: report.mac,
         device_type: report.device_type,
         poe,
-        ports: matching,
+        ports_matching: ports.len(),
+        ports,
         ports_reported,
-        ports_matching,
-        ports_truncated: truncated.then_some(true),
         counter_semantics: COUNTER_SEMANTICS,
     }
 }

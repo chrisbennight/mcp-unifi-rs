@@ -2,9 +2,9 @@
 
 Typed UniFi workflows group related capabilities into useful reads and
 configuration actions. Compact summaries help discovery; complete requested
-controller records and error bodies remain available within explicit bounds.
+controller records and error bodies remain available.
 
-Every tool rejects unknown parameters, returns a bounded result, and carries
+Every tool rejects unknown parameters and carries
 MCP behavior annotations the gateway uses for authorization. Common views
 stay compact; selected tools also return the controller's original fields.
 
@@ -19,7 +19,6 @@ voucher pages and previews use its 1,000-row limit. Their `pageCounts` reports
 accepted controller page. Protect event pages keep the existing 999-row read
 budget plus one lookahead and report the same count metadata. Complete system-log
 pages report `requestedLimit` and `returned`; an upstream refusal remains an error.
-Response byte, scan, request and duration budgets still apply.
 
 The native Network bounds are published in the
 [Network 10.6.106 API](https://developer.ui.com/network/v10.6.106/getnetworksoverviewpage)
@@ -71,16 +70,15 @@ population.
 The counter selection and coverage match full client search. `counterSemantics`
 states source, byte units, scope, direction, window, and reset limitations.
 
-Recent events cover the last 24 hours: scan up to 200 site-wide system logs,
-then return up to 20 matching client events. `recentEventsTruncated` signals
-additional upstream rows or matching events beyond the output limit.
+Recent events cover the last 24 hours: read the newest site-wide system logs,
+by default 1000 (`UNIFI_MCP_EVENT_SCAN_ROWS`), and return every matching client
+event. `recentEventsTruncated` signals additional upstream rows.
 
 ### `devices_search`
 
 `query`, `state`, `offset`, `limit`.
 
 Adopted devices by name, model, MAC, or IP, optionally filtered by state.
-Reports `inventoryTruncated` when the underlying scan hit its ceiling.
 
 ### `devices_status`
 
@@ -118,8 +116,7 @@ measurements, so `opticalReadingsReported` is false for them. Text the
 controller sends for a numeric field that is not a number, including a speed or
 counter, is returned in the port's `unrecognizedValues` (or the device-level
 `poe.unrecognizedValues`) rather than dropped or converted, and it does not
-prevent the other ports from being reported. Text longer than a small bound is
-cut and ends with `[truncated]`.
+prevent the other ports from being reported.
 
 Counters accumulate since the device last reset and are not rates.
 `problemIndicators` lists the evidence that fired for a port (`rxErrors`,
@@ -129,8 +126,7 @@ A port the controller says holds no module is reported without optical data
 even if stale module fields remain.
 `onlyProblems` returns ports with at least one indicator and `sfpOnly` returns
 ports that report an optical module. `portsReported` counts the ports the device
-returned, `portsMatching` those left after filters, and `portsTruncated` marks a
-cut at the 128-port output ceiling.
+returned and `portsMatching` those left after filters.
 
 An unknown device, a device that is not a switch or gateway (including one whose
 record names no device family), a device with no port table, an unsupported route, a rejected session, and a malformed response
@@ -155,7 +151,7 @@ is returned as `devices`; large metadata moves to MCP content with
 
 ### `firewall_read`
 
-`section`, `sectionOffset`.
+`section`.
 
 The normalized firewall audit view: zone-based zones and policies with their
 match semantics, plus port forwards, traffic rules, and traffic routes.
@@ -163,8 +159,7 @@ match semantics, plus port forwards, traffic rules, and traffic routes.
 Zone-based sections use a capability probe. When the controller rejects that API,
 the complete original rejection is returned instead of an empty policy list.
 `portForwards`, `trafficRules` and `trafficRoutes` remain available by narrowing
-on either generation. Narrow with `section`; continue a truncated `zones` or
-`policies` scan with `sectionOffset` from `nextSectionOffset`.
+on either generation.
 
 ### `networks_read`
 
@@ -177,7 +172,7 @@ security modes, and passphrases. The gateway controls access to these values.
 
 These workflows use the [official Network Integration API](https://developer.ui.com/network/v10.4.57/openapi.json).
 `networks_list` accepts `offset` (0-2147483647), `limit` (positive, default 50),
-and the controller's documented `filter` query (at most 2048 bytes). `response`
+and the controller's documented `filter` query. `response`
 retains the entire page, including additional controller metadata and fields.
 Use `nextOffset` to continue. An empty page beyond the total is valid; an
 inconsistent page returns its complete body with a separate diagnostic.
@@ -206,8 +201,7 @@ available. Ambiguous writes are never retried.
 Formatters can move complete large records, bodies and errors to labeled MCP
 text content with explicit `...InContent` markers, using 48 KiB as a
 structured content target. Results may exceed that target; no accepted
-controller values are discarded to meet it. Each upstream response remains bounded by the transport's 4 MiB limit;
-an exceeded limit fails explicitly. The gateway controls access and disclosure.
+controller values are discarded to meet it. The gateway controls access and disclosure.
 
 ### `radius_profiles_list`
 
@@ -236,11 +230,10 @@ preserves every original envelope field other than `data`. Large values move
 intact to labeled content with `recordsInContent` or
 `controllerMetadataInContent`. Errors preserve the original controller response.
 
-The upstream routes return a collection in one bounded response; pagination is
+The upstream routes return a collection in one response; pagination is
 local to that response. `totalCount` counts its rows, and `nextOffset` continues
 through them. Each call fetches a new response, so changing rows can affect
-later pages. Deep offsets return an empty page. The transport body bound fails
-explicitly instead of returning a partial response.
+later pages. Deep offsets return an empty page.
 
 ### `network_inventory_list`, `network_inventory_detail` and `network_switching_detail`
 
@@ -375,7 +368,7 @@ Native creation returns the controller record in `after`. For subsequent edits
 find the official id in `network_policy_list` using the name and ordering index,
 then verify the full source membership in `network_policy_detail`.
 See [Firewall writes and concurrent edits](compatibility.md#firewall-writes-and-concurrent-edits)
-for supported combinations and reference lookup limits.
+for supported combinations and reference lookups.
 
 The compact `firewall_read` policy summary supports earlier string action and
 protocol fields and the current structured fields. It reports the original
@@ -407,7 +400,7 @@ to MCP content with explicit markers.
 
 These tools use the [official Network Wi-Fi broadcast API](https://developer.ui.com/network/v10.4.57/getwifibroadcastpage).
 `wifi_broadcasts_list` accepts `offset` (0-2147483647), `limit` (positive, default 50),
-and the documented `filter` query (at most 2048 bytes),
+and the documented `filter` query,
 returns complete controller fields for each selected row, and supplies
 `nextOffset` until the list is complete. `wifi_broadcasts_status` accepts a
 `broadcastId` from that list and returns its complete controller record,
@@ -443,7 +436,7 @@ gateway decides caller access and disclosure.
 
 ### `wifi_diagnose`
 
-`weakSignalThresholdDbm` — defaults to -75, accepted between -100 and -30.
+`weakSignalThresholdDbm` — defaults to -75.
 
 One wireless health snapshot: per-access-point radios and client load, the
 weakest-signal clients with their access points, and neighboring rogue access
@@ -455,7 +448,8 @@ points. The place to start on a slow-wifi question.
 
 Network system logs, newest first. `severity` accepts `low`, `medium`, `high`,
 or `veryHigh` and filters upstream. `lastHours` defaults to 24 and must be
-positive. The tool scans one page of up to 1000 rows, then applies case-insensitive
+positive. The tool reads the newest 1000 rows, or the number set by
+`UNIFI_MCP_EVENT_SCAN_ROWS`, then applies case-insensitive
 category/key substring and client MAC filters and paginates those matches.
 `totalMatches` counts matches in that scan; `fetchWindowTruncated` signals
 additional upstream rows. Use `events_read` to page through the original source.
@@ -463,8 +457,7 @@ Rows include `time` in epoch milliseconds, `key`, `message`, `category`,
 `severity`, and `clientMac` when available. Missing timestamps fail decoding.
 If a received page violates its pagination contract, the error includes the
 complete accepted controller response and the validation diagnostic.
-Known entity placeholders in messages are replaced literally; messages are
-limited to 256 characters with a visible ellipsis when shortened.
+Known entity placeholders in messages are replaced literally.
 
 ### `events_read`
 
@@ -493,9 +486,9 @@ remain errors with their complete bodies. The gateway owns disclosure.
   before selection. Numeric category/application IDs remain available when
   official catalog names are missing. `namesStatus` identifies lookup failures,
   and `sourceErrors` carries each failed application or category lookup's
-  controller response. Name enrichment covers the first 50 ranked rows in two
-  bounded catalog requests. A larger ranking preserves those names and reports
-  `namesStatus: "partial"` when additional names are missing; the complete DPI
+  controller response. Every ranked row is looked up in
+  the official catalog; `namesStatus: "partial"` means the catalog has no name
+  for some of them. The complete DPI
   dictionaries remain available through `network_inventory_list`.
 - `wanHourly` returns site WAN counters without client attribution. Missing
   counters remain unknown. Returned timestamps are restricted to the requested
@@ -522,13 +515,11 @@ only, an absent Activity endpoint permits the original legacy DPI fallback
 when no explicit time window was requested;
 its `counterSemantics` explicitly retain the unverified interval, direction,
 and scope. Authentication failures never trigger that fallback. An unrecognized
-Activity response is reported as such. Transport body bounds fail loudly;
-there is no silent scan truncation. Activity schema, graph interval, identity,
+Activity response is reported as such. Activity schema, graph interval, identity,
 counter, and arithmetic validation errors return the complete accepted
 controller body with the local diagnostic.
 A malformed or duplicate WAN comparison hour returns the complete accepted
 hourly site response with the validation reason.
-Display text uses visible truncation markers.
 `sourceErrors` is an empty array when no source failed. Otherwise it retains
 the controller's response and local diagnostic for Activity, graph, legacy DPI,
 and catalog lookup failures. HTTP failures also
@@ -627,7 +618,7 @@ or exact reported name. It returns MCP image content plus small structured
 metadata, so an agent can inspect a frame without receiving a base64 string
 as text. The `channel` input chooses `main` (default) or `package`; the latter
 is for cameras with a package camera. `highQuality` requests 1080p or higher
-when available. A response above 4 MiB fails explicitly.
+when available.
 JPEG-typed bodies are returned byte for byte without pixel decoding or local
 image dimension limits. A response with another media type retains the complete
 controller body in its error; non-UTF-8 bytes use base64. The same behavior
@@ -758,9 +749,9 @@ body. Input and result sensitivity metadata tells the gateway what to govern.
 
 Observe the official Protect device or event WebSocket subscription with
 `source: "devices"` or `"events"`. The observation window includes connection
-setup. `durationMs` accepts 1-20000, default 1000, and must leave one second
-within the server request deadline. `maxMessages` accepts 1-200, default 50;
-`maxBytes` accepts 1-4194304, default 65536.
+setup. `durationMs` defaults to 1000 and must leave one second within the
+server request deadline. `maxMessages` defaults to 50 and `maxBytes` to 65536;
+all three must be positive.
 
 Each message retains its entire original payload, including unknown fields.
 Text uses `encoding: "utf8"`; binary data uses `encoding: "base64"`. Large
@@ -828,8 +819,7 @@ uses the recorder's default timeout. The tool previews by default and, when
 confirmed, returns complete before, accepted, and read-back camera records.
 `verified` requires the requested fields to match and the other modeled
 settings to stay unchanged. Invalid enum values, an empty change set,
-out-of-range microphone volume, and requests above 1 MiB are rejected before
-the write. Large complete records move to labeled content blocks, with
+and out-of-range microphone volume are rejected before the write. Large complete records move to labeled content blocks, with
 corresponding `InContent` flags.
 When the read-back fails, `readbackError` carries the controller response
 alongside the accepted patch response.
@@ -866,10 +856,9 @@ padded `contentBase64`. It previews the decoded byte size by default. With
 `confirm: true`, it sends one multipart `file` part to the fixed animations
 route and returns Protect's complete accepted record. A follow-up list checks
 whether the returned asset name appears; a failed or inconclusive readback
-does not hide the accepted result. The upload is bounded to 3 MiB of decoded
-data. HTTP ingress also applies its configured request-body limit (1 MiB by
-default, adjustable to 4 MiB). Uploads above that default require a higher
-configured ingress limit or stdio. Large accepted records move to labeled
+does not hide the accepted result. The request-body limit
+(`UNIFI_MCP_MAX_BODY_BYTES`, 1 MiB by default) also applies to uploads; raise it
+for larger files. Large accepted records move to labeled
 content blocks.
 
 `cameras_streams_list` returns the existing RTSPS stream URLs for a camera.
@@ -980,7 +969,7 @@ it.
 ### Bulk voucher revocation
 
 `vouchers_revoke_matching` accepts the documented Network API `filter`
-(nonempty, at most 2048 bytes), optional `previewOffset` and `previewLimit`
+(nonempty), optional `previewOffset` and `previewLimit`
 (positive, default 25), and `confirm` (default false). Filters are sent unchanged,
 including case and whitespace. Supported predicates are defined by the
 [controller catalog](https://developer.ui.com/network/v10.4.57/openapi.json).
@@ -1081,9 +1070,7 @@ cannot be set. `purpose` can only be `site-vpn`, `remote-user-vpn`, or
 `vpn-client`; LAN and WAN networks belong to `networks_configure`. A create must
 name both `purpose` and `vpn_type`; an update cannot change `vpn_type`.
 
-Values are checked only for type, shape, and size: ordinary text can be at most
-1024 bytes; certificates, keys, and configuration files at most 64 KiB; lists
-at most 256 entries; and the whole configuration at most 1 MiB. The controller
+Values are checked only for type and shape. The controller
 decides which values and combinations it accepts. The tool adds no rules of its
 own; for example, it does not require `ipsec_profile` before IKE or ESP values
 are written.
@@ -1171,12 +1158,12 @@ then be impossible to remove:
 
 - `wireguardPeers`: the peers of a WireGuard server.
 - `firewallPolicies`: official firewall policies that name the VPN's official
-  id (`external_id`), from the first 200 policies.
+  id (`external_id`).
 - `trafficRoutes`: traffic routes whose `network_id` is the record's id.
 
-Each reports `complete`, `matchCount`, up to 50 `matches`, and
-`incompleteReason` when it could not search everything; the whole search has
-at most three seconds. `warnings` lists what was found and which searches are
+Each reports `complete`, `matchCount`, `matches`, and
+`incompleteReason` when it could not search everything in the time the call
+has. `warnings` lists what was found and which searches are
 incomplete. None of this blocks the deletion.
 
 A confirmed delete sends one `DELETE rest/networkconf/{id}` and never retries
@@ -1200,8 +1187,7 @@ matching `...InContent` marker; `generatedKey` always stays structured.
 `wlans_list` pages complete legacy WLAN records with `offset` and `limit`
 (positive, default 50). `wlans_status` takes `id` and returns the full detail
 envelope. Controller metadata and configuration values remain available,
-including passphrases and fields outside the compact network view. Collection
-reads are bounded by the transport body limit and fail explicitly if exceeded.
+including passphrases and fields outside the compact network view.
 
 `wlans_groups_list` takes `kind` (`userGroups`, `wlanGroups`, `apGroups`) and
 the same pagination arguments. It returns complete group records for WLAN
@@ -1218,7 +1204,7 @@ WPA3 and SAE, private keys, RADIUS and MAC authentication, group and network
 references, radio settings, roaming, filtering, schedules, and record
 attributes. Passphrases and existing key configuration can be omitted. The
 controller decides supported modes, valid combinations, and attribute
-mutability. Requests are bounded to 1 MiB before submission.
+mutability.
 
 Confirmation submits once, retaining the exact accepted `responseBody` and
 `responseStatus`. Bounded readback returns the full envelope in `after`, with
@@ -1248,7 +1234,7 @@ Configuration uses the controller's field names: `_id`, `name`, `enabled`,
 `pfwd_interface`, `site_id`, `attr_hidden`, `attr_hidden_id`, `attr_no_delete`,
 and `attr_no_edit`. Missing fields are omitted from the submitted body. The
 controller decides accepted values, attribute mutability, and configuration
-validity. Requests are bounded to 1 MiB before submission.
+validity.
 
 Confirmation submits once and retains the accepted `responseStatus` and exact
 `responseBody`. Bounded readback returns the complete envelope in `after`.
@@ -1257,8 +1243,7 @@ fields. Deletion reports `verifiedAbsent` only for an empty detail envelope or
 an upstream HTTP 404; the latter response remains in `readbackError`. Failed
 observation does not discard acceptance. Large `response`, `requested`,
 `responseBody`, `after`, and `readbackError` values move to labeled MCP content
-with corresponding `...InContent` markers. Upstream errors are returned in full
-within the transport body bound. The gateway owns authorization and disclosure.
+with corresponding `...InContent` markers. Upstream errors are returned in full. The gateway owns authorization and disclosure.
 
 ### Voucher creation and lifecycle
 
@@ -1267,8 +1252,7 @@ It takes `name`, `timeLimitMinutes`, and optionally `count` (default one),
 `uploadRateLimitKbps`, and echoes them back under `batch`. Names are forwarded
 unchanged, including whitespace. The native API allows 1-1000 vouchers,
 1-1000000 minutes, a positive signed 64-bit guest limit, 1-1048576 megabytes,
-and 2-100000 kilobits per second for each rate. The complete serialized request
-has an explicit 1 MiB bound. A preview is
+and 2-100000 kilobits per second for each rate. A preview is
 what this write is reviewed from, and two batches differing only in validity or
 access limits are different batches — a count alone could not tell them apart.
 
@@ -1447,13 +1431,8 @@ The `readbackError` field carries the controller's response when that read
 fails or returns an unexpected policy, including an HTTP 404 response that
 confirms absence. A policy identity mismatch during preview returns the
 complete accepted controller response with a separate validation diagnostic.
-The preview shows full source, destination, protocol, connection-state, IPsec,
-and schedule conditions alongside the compact policy summary. It also shows
-the official descriptive and metadata fields when present. It marks whether
-these bounded views cover the controller record and names omitted fields when
-they do not; those fields may change the policy's effect. `beforeResponse`
-retains the complete controller record even when the compact preview omits
-fields. A confirmed deletion returns the accepted `responseStatus` and
+`beforeResponse` holds the complete controller record, including every field that
+affects what the policy matches, alongside the compact policy summary. A confirmed deletion returns the accepted `responseStatus` and
 `responseBody` alongside readback. Large responses move to MCP content with
 explicit `InContent` markers. The gateway governs caller access to sensitive
 results.

@@ -272,8 +272,7 @@ async fn a_large_accepted_identifier_keeps_the_response_when_readback_is_unusabl
             .content
             .iter()
             .filter_map(|block| block.as_text())
-            .any(|text| text.text.starts_with("readbackError: ")
-                && text.text.contains("at most 256 bytes"))
+            .any(|text| text.text.starts_with("readbackError: ") && text.text.contains("HTTP 404"))
     );
     assert!(
         result
@@ -282,7 +281,7 @@ async fn a_large_accepted_identifier_keeps_the_response_when_readback_is_unusabl
             .filter_map(|block| block.as_text())
             .any(|text| text.text.strip_prefix("responseBody: ") == Some(accepted.as_str()))
     );
-    assert_eq!(server.received_requests().await.expect("requests").len(), 2);
+    assert_eq!(server.received_requests().await.expect("requests").len(), 3);
     server.verify().await;
 }
 
@@ -442,7 +441,7 @@ async fn oversized_reads_remain_complete_in_content() {
 }
 
 #[tokio::test]
-async fn invalid_shapes_and_request_bounds_fail_before_http() {
+async fn invalid_shapes_fail_before_http() {
     let server = MockServer::start().await;
     let handler = handler(&server);
     for input in [
@@ -451,7 +450,6 @@ async fn invalid_shapes_and_request_bounds_fail_before_http() {
         json!({"operation":"update","configuration":{"name":"test"}}),
         json!({"operation":"delete","id":"pf-1","configuration":{"name":"test"}}),
         json!({"operation":"delete","id":".."}),
-        json!({"operation":"create","configuration":{"name":"x".repeat(1_048_577)},"confirm":true}),
         json!({"operation":"create","configuration":{"enabled":"yes"},"confirm":true}),
     ] {
         handler

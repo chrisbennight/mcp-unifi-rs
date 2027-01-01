@@ -27,12 +27,10 @@ const CATALOG_TTL_MILLISECONDS: u64 = 300_000;
 
 /// Page size for the site catalog scan.
 const SITES_PAGE_LIMIT: u32 = 100;
-/// Ceiling on scanned site rows. The controller-reported total is not an
-/// in-server bound, so the scan refuses loudly past this point rather than
-/// letting a console that promises an endless catalog spend unbounded
-/// upstream requests. Refusing is distinct from the silent truncation this
-/// bound replaces: a subset is never reported as a completed scan.
-const SITES_SCAN_CEILING: u64 = 10_000;
+/// Time kept back from the request deadline to write the answer.
+const RESPONSE_RESERVE: std::time::Duration = std::time::Duration::from_millis(500);
+/// Default system-log rows read by one event search.
+pub const DEFAULT_EVENT_SCAN_ROWS: usize = 1000;
 
 /// The server-wide MCP handler. Clones share the upstream clients and the
 /// resolved site identity; no clone ever observes another caller's data.
@@ -42,6 +40,7 @@ pub struct UnifiMcp {
     local_transport: bool,
     requests: Arc<Semaphore>,
     request_timeout: std::time::Duration,
+    event_scan_rows: usize,
     approval: Option<Arc<ApprovalService>>,
 }
 
@@ -72,6 +71,7 @@ impl UnifiMcp {
             local_transport: false,
             requests: Arc::new(Semaphore::new(32)),
             request_timeout: std::time::Duration::from_secs(30),
+            event_scan_rows: DEFAULT_EVENT_SCAN_ROWS,
             approval: None,
             runtime: Arc::new(Runtime::Network {
                 integration,
@@ -94,6 +94,7 @@ impl UnifiMcp {
             local_transport: false,
             requests: Arc::new(Semaphore::new(32)),
             request_timeout: std::time::Duration::from_secs(30),
+            event_scan_rows: DEFAULT_EVENT_SCAN_ROWS,
             approval: None,
             runtime: Arc::new(Runtime::Protect {
                 protect,
@@ -124,6 +125,25 @@ impl UnifiMcp {
 
     pub(crate) fn request_timeout(&self) -> std::time::Duration {
         self.request_timeout
+    }
+
+    /// Time left in the request for a check after a write, or zero when the
+    /// deadline is near.
+    pub(crate) fn readback_budget(&self, started: tokio::time::Instant) -> std::time::Duration {
+        self.request_timeout
+            .saturating_sub(started.elapsed())
+            .saturating_sub(RESPONSE_RESERVE)
+    }
+
+    /// Set how many of the newest system-log rows one event search reads.
+    #[must_use]
+    pub fn with_event_scan_rows(mut self, rows: usize) -> Self {
+        self.event_scan_rows = rows;
+        self
+    }
+
+    pub(crate) fn event_scan_rows(&self) -> usize {
+        self.event_scan_rows
     }
 
     /// Bound concurrent tool execution and total time, including stdio calls.
@@ -213,8 +233,7 @@ impl UnifiMcp {
 
     /// Resolve and cache the Integration API site id: the site whose internal
     /// reference matches the configured legacy site name, scanning the
-    /// paginated catalog up to [`SITES_SCAN_CEILING`] rows and refusing
-    /// loudly beyond it, or the sole site when exactly one exists.
+    /// paginated catalog to its end, or the sole site when exactly one exists.
     /// Only success is cached, so a controller outage is retried per call.
     pub(crate) async fn site_id(&self) -> Result<String, McpError> {
         let Runtime::Network {
@@ -252,14 +271,6 @@ impl UnifiMcp {
                     offset += page.data.len() as u64;
                     if page.data.is_empty() || offset >= page.total_count {
                         break;
-                    }
-                    if offset >= SITES_SCAN_CEILING {
-                        return Err(McpError::internal_error(
-                            "the configured site was not found within the \
-                             site-scan ceiling; refusing to page further \
-                             through the catalog the controller reports",
-                            None,
-                        ));
                     }
                 }
                 sole.ok_or_else(|| {
@@ -338,10 +349,10 @@ impl ServerHandler for UnifiMcp {
             ));
         }
         let _permit = self.requests.try_acquire().map_err(|_| {
-            McpError::internal_error("server is busy; no tool action was started", None)
+            McpError::internal_error("all UNIFI_MCP_MAX_CONCURRENT_REQUESTS request slots are in use; no tool action was started", None)
         })?;
         tokio::time::timeout(self.request_timeout, self.call(&request, principal.as_ref()))
-            .await.map_err(|_| McpError::internal_error("request timed out; a confirmed mutation may have taken effect; inspect controller state before another action", None))?
+            .await.map_err(|_| McpError::internal_error("request exceeded UNIFI_MCP_REQUEST_TIMEOUT_SECONDS; a confirmed mutation may have taken effect; inspect controller state before another action", None))?
             .map(CallToolResponse::from)
     }
 }

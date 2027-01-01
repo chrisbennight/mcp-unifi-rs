@@ -447,7 +447,6 @@ async fn invalid_inputs_fail_before_controller_requests() {
             json!({"operation":"create","broadcast":{"type":"UNKNOWN"}}),
         ),
         ("wifi_broadcasts_list", json!({"offset":2_147_483_648_u64})),
-        ("wifi_broadcasts_list", json!({"filter":"x".repeat(2049)})),
     ] {
         assert!(handler.call(&call(name, args), None).await.is_err());
     }
@@ -529,31 +528,6 @@ async fn update_observation_keeps_a_coerced_record_without_claiming_verification
             .as_str()
             .expect("body")
             .contains("controllerExtension")
-    );
-}
-
-#[tokio::test]
-async fn oversized_configuration_is_rejected_before_a_write() {
-    let server = MockServer::start().await;
-    let mut request = broadcast(json!({"type":"OPEN"}), false);
-    request["name"] = json!("n".repeat(1_048_577));
-    let error = handler_for(&server)
-        .call(
-            &call(
-                "wifi_broadcasts_configure",
-                json!({"operation":"create","broadcast":request,"confirm":true}),
-            ),
-            None,
-        )
-        .await
-        .expect_err("request bound");
-    assert!(error.message.contains("1 MiB"));
-    assert!(
-        server
-            .received_requests()
-            .await
-            .expect("requests")
-            .is_empty()
     );
 }
 

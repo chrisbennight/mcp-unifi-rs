@@ -68,6 +68,7 @@ fn snapshot() -> TrafficSnapshot {
 
 fn settings(server: &MockServer, directory: &Directory) -> CollectionSettings {
     CollectionSettings {
+        sink_timeout: Duration::from_secs(30),
         url: url::Url::parse(&server.uri()).unwrap(),
         org: "org".into(),
         bucket: "traffic".into(),
@@ -208,10 +209,14 @@ async fn partial_sink_failure_never_publishes_selector_and_restart_replays_exact
     .unwrap();
     Mock::given(method("POST"))
         .and(path("/api/v2/write"))
-        .respond_with(ResponseTemplate::new(422).set_body_string("do not log rejected record"))
+        .respond_with(ResponseTemplate::new(422).set_body_string("unable to parse record"))
         .mount(&server)
         .await;
-    assert!(worker.publish_pending().await.is_err());
+    let error = worker.publish_pending().await.unwrap_err().to_string();
+    assert!(
+        error.contains("422") && error.contains("unable to parse record"),
+        "{error}"
+    );
     assert!(directory.0.join("pending.json").exists());
     assert!(worker.status.last_published_interval.is_none());
     let requests = server.received_requests().await.unwrap();

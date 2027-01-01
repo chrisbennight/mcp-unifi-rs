@@ -12,54 +12,19 @@ use base64::{Engine as _, engine::general_purpose::STANDARD};
 use serde_json::{Map, Value};
 use unifi_api::{
     ApiError, NetworkPolicyCollection, RecordFingerprint, SiteInventoryKind,
-    models::{PageRequest, VpnNetworkRecord},
+    models::VpnNetworkRecord,
 };
 use x25519_dalek::{PublicKey, StaticSecret};
 
 use super::{
-    CallToolRequestParams, CallToolResult, Deserialize, FieldOutcome, JsonSchema,
-    MAXIMUM_POLICY_REQUEST_BYTES, McpError, NETWORK_ACTION_READBACK_BUDGET,
-    NETWORK_ACTION_RESPONSE_RESERVE, PlannedChange, Serialize, UnifiMcp, api_error,
-    legacy_configuration::validate_id, mutation, parse, structured,
-    structured_with_accepted_response,
+    CallToolRequestParams, CallToolResult, Deserialize, FieldOutcome, JsonSchema, McpError,
+    PlannedChange, Serialize, UnifiMcp, api_error, legacy_configuration::validate_id, mutation,
+    page_at, paged_gather, parse, structured, structured_with_accepted_response,
 };
 use unifi_api::BoundedMessage;
 
 /// `purpose` values of the records this tool may change.
 const VPN_PURPOSES: &[&str] = &["site-vpn", "remote-user-vpn", "vpn-client"];
-
-/// Longest value of an ordinary text field, in bytes.
-const MAXIMUM_TEXT_BYTES: usize = 1024;
-/// Longest value of a field that holds a certificate, key file, or complete
-/// client configuration file, in bytes.
-const MAXIMUM_DOCUMENT_BYTES: usize = 64 * 1024;
-/// Most entries in one list field.
-const MAXIMUM_LIST_ENTRIES: usize = 256;
-
-/// Fields that hold whole documents rather than short values.
-const DOCUMENT_FIELDS: &[&str] = &[
-    "openvpn_configuration",
-    "wireguard_client_configuration_file",
-    "x_openvpn_shared_secret_key",
-    "x_auth_key",
-    "x_ca_crt",
-    "x_ca_key",
-    "x_dh_key",
-    "x_server_crt",
-    "x_server_key",
-    "x_shared_client_crt",
-    "x_shared_client_key",
-];
-
-/// Official records scanned while looking for a record's origin. A larger
-/// inventory leaves the origin unknown and says so.
-const ORIGIN_SCAN_CEILING: u64 = 1000;
-
-/// Official records requested per page during the origin lookup.
-const ORIGIN_PAGE_ROWS: u64 = 200;
-/// Time allowed for the optional origin lookup before the origin is reported
-/// unknown, so it can never use up the time a write needs.
-const ORIGIN_LOOKUP_BUDGET: std::time::Duration = std::time::Duration::from_secs(3);
 
 /// Groups of `IPsec` fields that describe the same setting. The controller can
 /// hold the generic field, the IKE field, and the ESP field at once and can
@@ -74,16 +39,6 @@ const RELATED_IPSEC_FIELDS: &[&[&str]] = &[
     &["ipsec_dh_group", "ipsec_ike_dh_group", "ipsec_esp_dh_group"],
     &["ipsec_ike_lifetime", "ipsec_esp_lifetime"],
 ];
-
-/// Matching records listed per kind of dependent; the result gives the full
-/// count when there are more.
-const DEPENDENT_DISPLAY_LIMIT: usize = 50;
-/// Firewall policies searched for references to a VPN being deleted; a larger
-/// list is reported as an incomplete search.
-const DEPENDENT_POLICY_ROWS: u32 = 200;
-/// Time allowed for the dependent search before every unfinished part is
-/// reported incomplete.
-const DEPENDENT_LOOKUP_BUDGET: std::time::Duration = std::time::Duration::from_secs(3);
 
 /// `vpn_type` values whose records hold a `WireGuard` key pair of their own.
 const WIREGUARD_TYPES: &[&str] = &["wireguard-server", "wireguard-client"];
@@ -457,7 +412,7 @@ pub(super) struct DependentScan {
     complete: bool,
     /// How many matching records the search found.
     match_count: usize,
-    /// The first matching records, at most 50; `matchCount` gives the total.
+    /// The matching records.
     matches: Vec<DependentRecord>,
     /// Why the search is incomplete.
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -469,7 +424,7 @@ impl DependentScan {
         Self {
             complete: true,
             match_count: matches.len(),
-            matches: matches.into_iter().take(DEPENDENT_DISPLAY_LIMIT).collect(),
+            matches,
             incomplete_reason: None,
         }
     }
@@ -739,52 +694,7 @@ fn requested_fields(configuration: &VpnConfiguration) -> Result<Map<String, Valu
             None,
         ));
     }
-    for (field, value) in &requested {
-        let limit = if DOCUMENT_FIELDS.contains(&field.as_str()) {
-            MAXIMUM_DOCUMENT_BYTES
-        } else {
-            MAXIMUM_TEXT_BYTES
-        };
-        match value {
-            Value::String(text) if text.len() > limit => {
-                return Err(McpError::invalid_params(
-                    format!("{field} is longer than {limit} bytes"),
-                    None,
-                ));
-            }
-            Value::Array(entries) => {
-                if entries.len() > MAXIMUM_LIST_ENTRIES {
-                    return Err(McpError::invalid_params(
-                        format!("{field} has more than {MAXIMUM_LIST_ENTRIES} entries"),
-                        None,
-                    ));
-                }
-                if entries
-                    .iter()
-                    .any(|entry| entry.as_str().is_some_and(|text| text.len() > limit))
-                {
-                    return Err(McpError::invalid_params(
-                        format!("an entry of {field} is longer than {limit} bytes"),
-                        None,
-                    ));
-                }
-            }
-            _ => {}
-        }
-    }
-    check_request_size(&requested)?;
     Ok(requested)
-}
-
-/// Refuse a request body larger than the 1 MiB bound.
-fn check_request_size(body: &Map<String, Value>) -> Result<(), McpError> {
-    if Value::Object(body.clone()).to_string().len() > MAXIMUM_POLICY_REQUEST_BYTES {
-        return Err(McpError::invalid_params(
-            "configuration exceeds the 1 MiB request bound",
-            None,
-        ));
-    }
-    Ok(())
 }
 
 /// Fields the record holds that describe the same setting as a named field,
@@ -929,13 +839,9 @@ const fn operation_name(operation: VpnConfigureOperation) -> &'static str {
     }
 }
 
-/// A short controller-reported text value, or nothing when it is absent or
-/// implausibly long for a label.
+/// A short controller-reported text value, or nothing when it is absent.
 fn short_text(value: Option<&Value>) -> Option<String> {
-    value
-        .and_then(Value::as_str)
-        .filter(|text| text.len() <= 256)
-        .map(str::to_owned)
+    value.and_then(Value::as_str).map(str::to_owned)
 }
 
 /// The `WireGuard` key fields this server adds to a create request.
@@ -1093,7 +999,7 @@ fn delete_warnings(dependents: &VpnDependents) -> Vec<String> {
 /// grow past its bound. A generated key always stays structured.
 fn vpn_result(output: VpnConfigureOutput, is_error: bool) -> Result<CallToolResult, McpError> {
     let mut value = serde_json::to_value(output)
-        .map_err(|_| McpError::internal_error("failed to serialize bounded result", None))?;
+        .map_err(|error| McpError::internal_error(error.to_string(), None))?;
     let mut content = Vec::new();
     for (field, marker) in [
         ("record", "recordInContent"),
@@ -1197,14 +1103,6 @@ impl UnifiMcp {
         Ok((record, digest))
     }
 
-    /// Time left for a readback, or zero when the call is near its deadline.
-    fn readback_budget(&self, started: tokio::time::Instant) -> std::time::Duration {
-        self.request_timeout()
-            .saturating_sub(started.elapsed())
-            .saturating_sub(NETWORK_ACTION_RESPONSE_RESERVE)
-            .min(NETWORK_ACTION_READBACK_BUDGET)
-    }
-
     /// Preview or create one VPN record. Exactly the named fields travel,
     /// plus a `WireGuard` key this server generates or derives; the readback
     /// reports each field sent.
@@ -1282,7 +1180,6 @@ impl UnifiMcp {
                 }
             }
         }
-        check_request_size(&body)?;
         if !confirm {
             output.changes = Some(mutation::plan(&body, &Value::Object(Map::new())));
             return vpn_result(output, false);
@@ -1291,10 +1188,7 @@ impl UnifiMcp {
         // The create must answer before the call's own deadline, or a
         // generated key would be lost with the cancelled call; a create with
         // no time left is not sent at all.
-        let send_budget = self
-            .request_timeout()
-            .saturating_sub(started.elapsed())
-            .saturating_sub(NETWORK_ACTION_RESPONSE_RESERVE);
+        let send_budget = self.readback_budget(started);
         if send_budget.is_zero() {
             return Err(McpError::internal_error(
                 "no time remained to send the create; nothing was sent",
@@ -1313,7 +1207,6 @@ impl UnifiMcp {
             );
             output.generated_key = Some(pair);
         }
-        check_request_size(&body)?;
         // One POST; never resent, because a lost reply can hide a record that
         // now exists.
         let sent = tokio::time::timeout(
@@ -1511,11 +1404,7 @@ impl UnifiMcp {
         let mut output = VpnConfigureOutput::new(VpnConfigureOperation::Delete, Some(id.clone()));
         output.describe(&record);
         if !confirm {
-            let dependent_budget = self
-                .request_timeout()
-                .saturating_sub(started.elapsed())
-                .saturating_sub(NETWORK_ACTION_RESPONSE_RESERVE)
-                .min(DEPENDENT_LOOKUP_BUDGET);
+            let dependent_budget = self.readback_budget(started);
             let ((), dependents) = tokio::join!(
                 self.attach_origin(&mut output, &record, &[], started),
                 self.vpn_dependents(&record, dependent_budget),
@@ -1636,7 +1525,7 @@ impl UnifiMcp {
     }
 
     /// Official firewall policies that name the VPN's official id (its
-    /// `external_id`), from one page; a longer list is reported incomplete.
+    /// `external_id`).
     async fn firewall_policy_scan(&self, record: &VpnNetworkRecord) -> DependentScan {
         let Some(external_id) = record.external_id.as_deref().filter(|id| !id.is_empty()) else {
             return DependentScan::incomplete(
@@ -1654,50 +1543,39 @@ impl UnifiMcp {
                 );
             }
         };
-        let request = PageRequest {
-            offset: 0,
-            limit: DEPENDENT_POLICY_ROWS,
-        };
-        match self
-            .integration()
-            .network_policy_page(
-                site_id.as_str(),
-                NetworkPolicyCollection::FirewallPolicies,
-                request,
-                None,
-            )
-            .await
-        {
-            Ok((page, _)) => {
-                let matches = page
-                    .data
+        let site_id = site_id.as_str();
+        let policies = paged_gather(|offset| async move {
+            self.integration()
+                .network_policy_page(
+                    site_id,
+                    NetworkPolicyCollection::FirewallPolicies,
+                    page_at(offset),
+                    None,
+                )
+                .await
+                .map(|(page, _)| page)
+        })
+        .await;
+        match policies {
+            Ok(policies) => DependentScan::found(
+                policies
                     .iter()
                     .filter(|row| references(row, external_id))
                     .map(dependent_record)
-                    .collect();
-                if page.total_count > page.data.len() as u64 {
-                    DependentScan::incomplete(
-                        matches,
-                        format!(
-                            "only the first {} of {} official firewall policies were searched",
-                            page.data.len(),
-                            page.total_count
-                        ),
-                    )
-                } else {
-                    DependentScan::found(matches)
-                }
-            }
+                    .collect(),
+            ),
             Err(error) => DependentScan::incomplete(
                 Vec::new(),
-                format!("the official firewall policy read failed: {error}"),
+                format!(
+                    "the official firewall policy read failed: {}",
+                    error.message
+                ),
             ),
         }
     }
 
-    /// Look up the record's origin with at most its own budget and never more
-    /// than the call has left before the response reserve, then set the
-    /// origin, the controller-generated flag, and the warnings.
+    /// Look up the record's origin with the time the call has left before the
+    /// response reserve, then set the origin, the controller-generated flag, and the warnings.
     async fn attach_origin(
         &self,
         output: &mut VpnConfigureOutput,
@@ -1705,11 +1583,7 @@ impl UnifiMcp {
         changes: &[PlannedChange],
         started: tokio::time::Instant,
     ) {
-        let origin_budget = self
-            .request_timeout()
-            .saturating_sub(started.elapsed())
-            .saturating_sub(NETWORK_ACTION_RESPONSE_RESERVE)
-            .min(ORIGIN_LOOKUP_BUDGET);
+        let origin_budget = self.readback_budget(started);
         let origin = if origin_budget.is_zero() {
             VpnOrigin::unknown("no time remained for the official API lookup")
         } else {
@@ -1753,23 +1627,12 @@ impl UnifiMcp {
             }
         };
         // Each page is searched as it arrives, so a match is kept even if a
-        // later page fails, and no page reaches past the scan ceiling.
+        // later page fails.
         let mut offset: u64 = 0;
         let official = loop {
-            let remaining = ORIGIN_SCAN_CEILING.saturating_sub(offset);
-            if remaining == 0 {
-                return VpnOrigin::unknown(format!(
-                    "no match among the first {ORIGIN_SCAN_CEILING} official {label} records; \
-                     the scan stopped there"
-                ));
-            }
-            let request = PageRequest {
-                offset,
-                limit: u32::try_from(remaining.min(ORIGIN_PAGE_ROWS)).unwrap_or(1),
-            };
             let page = match self
                 .integration()
-                .site_inventory(site_id.as_str(), kind, request, None)
+                .site_inventory(site_id.as_str(), kind, page_at(offset), None)
                 .await
             {
                 Ok((page, _)) => page,
@@ -1789,18 +1652,12 @@ impl UnifiMcp {
                     page.offset
                 ));
             }
-            // Rows past what was requested are beyond the ceiling and ignored.
-            let fetched = (page.data.len() as u64).min(remaining.min(ORIGIN_PAGE_ROWS));
-            if let Some(row) = page
-                .data
-                .into_iter()
-                .take(usize::try_from(fetched).unwrap_or(0))
-                .find(|row| {
-                    row.get("id")
-                        .and_then(Value::as_str)
-                        .is_some_and(|official| official.eq_ignore_ascii_case(external_id))
-                })
-            {
+            let fetched = page.data.len() as u64;
+            if let Some(row) = page.data.into_iter().find(|row| {
+                row.get("id")
+                    .and_then(Value::as_str)
+                    .is_some_and(|official| official.eq_ignore_ascii_case(external_id))
+            }) {
                 break row;
             }
             offset = offset.saturating_add(fetched);

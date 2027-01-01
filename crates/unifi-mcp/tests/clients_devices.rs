@@ -238,7 +238,7 @@ async fn console_fixture() -> MockServer {
     Mock::given(method("POST"))
         .and(path(network_logs::ROUTE))
         .and(wiremock::matchers::body_partial_json(
-            serde_json::json!({"pageSize": 200}),
+            serde_json::json!({"pageSize": 1000}),
         ))
         .respond_with(ResponseTemplate::new(200).set_body_json(network_logs::page(
             serde_json::json!([
@@ -525,112 +525,6 @@ async fn rows_without_an_access_point_never_trigger_the_inventory_read() {
     assert_eq!(output["totalMatches"], 2);
     assert_eq!(output["clients"][0]["connection"], "unknown");
     assert_eq!(output["clients"][1]["connection"], "wired");
-}
-
-#[tokio::test]
-async fn a_truncated_inventory_scan_is_reported_not_presented_as_complete() {
-    let server = MockServer::start().await;
-    Mock::given(method("GET"))
-        .and(path(format!("{INTEGRATION}/sites")))
-        .respond_with(ResponseTemplate::new(200).set_body_json(serde_json::json!({
-            "offset": 0,
-            "limit": 100,
-            "count": 1,
-            "totalCount": 1,
-            "data": [{"id": SITE_ID, "name": "Default", "internalReference": "default"}],
-        })))
-        .mount(&server)
-        .await;
-    // The catalog reports far more devices than the scan ceiling; every
-    // scanned page carries unique rows.
-    for page_start in (0..1000).step_by(100) {
-        let filler: Vec<serde_json::Value> = (page_start..page_start + 100)
-            .map(|index| {
-                serde_json::json!({
-                    "id": format!("device-{index}"),
-                    "name": format!("Device {index}"),
-                    "state": "ONLINE",
-                })
-            })
-            .collect();
-        Mock::given(method("GET"))
-            .and(path(format!("{INTEGRATION}/sites/{SITE_ID}/devices")))
-            .and(wiremock::matchers::query_param(
-                "offset",
-                page_start.to_string(),
-            ))
-            .respond_with(ResponseTemplate::new(200).set_body_json(serde_json::json!({
-                "offset": page_start,
-                "limit": 100,
-                "count": 100,
-                "totalCount": 1500,
-                "data": filler,
-            })))
-            .mount(&server)
-            .await;
-    }
-    let handler = handler_for(&server);
-
-    let result = handler
-        .call(&call("devices_search", &serde_json::json!({})), None)
-        .await
-        .expect("truncated search");
-    let output = result.structured_content.expect("structured");
-    assert_eq!(output["inventoryTruncated"], true);
-    assert_eq!(output["totalMatches"], 1000);
-
-    let error = handler
-        .call(
-            &call(
-                "devices_status",
-                &serde_json::json!({"device": "beyond-the-ceiling"}),
-            ),
-            None,
-        )
-        .await
-        .expect_err("miss on truncated inventory");
-    assert!(error.message.contains("scanned inventory ceiling"));
-
-    // A name match inside the truncated prefix cannot be proven unique.
-    let error = handler
-        .call(
-            &call("devices_status", &serde_json::json!({"device": "Device 5"})),
-            None,
-        )
-        .await
-        .expect_err("name selector on truncated inventory");
-    assert!(error.message.contains("select by id or MAC"));
-
-    // A globally unique id selector proceeds past the truncation guard.
-    Mock::given(method("GET"))
-        .and(path(format!(
-            "{INTEGRATION}/sites/{SITE_ID}/devices/device-5"
-        )))
-        .respond_with(ResponseTemplate::new(200).set_body_json(serde_json::json!({
-            "id": "device-5",
-            "name": "Device 5",
-            "state": "ONLINE",
-        })))
-        .mount(&server)
-        .await;
-    Mock::given(method("GET"))
-        .and(path(format!(
-            "{INTEGRATION}/sites/{SITE_ID}/devices/device-5/statistics/latest"
-        )))
-        .respond_with(ResponseTemplate::new(503))
-        .mount(&server)
-        .await;
-    let result = handler
-        .call(
-            &call("devices_status", &serde_json::json!({"device": "device-5"})),
-            None,
-        )
-        .await
-        .expect("id selector on truncated inventory");
-    assert_eq!(
-        result.structured_content.expect("structured")["state"],
-        "ONLINE"
-    );
 }
 
 #[tokio::test]

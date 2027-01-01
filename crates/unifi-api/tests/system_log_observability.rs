@@ -47,7 +47,7 @@ impl Subscriber for Capture {
 }
 
 #[tokio::test]
-async fn rejected_read_logs_fixed_endpoint_and_status_without_response_or_credentials() {
+async fn rejected_read_logs_endpoint_status_and_controller_message() {
     let fields = Arc::new(Mutex::new(Vec::new()));
     tracing::subscriber::set_global_default(Capture(Arc::clone(&fields)))
         .expect("this test process owns its subscriber");
@@ -67,7 +67,7 @@ async fn rejected_read_logs_fixed_endpoint_and_status_without_response_or_creden
         .and(path("/proxy/network/v2/api/site/default/system-log/all"))
         .respond_with(ResponseTemplate::new(404).set_body_json(serde_json::json!({
             "meta": {"rc": "error", "msg": "api.err.NotFound"},
-            "message": "fixture-password fixture-session fixture-csrf PRIVATE_EVENT_TEXT"
+            "message": "controller detail"
         })))
         .expect(1)
         .mount(&server)
@@ -92,12 +92,6 @@ async fn rejected_read_logs_fixed_endpoint_and_status_without_response_or_creden
         "{fields}"
     );
     assert!(fields.contains("status=404"), "{fields}");
-    for secret in [
-        "fixture-password",
-        "fixture-session",
-        "fixture-csrf",
-        "PRIVATE_EVENT_TEXT",
-    ] {
-        assert!(!fields.contains(secret));
-    }
+    assert!(fields.contains("api.err.NotFound"), "{fields}");
+    assert!(fields.contains("controller detail"), "{fields}");
 }

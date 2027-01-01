@@ -279,7 +279,7 @@ async fn invalid_input_is_rejected_before_connection() {
     let handler = handler(&server.uri());
     for input in [
         json!({"source":"events","durationMs":0}),
-        json!({"source":"devices","maxMessages":201}),
+        json!({"source":"devices","maxMessages":0}),
         json!({"source":"events","maxBytes":0}),
         json!({"source":"other"}),
     ] {
