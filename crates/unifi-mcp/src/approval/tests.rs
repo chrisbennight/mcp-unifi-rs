@@ -485,6 +485,12 @@ fn the_heading_says_what_is_done_and_to_what() {
             "02:00:00:00:00:01",
         ),
         (
+            "clients_control",
+            json!({"action": {"unblock": null}, "client": "02:00:00:00:00:01"}),
+            "Unblock client device",
+            "02:00:00:00:00:01",
+        ),
+        (
             "devices_control",
             json!({"action": "portCycle", "device": "Rack \"A\"", "port": 5}),
             "Port cycle device",

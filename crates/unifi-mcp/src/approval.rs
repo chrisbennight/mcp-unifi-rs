@@ -1007,6 +1007,8 @@ const TARGET_FIELDS: &[&str] = &[
     "operation",
     "outputId",
     "port",
+    "protocol",
+    "service",
     "slot",
     "type",
 ];
@@ -1019,9 +1021,12 @@ fn heading(action: &str, arguments: &Map<String, Value>) -> SummaryLine {
     let mut target = Vec::new();
     for (name, value) in arguments {
         match value {
-            Value::String(word)
-                if action.contains("{}") && matches!(name.as_str(), "operation" | "action") =>
-            {
+            _ if action.contains("{}") && matches!(name.as_str(), "operation" | "action") => {
+                // The inputs also accept the word as an object's only key.
+                let word = value
+                    .as_str()
+                    .or_else(|| value.as_object()?.keys().next().map(String::as_str))
+                    .unwrap_or_default();
                 let word = words(word);
                 action = action.replace("{}", &(word[..1].to_uppercase() + &word[1..]));
             }

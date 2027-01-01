@@ -66,7 +66,7 @@ function render(request) {
     const actions = node('div', undefined, 'actions');
     actions.append(button('Approve once', () => decide(request.requestId, { decision: 'approve' }, controls), 'primary'));
     actions.append(button('Approve for duration', () => {
-      const seconds = Number(amount.value) * Number(unit.value);
+      const seconds = Math.round(Number(amount.value) * Number(unit.value));
       if (!Number.isSafeInteger(seconds) || seconds < 1 || seconds > context.maxDurationSeconds) { message(`Choose a duration between 1 second and ${duration(context.maxDurationSeconds)}.`, true); return; }
       decide(request.requestId, { decision: 'timed', durationSeconds: seconds }, controls);
     }, 'primary'));
