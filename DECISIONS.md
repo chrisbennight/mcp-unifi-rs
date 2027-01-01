@@ -12,7 +12,7 @@ endpoint or return arbitrary upstream records.
 Stdio, direct Streamable HTTP, and gateway HTTP share the typed tool handler.
 Independent clients have fixed operator-granted permissions for writes and
 secret disclosure. Stdio trusts the process owner; direct HTTP requires a
-dedicated bearer. Gateway mode retains its bearer and optional identity JWT,
+dedicated bearer. Gateway mode retains its bearer and optional Authentik token,
 with group authorization owned by that gateway. Confirmation and advisory MCP
 annotations are not substitutes for authorization.
 

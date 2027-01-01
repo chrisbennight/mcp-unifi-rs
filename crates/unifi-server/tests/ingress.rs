@@ -14,18 +14,13 @@ use axum::{
     middleware,
     routing::get,
 };
-use base64::{Engine, engine::general_purpose::URL_SAFE_NO_PAD};
-use ed25519_dalek::{SigningKey, pkcs8::EncodePrivateKey};
-use jsonwebtoken::{Algorithm, EncodingKey, Header, encode};
-use serde::Serialize;
 use tokio_util::sync::CancellationToken;
 use tower::util::ServiceExt;
 use unifi_api::TlsMode;
 use unifi_mcp::UnifiMcp;
 use unifi_server::{
     auth::{
-        GatewayBearers, IdentityPrincipal, IdentityVerifier, IdentityVerifierSettings, IngressAuth,
-        require_gateway,
+        GatewayBearers, IdentityPrincipal, IdentityVerifierSettings, IngressAuth, require_gateway,
     },
     config::{ApprovalSettings, ControllerSettings, RuntimeSettings, Settings},
     server::{build_handler, build_router},
@@ -38,79 +33,6 @@ use wiremock::{
 use zeroize::Zeroizing;
 
 const BEARER: &str = "0123456789abcdef0123456789abcdef";
-const ACTOR: &str = "gateway.example.net";
-
-#[derive(Serialize)]
-struct ActorClaim {
-    sub: String,
-}
-
-#[derive(Serialize)]
-struct IdentityClaims {
-    sub: String,
-    iss: String,
-    aud: String,
-    iat: i64,
-    exp: i64,
-    groups: Vec<String>,
-    act: ActorClaim,
-}
-
-fn signing_key() -> SigningKey {
-    SigningKey::from_bytes(&[7_u8; 32])
-}
-
-fn identity_token_with_groups(signing: &SigningKey, groups: &[&str]) -> String {
-    let now = i64::try_from(
-        SystemTime::now()
-            .duration_since(UNIX_EPOCH)
-            .expect("timestamp")
-            .as_secs(),
-    )
-    .expect("timestamp range");
-    let claims = IdentityClaims {
-        sub: "user:wire-test".into(),
-        iss: "https://gateway.test".into(),
-        aud: "unifi".into(),
-        iat: now,
-        exp: now + 300,
-        groups: groups.iter().map(|group| (*group).to_owned()).collect(),
-        act: ActorClaim { sub: ACTOR.into() },
-    };
-    let mut header = Header::new(Algorithm::EdDSA);
-    header.kid = Some("test-key".into());
-    let document = signing.to_pkcs8_der().expect("PKCS#8 test key");
-    encode(
-        &header,
-        &claims,
-        &EncodingKey::from_ed_der(document.as_bytes()),
-    )
-    .expect("identity token")
-}
-
-fn identity_token(signing: &SigningKey) -> String {
-    identity_token_with_groups(signing, &["unifi"])
-}
-
-async fn jwks_server(signing: &SigningKey) -> MockServer {
-    let server = MockServer::start().await;
-    let public_key = URL_SAFE_NO_PAD.encode(signing.verifying_key().as_bytes());
-    Mock::given(method("GET"))
-        .and(path("/jwks"))
-        .respond_with(ResponseTemplate::new(200).set_body_json(serde_json::json!({
-            "keys": [{
-                "kty": "OKP",
-                "use": "sig",
-                "crv": "Ed25519",
-                "x": public_key,
-                "kid": "test-key",
-                "alg": "EdDSA"
-            }]
-        })))
-        .mount(&server)
-        .await;
-    server
-}
 
 fn handler() -> UnifiMcp {
     build_handler(&RuntimeSettings::Network(ControllerSettings {
@@ -126,7 +48,7 @@ fn handler() -> UnifiMcp {
     .expect("handler")
 }
 
-fn settings(jwks: &MockServer) -> Settings {
+fn settings() -> Settings {
     Settings {
         host: "127.0.0.1".into(),
         port: 8000,
@@ -137,14 +59,6 @@ fn settings(jwks: &MockServer) -> Settings {
         max_concurrent_requests: 4,
         max_body_bytes: 64 * 1024,
         bearers: Arc::new(GatewayBearers::new(BEARER.into(), None).expect("bearer")),
-        identity: Some(IdentityVerifierSettings {
-            jwks_url: Url::parse(&format!("{}/jwks", jwks.uri())).expect("JWKS URL"),
-            issuer: "https://gateway.test".into(),
-            actor: ACTOR.into(),
-            audience: "unifi".into(),
-            request_timeout: Duration::from_secs(2),
-            cache_ttl: Duration::from_mins(1),
-        }),
         authentik: None,
         approval: None,
         runtime: RuntimeSettings::Network(ControllerSettings {
@@ -183,32 +97,20 @@ fn tools_list_body() -> &'static str {
 
 #[tokio::test]
 async fn requests_without_the_shared_key_fail_closed_with_401() {
-    let signing = signing_key();
-    let jwks = jwks_server(&signing).await;
     let cancellation = CancellationToken::new();
-    let router = build_router(&settings(&jwks), handler(), &cancellation).expect("router");
+    let router = build_router(&settings(), handler(), &cancellation).expect("router");
 
-    let identity = (
-        header::HeaderName::from_static("x-mcp-identity"),
-        identity_token(&signing),
-    );
-    let attempts: [&[(header::HeaderName, String)]; 2] = [&[], std::slice::from_ref(&identity)];
-    for credentials in attempts {
-        let response = router
-            .clone()
-            .oneshot(mcp_request(tools_list_body(), credentials))
-            .await
-            .expect("response");
-        assert_eq!(response.status(), StatusCode::UNAUTHORIZED);
-    }
+    let response = router
+        .oneshot(mcp_request(tools_list_body(), &[]))
+        .await
+        .expect("response");
+    assert_eq!(response.status(), StatusCode::UNAUTHORIZED);
 }
 
 #[tokio::test]
 async fn stateless_tools_list_round_trip_serves_the_registry_catalog() {
-    let signing = signing_key();
-    let jwks = jwks_server(&signing).await;
     let cancellation = CancellationToken::new();
-    let router = build_router(&settings(&jwks), handler(), &cancellation).expect("router");
+    let router = build_router(&settings(), handler(), &cancellation).expect("router");
 
     // Two independent requests with no session header prove the mount is
     // stateless: each round trip stands alone, per-call like the gateway.
@@ -217,13 +119,7 @@ async fn stateless_tools_list_round_trip_serves_the_registry_catalog() {
             .clone()
             .oneshot(mcp_request(
                 tools_list_body(),
-                &[
-                    (header::AUTHORIZATION, format!("Bearer {BEARER}")),
-                    (
-                        header::HeaderName::from_static("x-mcp-identity"),
-                        identity_token(&signing),
-                    ),
-                ],
+                &[(header::AUTHORIZATION, format!("Bearer {BEARER}"))],
             ))
             .await
             .expect("response");
@@ -265,10 +161,8 @@ async fn stateless_tools_list_round_trip_serves_the_registry_catalog() {
 
 #[tokio::test]
 async fn approval_adds_its_page_and_a_token_argument_to_writes_only() {
-    let signing = signing_key();
-    let jwks = jwks_server(&signing).await;
     let cancellation = CancellationToken::new();
-    let mut configured = settings(&jwks);
+    let mut configured = settings();
     configured.approval = Some(ApprovalSettings {
         public_url: Url::parse("https://approvals.example.test").expect("origin"),
         proxy_bearer: Zeroizing::new("approval-proxy-bearer-0123456789abcdef".into()),
@@ -278,15 +172,9 @@ async fn approval_adds_its_page_and_a_token_argument_to_writes_only() {
         once_ttl: Duration::from_mins(5),
         max_duration: Duration::from_hours(24),
     });
-    for (settings, enabled) in [(settings(&jwks), false), (configured, true)] {
+    for (settings, enabled) in [(settings(), false), (configured, true)] {
         let router = build_router(&settings, handler(), &cancellation).expect("router");
-        let credentials = [
-            (header::AUTHORIZATION, format!("Bearer {BEARER}")),
-            (
-                header::HeaderName::from_static("x-mcp-identity"),
-                identity_token(&signing),
-            ),
-        ];
+        let credentials = [(header::AUTHORIZATION, format!("Bearer {BEARER}"))];
         let response = router
             .clone()
             .oneshot(mcp_request(tools_list_body(), &credentials))
@@ -322,31 +210,25 @@ async fn approval_adds_its_page_and_a_token_argument_to_writes_only() {
 
 #[tokio::test]
 async fn middleware_attaches_the_verified_principal_to_the_request() {
-    let signing = signing_key();
-    let jwks = jwks_server(&signing).await;
-    let configuration = settings(&jwks);
-    let verifier = configuration
-        .identity
-        .clone()
-        .map(|identity| IdentityVerifier::new(identity).expect("verifier"));
+    let configuration = settings();
     let auth = IngressAuth::new(
         Arc::clone(&configuration.bearers),
-        verifier,
         configuration.allowed_hosts.clone(),
         configuration.allowed_origins.clone(),
     );
     // A probe route observes exactly what the MCP handler will: the verified
-    // principal arrives as a request extension, populated from the JWT.
-    let router = Router::new()
-        .route(
-            "/probe",
-            get(
-                |Extension(principal): Extension<IdentityPrincipal>| async move {
-                    format!("{}:{}", principal.subject, principal.groups.join(","))
-                },
-            ),
-        )
-        .layer(middleware::from_fn_with_state(auth, require_gateway));
+    // principal arrives as a request extension.
+    let router =
+        Router::new()
+            .route(
+                "/probe",
+                get(
+                    |Extension(principal): Extension<IdentityPrincipal>| async move {
+                        principal.subject
+                    },
+                ),
+            )
+            .layer(middleware::from_fn_with_state(auth, require_gateway));
 
     let response = router
         .oneshot(
@@ -354,7 +236,6 @@ async fn middleware_attaches_the_verified_principal_to_the_request() {
                 .uri("/probe")
                 .header(header::HOST, "localhost")
                 .header(header::AUTHORIZATION, format!("Bearer {BEARER}"))
-                .header("x-mcp-identity", identity_token(&signing))
                 .body(Body::empty())
                 .expect("request"),
         )
@@ -362,7 +243,7 @@ async fn middleware_attaches_the_verified_principal_to_the_request() {
         .expect("response");
     assert_eq!(response.status(), StatusCode::OK);
     let bytes = to_bytes(response.into_body(), 1024).await.expect("body");
-    assert_eq!(bytes.as_ref(), b"user:wire-test:unifi");
+    assert_eq!(bytes.as_ref(), b"shared-key");
 }
 
 /// One sessionless `tools/call` for `networks_read`.
@@ -384,44 +265,34 @@ fn network_call_body() -> String {
 }
 
 #[tokio::test]
-async fn verified_identities_reach_dispatch_without_a_local_group_gate() {
-    let signing = signing_key();
-    let jwks = jwks_server(&signing).await;
+async fn shared_key_calls_reach_dispatch_without_a_local_group_gate() {
     let cancellation = CancellationToken::new();
-    let router = build_router(&settings(&jwks), handler(), &cancellation).expect("router");
+    let router = build_router(&settings(), handler(), &cancellation).expect("router");
 
-    for groups in [vec!["unifi"], vec!["operations"]] {
-        let token = identity_token_with_groups(&signing, &groups);
-        let request = Request::builder()
-            .method("POST")
-            .uri("/mcp")
-            .header(header::HOST, "localhost")
-            .header(header::CONTENT_TYPE, "application/json")
-            .header(header::ACCEPT, "application/json, text/event-stream")
-            .header("mcp-protocol-version", "2026-07-28")
-            .header("mcp-method", "tools/call")
-            .header("mcp-name", "networks_read")
-            .header(header::AUTHORIZATION, format!("Bearer {BEARER}"))
-            .header("x-mcp-identity", token);
-        let response = router
-            .clone()
-            .oneshot(
-                request
-                    .body(Body::from(network_call_body()))
-                    .expect("request"),
-            )
-            .await
-            .expect("response");
-        let bytes = to_bytes(response.into_body(), 64 * 1024)
-            .await
-            .expect("body");
-        let payload: serde_json::Value = serde_json::from_slice(&bytes).expect("json");
-        let message = payload["error"]["message"].as_str().expect("error message");
-        assert!(
-            message.contains("transport failure"),
-            "{groups:?}: {payload}"
-        );
-    }
+    let request = Request::builder()
+        .method("POST")
+        .uri("/mcp")
+        .header(header::HOST, "localhost")
+        .header(header::CONTENT_TYPE, "application/json")
+        .header(header::ACCEPT, "application/json, text/event-stream")
+        .header("mcp-protocol-version", "2026-07-28")
+        .header("mcp-method", "tools/call")
+        .header("mcp-name", "networks_read")
+        .header(header::AUTHORIZATION, format!("Bearer {BEARER}"));
+    let response = router
+        .oneshot(
+            request
+                .body(Body::from(network_call_body()))
+                .expect("request"),
+        )
+        .await
+        .expect("response");
+    let bytes = to_bytes(response.into_body(), 64 * 1024)
+        .await
+        .expect("body");
+    let payload: serde_json::Value = serde_json::from_slice(&bytes).expect("json");
+    let message = payload["error"]["message"].as_str().expect("error message");
+    assert!(message.contains("transport failure"), "{payload}");
 }
 
 #[path = "support/test_rsa.rs"]
@@ -432,9 +303,8 @@ fn authentik_token(claims: &serde_json::Value) -> String {
 }
 
 #[tokio::test]
-async fn router_accepts_an_authentik_token_only_without_a_gateway_identity() {
-    let signing = signing_key();
-    let jwks = jwks_server(&signing).await;
+async fn router_accepts_an_authentik_token() {
+    let jwks = MockServer::start().await;
     let rsa = test_rsa::test_rsa_key();
     Mock::given(method("GET"))
         .and(path("/authentik/jwks/"))
@@ -444,14 +314,13 @@ async fn router_accepts_an_authentik_token_only_without_a_gateway_identity() {
         })))
         .mount(&jwks)
         .await;
-    let mut configured = settings(&jwks);
+    let mut configured = settings();
     configured.authentik = Some(IdentityVerifierSettings {
         jwks_url: Url::parse(&format!("{}/authentik/jwks/", jwks.uri())).expect("JWKS URL"),
         issuer: "https://auth.example.test/application/o/tyk-upstream-unifi/".into(),
         actor: "tyk-exchange".into(),
         audience: "http://unifi-mcp:8000/mcp".into(),
         request_timeout: Duration::from_secs(2),
-        cache_ttl: Duration::from_mins(1),
     });
     let cancellation = CancellationToken::new();
     let router = build_router(&configured, handler(), &cancellation).expect("router");
@@ -493,17 +362,4 @@ async fn router_accepts_an_authentik_token_only_without_a_gateway_identity() {
     .await
     .expect("Authentik keys load in the background");
     assert_eq!(status, StatusCode::OK);
-
-    let both = [
-        bearer,
-        (
-            header::HeaderName::from_static("x-mcp-identity"),
-            identity_token(&signing),
-        ),
-    ];
-    let response = router
-        .oneshot(mcp_request(tools_list_body(), &both))
-        .await
-        .expect("response");
-    assert_eq!(response.status(), StatusCode::UNAUTHORIZED);
 }

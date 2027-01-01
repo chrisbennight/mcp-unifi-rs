@@ -55,11 +55,10 @@ fn call(name: &str, arguments: &serde_json::Value) -> CallToolRequestParams {
     params
 }
 
-fn principal(groups: &[&str]) -> IdentityPrincipal {
+fn principal() -> IdentityPrincipal {
     IdentityPrincipal {
         issuer: "https://gateway.test".to_owned(),
         subject: "user:test".to_owned(),
-        groups: groups.iter().map(|group| (*group).to_owned()).collect(),
         program: None,
     }
 }
@@ -606,7 +605,7 @@ async fn network_values_do_not_depend_on_identity_groups() {
     let server = MockServer::start().await;
     networks_mocks(&server).await;
     let handler = handler_for(&server);
-    for identity in [None, Some(principal(&["unifi"]))] {
+    for identity in [None, Some(principal())] {
         let result = handler
             .call(
                 &call("networks_read", &serde_json::json!({})),

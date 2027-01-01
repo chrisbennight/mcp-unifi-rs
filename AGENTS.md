@@ -34,10 +34,9 @@ trade the capability away to satisfy a stylistic or speculative concern.
   previews, or errors. Instead, a tool that accepts them marks its input as
   sensitive, and a tool that returns them marks its result as sensitive.
 - Gateway `/mcp` requests require the rotating gateway bearer or, when
-  configured, a verified Authentik access token. If an `X-MCP-Identity` token
-  is sent with the bearer, it must be valid. The gateway's catalog owns risk classification and
-  group authorization. Direct HTTP requires its separate rotating bearer;
-  stdio trusts the process owner. The gateway controls caller access; tool
+  configured, a verified Authentik access token. The gateway's catalog owns
+  risk classification and group authorization. Direct HTTP requires its
+  separate rotating bearer; stdio trusts the process owner. The gateway controls caller access; tool
   annotations and confirmation arguments supply metadata and action intent.
   The exception is optional human approval of confirmed writes, which this
   server enforces itself.
@@ -104,7 +103,7 @@ Repository administrators configure required checks after verifying their
 names in GitHub; private Gitea webhook and collaborator settings do not transfer.
 
 Fill the tailored pull-request template accurately. Authentication, bearer,
-identity JWT, credentials, tool classification, and authorization changes must
+credentials, tool classification, and authorization changes must
 select `Authentication / authorization boundary`. When addressing an AERB
 finding, post the explanation before pushing the fix. The initial pull-request
 body is immutable; corrections belong in comments.

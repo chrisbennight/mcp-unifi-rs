@@ -26,7 +26,6 @@ pub use registry::{
 pub struct IdentityPrincipal {
     pub issuer: String,
     pub subject: String,
-    pub groups: Vec<String>,
     /// Program that made the call, when an Authentik token names one.
     pub program: Option<String>,
 }

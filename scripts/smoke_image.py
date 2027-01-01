@@ -12,9 +12,6 @@ def smoke(image: str, surface: str) -> None:
     config = {
         "UNIFI_MCP_SURFACE": surface,
         "UNIFI_MCP_GATEWAY_BEARER_CURRENT": "0123456789abcdef0123456789abcdef",
-        "UNIFI_MCP_IDENTITY_JWKS_URL": "http://127.0.0.1:65533/jwks",
-        "UNIFI_MCP_IDENTITY_ISSUER": "https://gateway.test",
-        "UNIFI_MCP_IDENTITY_ACTOR": "gateway.test",
     }
     if surface == "network":
         config.update(
