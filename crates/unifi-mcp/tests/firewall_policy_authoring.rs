@@ -414,3 +414,251 @@ async fn unknown_fields_and_missing_required_nested_inputs_fail_before_upstream_
             .is_empty()
     );
 }
+
+const V2: &str = "/proxy/network/v2/api/site/default/firewall-policies";
+
+async fn native_login(server: &MockServer) {
+    Mock::given(method("POST"))
+        .and(path("/api/auth/login"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(json!({})))
+        .mount(server)
+        .await;
+}
+
+async fn official(server: &MockServer, record: &Value) {
+    Mock::given(method("GET"))
+        .and(path(format!(
+            "{PREFIX}/sites/{SITE_ID}/firewall/policies/{POLICY_ID}"
+        )))
+        .respond_with(ResponseTemplate::new(200).set_body_json(record))
+        .mount(server)
+        .await;
+}
+
+async fn native_rows(server: &MockServer, record: &Value, count: u64) {
+    Mock::given(method("GET"))
+        .and(path(V2))
+        .respond_with(ResponseTemplate::new(200).set_body_json(json!([record])))
+        .up_to_n_times(count)
+        .expect(count)
+        .mount(server)
+        .await;
+}
+
+async fn configure(handler: &UnifiMcp, request: Value) -> Value {
+    handler
+        .call(&call(request), None)
+        .await
+        .unwrap()
+        .structured_content
+        .unwrap()
+}
+
+fn selection_pair(devices: bool) -> (Value, Value) {
+    let macs: Vec<_> = (1..=46)
+        .rev()
+        .map(|i| format!("02:00:00:00:00:{i:02x}"))
+        .collect();
+    let mut record = policy();
+    record["index"] = json!(42);
+    record["id"] = json!(POLICY_ID);
+    record["source"]["trafficFilter"] = json!({"type":"MAC_ADDRESS","macAddressFilter":{"macAddresses":macs},"portFilter":{"type":"PORTS","items":[{"type":"PORT_NUMBER","value":443}],"matchOpposite":true}});
+    let mut native = json!({"_id":"policy-object","index":42,"name":"Lab egress","enabled":true,"logging":true,"action":"ALLOW","create_allow_respond":true,
+        "source":{"matching_target_type":"SPECIFIC","zone_id":"native-zone","port_matching_type":"SPECIFIC","port":"443","match_opposite_ports":true,"extension":1},
+        "destination":{"zone_id":"native-wan","matching_target":"ANY"},"schedule":{"mode":"ALWAYS"},"extension":{"nested":true}});
+    let (mode, key) = if devices {
+        ("CLIENT", "client_macs")
+    } else {
+        ("MAC", "macs")
+    };
+    native["source"]["matching_target"] = json!(mode);
+    native["source"]["_class"] = json!(format!("SOURCE_{mode}"));
+    native["source"][key] = json!(macs);
+    (record, native)
+}
+
+#[tokio::test]
+async fn mode_switch_retains_offline_members_ports_and_unrelated_properties_in_both_directions() {
+    for devices in [false, true] {
+        let server = MockServer::start().await;
+        mount_site(&server).await;
+        native_login(&server).await;
+        let (record, before) = selection_pair(devices);
+        official(&server, &record).await;
+        native_rows(&server, &before, 2).await;
+        let (_, after) = selection_pair(!devices);
+        let mut expected = after.clone();
+        expected["source"].as_object_mut().unwrap().remove("_class");
+        Mock::given(method("PUT"))
+            .and(path(format!("{V2}/policy-object")))
+            .and(body_json(expected.clone()))
+            .respond_with(ResponseTemplate::new(200).set_body_json(after.clone()))
+            .expect(1)
+            .mount(&server)
+            .await;
+        native_rows(&server, &after, 1).await;
+        let mode = if devices { "macs" } else { "devices" };
+        let handler = handler_for(&server);
+        let mut request =
+            json!({"operation":"update","id":POLICY_ID,"edit":{"source":{"mode":mode}}});
+        let preview = configure(&handler, request.clone()).await;
+        assert_eq!(preview["before"], before);
+        assert_eq!(preview["requested"], expected);
+        assert_eq!(preview["submitted"], false);
+        request["confirm"] = json!(true);
+        let applied = configure(&handler, request).await;
+        assert_eq!(applied["after"], after);
+        assert_eq!(applied["verified"], true);
+    }
+}
+
+#[tokio::test]
+async fn device_creation_uses_one_native_post_with_verified_zone_mapping() {
+    let server = MockServer::start().await;
+    mount_site(&server).await;
+    native_login(&server).await;
+    let zones = json!([{"id":"lan","name":"Inside"},{"id":"wan","name":"Outside"}]);
+    Mock::given(method("GET"))
+        .and(path(format!("{PREFIX}/sites/{SITE_ID}/firewall/zones")))
+        .respond_with(
+            ResponseTemplate::new(200).set_body_json(
+                json!({"offset":0,"limit":200,"count":2,"totalCount":2,"data":zones}),
+            ),
+        )
+        .mount(&server)
+        .await;
+    Mock::given(method("GET"))
+        .and(path("/proxy/network/v2/api/site/default/firewall-zones"))
+        .respond_with(
+            ResponseTemplate::new(200)
+                .set_body_json(json!([{"_id":"aa","name":"Outside"},{"_id":"bb","name":"Inside"}])),
+        )
+        .mount(&server)
+        .await;
+    let members = json!(["02:00:00:00:00:01"]);
+    let mut expected = json!({"name":"lab","action":"BLOCK","create_allow_respond":false,"enabled":true,"logging":false,"ip_version":"BOTH","protocol":"all","match_opposite_protocol":false,"schedule":{"mode":"ALWAYS"},"connection_state_type":"CUSTOM","connection_states":["NEW"],
+        "source":{"zone_id":"bb","matching_target":"CLIENT","matching_target_type":"SPECIFIC","client_macs":members,"port_matching_type":"ANY"},
+        "destination":{"zone_id":"aa","matching_target":"ANY","matching_target_type":"ANY","port_matching_type":"ANY"}});
+    Mock::given(method("POST"))
+        .and(path(V2))
+        .and(body_json(expected.clone()))
+        .respond_with(ResponseTemplate::new(201).set_body_json(json!({"_id":"new"})))
+        .expect(1)
+        .mount(&server)
+        .await;
+    expected["_id"] = json!("new");
+    expected["index"] = json!(10001);
+    native_rows(&server, &expected, 1).await;
+    let result=configure(&handler_for(&server),json!({"operation":"create","confirm":true,
+        "edit":{"name":"lab","action":{"type":"BLOCK"},"connectionStateFilter":["NEW"],"enabled":true,
+        "source":{"zoneId":"lan","mode":"devices","members":{"operation":"replace","macs":members}},
+        "destination":{"zoneId":"wan","mode":"any"}}})).await;
+    assert_eq!(result["verified"], true);
+    assert_eq!(result["after"], expected);
+    assert_eq!(
+        server
+            .received_requests()
+            .await
+            .unwrap()
+            .iter()
+            .filter(|r| r.method == "POST")
+            .count(),
+        2
+    );
+}
+
+#[tokio::test]
+async fn membership_ops_are_symmetric_and_keep_existing_ports_and_simultaneous_edits() {
+    for devices in [true, false] {
+        let server = MockServer::start().await;
+        mount_site(&server).await;
+        native_login(&server).await;
+        let (record, before) = selection_pair(devices);
+        official(&server, &record).await;
+        native_rows(&server, &before, 3).await;
+        let key = if devices { "client_macs" } else { "macs" };
+        let handler = handler_for(&server);
+        for (op, mac, count) in [
+            ("add", "02:00:00:00:00:ff", 47),
+            ("remove", "02:00:00:00:00:01", 45),
+            ("replace", "02:00:00:00:00:fe", 1),
+        ] {
+            let preview = configure(
+                &handler,
+                json!({"operation":"update","id":POLICY_ID,
+                "edit":{"name":"renamed","source":{"members":{"operation":op,"macs":[mac]}}}}),
+            )
+            .await;
+            let wanted = &preview["requested"];
+            assert_eq!(wanted["source"][key].as_array().unwrap().len(), count);
+            assert_eq!(wanted["name"], "renamed");
+            assert_eq!(wanted["source"]["port"], "443");
+            assert_eq!(wanted["source"]["match_opposite_ports"], true);
+        }
+    }
+}
+
+#[tokio::test]
+async fn raw_create_checks_native_mode_even_when_official_addresses_match() {
+    for selected in [false, true] {
+        let server = MockServer::start().await;
+        mount_site(&server).await;
+        native_login(&server).await;
+        let (mut record, stored) = selection_pair(selected);
+        let mut edit = policy();
+        edit["source"]["mode"] = json!("macs");
+        edit["source"]["members"] = json!({"operation":"replace","macs":record["source"]["trafficFilter"]["macAddressFilter"]["macAddresses"]});
+        let source = &mut record["source"]["trafficFilter"];
+        source.as_object_mut().unwrap().remove("portFilter");
+        source["macAddressFilter"]["macAddresses"]
+            .as_array_mut()
+            .unwrap()
+            .reverse();
+        Mock::given(method("POST"))
+            .and(path(format!("{PREFIX}/sites/{SITE_ID}/firewall/policies")))
+            .respond_with(ResponseTemplate::new(201).set_body_json(record.clone()))
+            .expect(1)
+            .mount(&server)
+            .await;
+        official(&server, &record).await;
+        native_rows(&server, &stored, 1).await;
+        let result = configure(
+            &handler_for(&server),
+            json!({"operation":"create","confirm":true,"edit":edit}),
+        )
+        .await;
+        assert_eq!(result["verified"], !selected);
+    }
+}
+
+#[tokio::test]
+async fn explicit_changes_show_the_device_restriction_being_removed_and_keep_ports_until_cleared() {
+    let server = MockServer::start().await;
+    mount_site(&server).await;
+    native_login(&server).await;
+    let (record, native) = selection_pair(true);
+    official(&server, &record).await;
+    native_rows(&server, &native, 3).await;
+    let handler = handler_for(&server);
+    for (source, mode) in [
+        (json!({"mode":"any"}), json!("PORT")),
+        (json!({"mode":"any","clearPorts":true}), Value::Null),
+        (
+            json!({"trafficFilter":{"type":"DOMAIN","domainFilter":{"type":"DOMAINS","domains":["example.com"]}}}),
+            json!("DOMAIN"),
+        ),
+    ] {
+        let result=configure(&handler,json!({"operation":"update","id":POLICY_ID,"edit":{"source":source,"clear":["description"]}})).await;
+        assert_eq!(result["before"]["sourceSelection"]["mode"], "devices");
+        let proposed = &result["requested"];
+        assert_eq!(proposed["source"]["trafficFilter"]["type"], mode);
+        if !mode.is_null() {
+            assert_eq!(
+                proposed["source"]["trafficFilter"]["portFilter"],
+                record["source"]["trafficFilter"]["portFilter"]
+            );
+        }
+        assert_eq!(proposed["destination"], record["destination"]);
+        assert!(proposed.get("description").is_none());
+    }
+}

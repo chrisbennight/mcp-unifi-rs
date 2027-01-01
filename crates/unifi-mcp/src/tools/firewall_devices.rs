@@ -76,7 +76,7 @@ fn unknown() -> McpError {
     )
 }
 
-fn addresses(value: &Value) -> Result<BTreeSet<String>, McpError> {
+pub(super) fn addresses(value: &Value) -> Result<BTreeSet<String>, McpError> {
     let rows = value
         .as_array()
         .filter(|r| !r.is_empty())
@@ -96,7 +96,7 @@ fn addresses(value: &Value) -> Result<BTreeSet<String>, McpError> {
     Ok(set)
 }
 
-fn selection(source: &Value) -> Result<(&'static str, BTreeSet<String>), McpError> {
+pub(super) fn selection(source: &Value) -> Result<(&'static str, BTreeSet<String>), McpError> {
     if source["matching_target_type"] != "SPECIFIC" {
         return Err(unknown());
     }
@@ -161,6 +161,22 @@ impl UnifiMcp {
         &self,
         record: &Map<String, Value>,
     ) -> Result<Value, McpError> {
+        let filter = &record.get("source").ok_or_else(unknown)?["trafficFilter"];
+        if filter["type"] != "MAC_ADDRESS" {
+            return Err(unknown());
+        }
+        let expected = addresses(&filter["macAddressFilter"]["macAddresses"])?;
+        let policy = self.match_native_policy(record).await?;
+        if selection(&policy["source"])?.1 != expected {
+            return Err(unknown());
+        }
+        Ok(policy)
+    }
+
+    pub(super) async fn match_native_policy(
+        &self,
+        record: &Map<String, Value>,
+    ) -> Result<Value, McpError> {
         let name = record
             .get("name")
             .and_then(Value::as_str)
@@ -169,11 +185,6 @@ impl UnifiMcp {
             .get("index")
             .and_then(Value::as_i64)
             .ok_or_else(unknown)?;
-        let filter = &record.get("source").ok_or_else(unknown)?["trafficFilter"];
-        if filter["type"] != "MAC_ADDRESS" {
-            return Err(unknown());
-        }
-        let expected = addresses(&filter["macAddressFilter"]["macAddresses"])?;
         let mut matching = self
             .legacy()
             .firewall_policies(self.legacy_site())
@@ -182,7 +193,7 @@ impl UnifiMcp {
             .into_iter()
             .filter(|row| row["name"] == name && row["index"] == index);
         let policy = matching.next().ok_or_else(unknown)?;
-        if matching.next().is_some() || selection(&policy["source"])?.1 != expected {
+        if matching.next().is_some() {
             return Err(unknown());
         }
         legacy_configuration::validate_id(policy["_id"].as_str().ok_or_else(unknown)?)?;
@@ -217,6 +228,15 @@ impl UnifiMcp {
     }
 
     pub(super) async fn source_selection(&self, record: &Value) -> Result<Value, McpError> {
+        let filter = &record["source"]["trafficFilter"];
+        if filter["type"] != "MAC_ADDRESS" {
+            let mode = if filter.is_null() {
+                "ANY"
+            } else {
+                filter["type"].as_str().ok_or_else(unknown)?
+            };
+            return Ok(json!({"mode":mode,"trafficFilter":filter}));
+        }
         let native = self
             .native_policy(record.as_object().ok_or_else(unknown)?)
             .await?;

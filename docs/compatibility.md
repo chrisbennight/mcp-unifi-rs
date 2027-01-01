@@ -223,6 +223,29 @@ For device membership the server uses the [native policy interface](https://gith
 and preserves [device selection](https://github.com/ubiquiti-community/terraform-provider-unifi/issues/575)
 through `source.client_macs`. A MAC replacement requires a verified source mode.
 
+| Selector | Source | Destination |
+|---|---|---|
+| Any, network, IP host, range, subnet or list, IPv6 interface id, region | Yes | Yes |
+| Site-to-site VPN tunnel, VPN servers | Yes | Yes |
+| Selected devices or raw MAC addresses | Yes | No verified support |
+| Application and application category | No | Yes |
+| Domain | [Network 11.1 schema](https://developer.ui.com/network/v11.1.61/openapi.json) | Yes |
+| Ports, ranges, list or any | Yes | Yes |
+
+The [Network 10.6 schema](https://developer.ui.com/network/v10.6.109/openapi.json)
+allows inversion on IP, interface id, network, VPN server and port filters.
+Source IP, network and interface id filters can also bind one MAC.
+The controller decides zone and protocol compatibility. A native enum value
+alone does not establish support for DEVICE or client groups.
+
+Edits on existing device or MAC selections use the native route while keeping
+either selection. Creating a device policy uses a single native POST.
+Changed zone, network and IP or port list references require unique matching
+names in both APIs and a complete official inventory within 200 entries.
+Native edits preserve unchanged VPN destinations and IPsec settings. Changing
+a VPN destination or setting unencrypted-only IPsec on that route is refused
+because no equivalent native representation has been verified.
+
 ## VPN configuration
 
 The [official Network API](https://developer.ui.com/network/v11.1.61/openapi.json)

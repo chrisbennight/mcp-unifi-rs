@@ -711,6 +711,13 @@ pub(super) struct Source {
 #[derive(Debug, Deserialize, Serialize, JsonSchema)]
 #[serde(tag = "type", deny_unknown_fields)]
 pub(super) enum SourceTrafficFilter {
+    #[serde(rename = "DOMAIN")]
+    Domain {
+        #[serde(rename = "domainFilter")]
+        domain_filter: DomainFilter,
+        #[serde(skip_serializing_if = "Option::is_none", rename = "portFilter")]
+        port_filter: Option<PortFilter>,
+    },
     #[serde(rename = "IPV6_IID")]
     Ipv6Iid {
         #[serde(rename = "ipv6IidFilter")]
