@@ -71,7 +71,7 @@ impl DeviceEdit {
 
 fn unknown() -> McpError {
     McpError::invalid_params(
-        "cannot uniquely verify the native policy and source selection, no change submitted",
+        "cannot uniquely verify the native policy and source selection",
         None,
     )
 }

@@ -8,6 +8,22 @@ use serde::{Deserialize, Serialize};
 /// Controller extensions remain in the complete result and do not affect this
 /// comparison of the typed configuration.
 pub(super) fn matches(requested: &serde_json::Value, observed: &serde_json::Value) -> bool {
+    const MACS: &str = "/source/trafficFilter/macAddressFilter/macAddresses";
+    let mut normalized;
+    let requested = if let (Some(expected), Some(actual)) =
+        (requested.pointer(MACS), observed.pointer(MACS))
+        && expected != actual
+    {
+        let addresses = super::firewall_devices::addresses;
+        if !addresses(expected).is_ok_and(|set| addresses(actual).is_ok_and(|seen| seen == set)) {
+            return false;
+        }
+        normalized = requested.clone();
+        *normalized.pointer_mut(MACS).expect("requested MACs") = actual.clone();
+        &normalized
+    } else {
+        requested
+    };
     super::requested_json_matches(requested, observed)
         && [
             "/connectionStateFilter",

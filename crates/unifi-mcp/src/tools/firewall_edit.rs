@@ -59,6 +59,9 @@ struct Endpoint<T> {
     port_filter: Option<PortFilter>,
     #[serde(default)]
     clear_ports: bool,
+    /// Remove a single MAC binding from a network, IP or IPv6 IID source.
+    #[serde(default)]
+    clear_mac_address: bool,
 }
 
 #[derive(Debug, Deserialize, Serialize, JsonSchema, PartialEq, Eq, Clone, Copy)]
@@ -113,6 +116,11 @@ impl<T: Serialize> Endpoint<T> {
                 "use mode macs or devices and members to specify the selection",
             ));
         }
+        if self.clear_mac_address && (!source || !filter["macAddressFilter"].is_null()) {
+            return Err(invalid(
+                "only clear a source MAC binding without a replacement",
+            ));
+        }
         if self.clear_ports && self.port_filter.is_some()
             || !filter["portFilter"].is_null() && (self.clear_ports || self.port_filter.is_some())
         {
@@ -160,6 +168,25 @@ impl<T: Serialize> Endpoint<T> {
         } else {
             current.clone()
         };
+        if matches!(
+            filter["type"].as_str(),
+            Some("NETWORK" | "IP_ADDRESS" | "IPV6_IID")
+        ) {
+            if self.clear_mac_address {
+                filter
+                    .as_object_mut()
+                    .expect("typed selector")
+                    .remove("macAddressFilter");
+            } else if filter["macAddressFilter"].is_null()
+                && current["macAddressFilter"].is_string()
+            {
+                filter["macAddressFilter"] = current["macAddressFilter"].clone();
+            }
+        } else if self.clear_mac_address {
+            return Err(invalid(
+                "clearMacAddress requires a network, IP or IPv6 IID source",
+            ));
+        }
         if self.clear_ports {
             if let Some(obj) = filter.as_object_mut() {
                 obj.remove("portFilter");

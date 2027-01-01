@@ -610,10 +610,7 @@ async fn raw_create_checks_native_mode_even_when_official_addresses_match() {
         edit["source"]["members"] = json!({"operation":"replace","macs":record["source"]["trafficFilter"]["macAddressFilter"]["macAddresses"]});
         let source = &mut record["source"]["trafficFilter"];
         source.as_object_mut().unwrap().remove("portFilter");
-        source["macAddressFilter"]["macAddresses"]
-            .as_array_mut()
-            .unwrap()
-            .reverse();
+        // Keep controller order opposite to the submitted sorted set.
         Mock::given(method("POST"))
             .and(path(format!("{PREFIX}/sites/{SITE_ID}/firewall/policies")))
             .respond_with(ResponseTemplate::new(201).set_body_json(record.clone()))
@@ -628,6 +625,29 @@ async fn raw_create_checks_native_mode_even_when_official_addresses_match() {
         )
         .await;
         assert_eq!(result["verified"], !selected);
+    }
+}
+
+#[tokio::test]
+async fn network_edit_keeps_single_mac_binding_until_explicitly_cleared() {
+    let server = MockServer::start().await;
+    mount_site(&server).await;
+    let mut record = policy();
+    record["id"] = json!(POLICY_ID);
+    let mac = "02:00:00:00:00:01";
+    record["source"]["trafficFilter"] = json!({"type":"NETWORK","networkFilter":{"networkIds":["old"],"matchOpposite":false},"macAddressFilter":mac});
+    official(&server, &record).await;
+    let handler = handler_for(&server);
+    for clear in [false, true] {
+        let source = json!({"trafficFilter":{"type":"NETWORK","networkFilter":{"networkIds":["new"],"matchOpposite":false}},"clearMacAddress":clear});
+        let result = configure(
+            &handler,
+            json!({"operation":"update","id":POLICY_ID,"edit":{"source":source}}),
+        )
+        .await;
+        let filter = &result["requested"]["source"]["trafficFilter"];
+        assert_eq!(filter["networkFilter"]["networkIds"], json!(["new"]));
+        assert_eq!(filter["macAddressFilter"], json!((!clear).then_some(mac)));
     }
 }
 

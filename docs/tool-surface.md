@@ -364,6 +364,8 @@ Use `mode: "any"` explicitly to remove an address restriction. Use
 `clearPorts: true` separately to remove ports. Other selectors use the
 existing typed `trafficFilter` on the desired endpoint. Unspecified ports
 survive a selector change. Set `portFilter` on the endpoint for just ports.
+Network, IP and IPv6 interface ID sources retain a single MAC binding across
+these selectors. Set `source.clearMacAddress` to true to remove that binding.
 Omit other settings to preserve them, or supply `clear` with one or more of
 `description`, `connectionStateFilter`, `ipsecFilter` and `schedule`.
 
