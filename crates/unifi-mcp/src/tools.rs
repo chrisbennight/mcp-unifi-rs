@@ -8736,6 +8736,9 @@ impl UnifiMcp {
                                         Ok(Ok(policy)) => {
                                             output.verified = Some(
                                                 policy["source"]["matching_target"] == "MAC"
+                                                    && firewall_edit::enforcement_matches(
+                                                        requested, &policy,
+                                                    )
                                                     && unifi_api::firewall::ports_match(
                                                         requested, &policy,
                                                     ),

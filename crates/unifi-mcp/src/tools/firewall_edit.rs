@@ -397,9 +397,7 @@ impl UnifiMcp {
             } else {
                 self.match_native_policy(map).await?
             };
-            if native["enabled"] != record["enabled"]
-                || native["action"].as_str() != firewall_attribute_name(&record["action"], "type")
-            {
+            if !enforcement_matches(record, &native) {
                 return Err(invalid("policy state changed, refresh before editing"));
             }
             Some(native)
@@ -435,6 +433,14 @@ impl UnifiMcp {
         }
         let proposed = firewall::native_policy(before.as_ref(), current, &desired, devices)
             .map_err(invalid)?;
+        if (edit.ipsec_filter.is_some()
+            || edit.clear.iter().any(|f| matches!(f, Clear::IpsecFilter)))
+            && (desired["ipsecFilter"] == "MATCH_ENCRYPTED") != (proposed["match_ip_sec"] == true)
+        {
+            return Err(invalid(
+                "native IPsec setting conflicts with the requested edit",
+            ));
+        }
         Ok((before, proposed))
     }
 
@@ -509,6 +515,11 @@ impl UnifiMcp {
     }
 }
 
+pub(super) fn enforcement_matches(record: &Value, native: &Value) -> bool {
+    native["enabled"] == record["enabled"]
+        && native["action"].as_str() == firewall_attribute_name(&record["action"], "type")
+}
+
 fn native_matches(wanted: &Value, after: &Value, update: bool) -> bool {
     let Ok(expected) = selection(&wanted["source"]) else {
         return false;
@@ -523,11 +534,12 @@ fn native_matches(wanted: &Value, after: &Value, update: bool) -> bool {
     };
     let mut actual = after.clone();
     // The controller derives the class from matching_target on mode changes.
-    if wanted["source"].get("_class").is_none() {
-        actual["source"]
-            .as_object_mut()
-            .expect("selected source")
-            .remove("_class");
+    for side in ["source", "destination"] {
+        if wanted[side].get("_class").is_none()
+            && let Some(endpoint) = actual[side].as_object_mut()
+        {
+            endpoint.remove("_class");
+        }
     }
     actual["source"][key] = wanted["source"][key].clone();
     // Protocol, port modes and connection states are explicit on create.

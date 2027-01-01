@@ -491,6 +491,7 @@ async fn mode_switch_retains_offline_members_ports_and_unrelated_properties_in_b
         let (_, mut after) = selection_pair(!devices);
         let mut expected = after.clone();
         after["match_ip_sec"] = json!(false);
+        after["destination"]["_class"] = json!("DESTINATION_ANY");
         expected["source"].as_object_mut().unwrap().remove("_class");
         Mock::given(method("PUT"))
             .and(path(format!("{V2}/policy-object")))
@@ -583,11 +584,21 @@ async fn check_device_creation(encrypted_only: bool, echo_only: bool) {
 
 #[tokio::test]
 async fn cannot_clear_unverified_ipsec_restriction_alongside_rename() {
+    for native_only in [false, true] {
+        check_conflicting_ipsec_clear(native_only).await;
+    }
+}
+
+async fn check_conflicting_ipsec_clear(native_only: bool) {
     let server = MockServer::start().await;
     mount_site(&server).await;
     native_login(&server).await;
-    let (mut record, native) = selection_pair(true);
-    record["ipsecFilter"] = json!("MATCH_NOT_ENCRYPTED");
+    let (mut record, mut native) = selection_pair(true);
+    if native_only {
+        native["match_ip_sec"] = json!(true);
+    } else {
+        record["ipsecFilter"] = json!("MATCH_NOT_ENCRYPTED");
+    }
     official(&server, &record).await;
     native_rows(&server, &native, 1).await;
     let request = call(json!({"operation":"update","id":POLICY_ID,"confirm":true,
@@ -629,12 +640,18 @@ async fn membership_ops_are_symmetric_and_keep_existing_ports_and_simultaneous_e
 
 #[tokio::test]
 async fn raw_create_checks_native_mode_even_when_official_addresses_match() {
-    for (selected, extra_ports) in [(false, false), (true, false), (false, true)] {
+    for mismatch in ["none", "mode", "ports", "action", "enabled"] {
         let server = MockServer::start().await;
         mount_site(&server).await;
         native_login(&server).await;
-        let (mut record, mut stored) = selection_pair(selected);
-        if !extra_ports {
+        let (mut record, mut stored) = selection_pair(mismatch == "mode");
+        if mismatch == "action" {
+            stored["action"] = json!("BLOCK");
+        }
+        if mismatch == "enabled" {
+            stored["enabled"] = json!(false);
+        }
+        if mismatch != "ports" {
             let source = stored["source"].as_object_mut().unwrap();
             source.remove("port");
             source.remove("match_opposite_ports");
@@ -660,7 +677,7 @@ async fn raw_create_checks_native_mode_even_when_official_addresses_match() {
             json!({"operation":"create","confirm":true,"edit":edit}),
         )
         .await;
-        assert_eq!(result["verified"], !selected && !extra_ports);
+        assert_eq!(result["verified"], mismatch == "none", "{mismatch}");
     }
 }
 
