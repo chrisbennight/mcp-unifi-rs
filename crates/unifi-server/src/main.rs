@@ -81,13 +81,13 @@ async fn main() -> Result<()> {
             // Leave process signals to the OS in stdio mode. Tokio's blocking
             // stdin reader cannot be cancelled while waiting for another byte.
             // EOF is the cooperative shutdown path used by the parent client.
-            return serve_stdio(
+            return Box::pin(serve_stdio(
                 &settings,
                 handler,
                 tokio::io::stdin(),
                 tokio::io::stdout(),
                 cancellation,
-            )
+            ))
             .await;
         }
         let task = collector::start(collection, &runtime, &cancellation)?;
