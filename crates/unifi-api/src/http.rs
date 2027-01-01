@@ -65,12 +65,21 @@ pub(crate) fn transport_failure(error: reqwest::Error) -> ApiError {
     ApiError::Transport(BoundedMessage::new(&message))
 }
 
+/// The whole body. When a rejection's body breaks off, the error still carries
+/// the status the controller had already sent.
 pub(crate) async fn read_body(response: Response) -> Result<Vec<u8>, ApiError> {
-    response
-        .bytes()
-        .await
-        .map(Vec::from)
-        .map_err(transport_failure)
+    let status = response.status();
+    response.bytes().await.map(Vec::from).map_err(|error| {
+        let cause = transport_failure(error);
+        if status.is_success() {
+            cause
+        } else {
+            ApiError::Status {
+                status: status.as_u16(),
+                message: BoundedMessage::new(&format!("the error body could not be read: {cause}")),
+            }
+        }
+    })
 }
 
 /// Retain the body of a rate-limit response along with its retry timing.

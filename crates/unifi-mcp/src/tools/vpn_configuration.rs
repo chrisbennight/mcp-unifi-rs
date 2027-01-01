@@ -1240,6 +1240,7 @@ impl UnifiMcp {
                 }
                 // The generated key exists nowhere else, so it is returned
                 // even though the write failed.
+                tracing::warn!(tool = "vpn_configure", error = %error, "tool call failed");
                 output.write_error = Some(error.to_string());
                 output.write_outcome_unknown = Some(unknown);
                 if unknown {

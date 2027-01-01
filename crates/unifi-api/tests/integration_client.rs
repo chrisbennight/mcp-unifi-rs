@@ -3,6 +3,7 @@
 use std::time::Duration;
 
 use base64::{Engine as _, engine::general_purpose::STANDARD};
+use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use unifi_api::{
     ApiError, ControllerConfig, IntegrationClient, TlsMode,
     capability::{self, FirewallGeneration},
@@ -552,6 +553,37 @@ async fn rate_limited_reads_retry_once_after_the_named_delay() {
 
     let info = client_for(&server).info().await.expect("retried read");
     assert_eq!(info.application_version, "9.4.19");
+}
+
+#[tokio::test]
+async fn a_rejection_whose_body_breaks_off_keeps_its_status() {
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0")
+        .await
+        .expect("loopback listener");
+    let address = listener.local_addr().expect("address");
+    tokio::spawn(async move {
+        let (mut stream, _) = listener.accept().await.expect("client connection");
+        let mut request = [0_u8; 4096];
+        let _ = stream.read(&mut request).await.expect("request");
+        stream
+            .write_all(b"HTTP/1.1 503 Service Unavailable\r\ncontent-length: 100\r\n\r\nbusy")
+            .await
+            .expect("partial response");
+    });
+    let client = IntegrationClient::new(&ControllerConfig {
+        name: "test".to_owned(),
+        base_url: Url::parse(&format!("http://{address}")).expect("URL"),
+        api_key: Zeroizing::new(API_KEY.to_owned()),
+        tls: TlsMode::SystemRoots,
+        timeout: Duration::from_secs(5),
+    })
+    .expect("client");
+
+    let error = client.info().await.expect_err("rejected");
+    assert!(
+        matches!(error, ApiError::Status { status: 503, .. }),
+        "{error:?}"
+    );
 }
 
 #[tokio::test]

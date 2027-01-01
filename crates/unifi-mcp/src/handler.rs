@@ -350,7 +350,7 @@ impl ServerHandler for UnifiMcp {
         }
         let _permit = self.requests.try_acquire().map_err(|_| {
             McpError::internal_error("all UNIFI_MCP_MAX_CONCURRENT_REQUESTS request slots are in use; no tool action was started", None)
-        })?;
+        }).inspect_err(|error| tracing::warn!(tool = %request.name, error = %error.message, "tool call failed"))?;
         let deadline = tokio::time::Instant::now() + self.request_timeout;
         let call =
             unifi_api::with_deadline(deadline, Box::pin(self.call(&request, principal.as_ref())));

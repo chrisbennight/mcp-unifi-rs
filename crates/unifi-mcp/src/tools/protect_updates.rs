@@ -165,6 +165,9 @@ impl UnifiMcp {
                 output.error = Some(error.to_string());
             }
         }
+        if let Some(error) = &output.error {
+            tracing::warn!(tool = "protect_updates", error = %error, "tool call failed");
+        }
         subscription_result(output)
     }
 }

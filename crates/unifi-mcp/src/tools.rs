@@ -12907,6 +12907,9 @@ fn structured_stats(output: StatsQueryOutput) -> Result<CallToolResult, McpError
 
 fn traffic_read_result(mut output: TrafficReadOutput) -> Result<CallToolResult, McpError> {
     let failed = output.status == "failed";
+    if let Some(error) = &output.error {
+        tracing::warn!(tool = "traffic_read", error = %error, "tool call failed");
+    }
     let mut content = Vec::new();
     if structured(&output)?
         .structured_content
