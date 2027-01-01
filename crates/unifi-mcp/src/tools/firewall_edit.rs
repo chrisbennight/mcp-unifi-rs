@@ -290,12 +290,24 @@ impl Edit {
                 "creation requires name, action, enabled and both zone ids",
             ));
         }
+        let fields = encode(self)?;
         if self.name.as_ref().is_some_and(|n| n.trim().is_empty())
-            || encode(self)?.to_string().len() > MAXIMUM_POLICY_REQUEST_BYTES
+            || fields.to_string().len() > MAXIMUM_POLICY_REQUEST_BYTES
         {
             return Err(invalid(
                 "policy requires a nonempty name and a request within 1 MiB",
             ));
+        }
+        for field in &self.clear {
+            let key = encode(field)?;
+            let target = if matches!(field, Clear::ProtocolFilter) {
+                &fields["ipProtocolScope"]
+            } else {
+                &fields
+            };
+            if !target[key.as_str().expect("typed property")].is_null() {
+                return Err(invalid("a property cannot be set and cleared together"));
+            }
         }
         if let Some(source) = &self.source {
             source.validate(true)?;
@@ -334,11 +346,6 @@ impl Edit {
         }
         for field in &self.clear {
             if matches!(field, Clear::ProtocolFilter) {
-                if !fields["ipProtocolScope"]["protocolFilter"].is_null() {
-                    return Err(invalid(
-                        "a protocol filter cannot be set and cleared together",
-                    ));
-                }
                 if let Some(scope) = body
                     .get_mut("ipProtocolScope")
                     .and_then(Value::as_object_mut)
@@ -349,9 +356,6 @@ impl Edit {
             }
             let key = encode(field)?;
             let key = key.as_str().expect("typed property");
-            if !fields[key].is_null() {
-                return Err(invalid("a property cannot be set and cleared together"));
-            }
             body.remove(key);
         }
         if let Some(source) = &self.source {
@@ -548,7 +552,17 @@ impl UnifiMcp {
         public_view: &Value,
     ) -> Result<CallToolResult, McpError> {
         let wanted = output.requested.as_ref().expect("edit body");
-        output.consequence = if public_view["ipsecFilter"] == "MATCH_NOT_ENCRYPTED" {
+        output.consequence = if output.before.is_some()
+            && wanted["destination"]["matching_target"] == "ANY"
+            && public_view["destination"]["trafficFilter"]["type"]
+                .as_str()
+                .is_some_and(|kind| !matches!(kind, "PORT" | "ANY"))
+        {
+            if confirm {
+                return Err(invalid("destination selectors disagree across APIs"));
+            }
+            "destination selectors disagree across APIs, confirmation is blocked"
+        } else if public_view["ipsecFilter"] == "MATCH_NOT_ENCRYPTED" {
             "update this policy in place and retain the unencrypted-only IPsec restriction shown by Integration"
         } else if output.before.is_some() {
             "replace this policy in place, including the explicit selection changes shown in requested"
@@ -558,17 +572,13 @@ impl UnifiMcp {
         if !confirm || output.before.as_ref() == Some(wanted) {
             return network_policy_write_result(output);
         }
-        let current_id = match output.operation {
-            Operation::Update => Some(
-                output
-                    .before
-                    .as_ref()
-                    .and_then(|p| p["_id"].as_str())
-                    .ok_or_else(|| invalid("no native id for update"))?,
-            ),
-            Operation::Create => None,
-            Operation::Delete => return Err(invalid("edit cannot delete a policy")),
-        };
+        let current_id = output.before.as_ref().and_then(|p| p["_id"].as_str());
+        if !matches!(
+            (output.operation, current_id),
+            (Operation::Update, Some(_)) | (Operation::Create, None)
+        ) {
+            return Err(invalid("native id does not match the operation"));
+        }
         let (status, bytes) = if let Some(id) = current_id {
             self.legacy()
                 .replace_firewall_policy(self.legacy_site(), id, wanted)
@@ -639,6 +649,25 @@ impl UnifiMcp {
             output.readback_error = Some("no native id returned for created policy".into());
         }
         network_policy_write_result(output)
+    }
+}
+
+pub(super) fn binding_matches(filter: &Value, native: &Value) -> bool {
+    if !matches!(
+        filter["type"].as_str(),
+        Some("IP_ADDRESS" | "NETWORK" | "IPV6_IID")
+    ) {
+        return true;
+    }
+    let binding = filter["macAddressFilter"].as_str();
+    match native["match_mac"].as_bool() {
+        None => true,
+        Some(false) => binding.is_none(),
+        Some(true) => binding
+            .zip(native["mac"].as_str())
+            .is_some_and(|(expected, actual)| {
+                super::normalize_mac(expected) == super::normalize_mac(actual)
+            }),
     }
 }
 

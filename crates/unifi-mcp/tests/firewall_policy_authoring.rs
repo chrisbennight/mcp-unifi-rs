@@ -395,6 +395,9 @@ async fn unknown_fields_and_missing_required_nested_inputs_fail_before_upstream_
     unknown["source"]["arbitraryPath"] = json!("/unsupported");
     let mut incomplete = policy();
     incomplete["action"] = json!({"type":"ALLOW"});
+    let conflict = call(json!({"operation":"update","id":POLICY_ID,
+        "edit":{"description":"new","clear":["description"]}}));
+    assert!(handler.call(&conflict, None).await.is_err());
     for requested in [unknown, incomplete] {
         assert!(
             handler
@@ -530,16 +533,29 @@ async fn mode_switch_retains_offline_members_ports_and_unrelated_properties_in_b
             .and(path(format!("{V2}/policy-object")))
             .and(body_json(expected.clone()))
             .respond_with(ResponseTemplate::new(200).set_body_json(after.clone()))
-            .expect(1)
+            .expect(u64::from(mismatch != "destination"))
             .mount(&server)
             .await;
-        native_rows(&server, &after, 1).await;
+        if mismatch != "destination" {
+            native_rows(&server, &after, 1).await;
+        }
         let mode = if devices { "macs" } else { "devices" };
         let handler = handler_for(&server);
         let mut request =
             json!({"operation":"update","id":POLICY_ID,"edit":{"source":{"mode":mode}}});
         let preview = configure(&handler, request.clone()).await;
         assert_eq!(preview["before"], before);
+        if mismatch == "destination" {
+            assert!(
+                preview["consequence"]
+                    .as_str()
+                    .unwrap()
+                    .contains("destination selectors disagree")
+            );
+            request["confirm"] = json!(true);
+            assert!(handler.call(&call(request), None).await.is_err());
+            continue;
+        }
         assert!(
             preview["consequence"]
                 .as_str()
@@ -939,7 +955,7 @@ async fn network_edit_keeps_single_mac_binding_until_explicitly_cleared() {
 
 #[tokio::test]
 async fn leaving_devices_verifies_that_the_native_selection_was_removed() {
-    for retained in [true, false] {
+    for mismatch in ["retained", "none", "binding", "disabled"] {
         let server = MockServer::start().await;
         mount_site(&server).await;
         native_login(&server).await;
@@ -955,6 +971,13 @@ async fn leaving_devices_verifies_that_the_native_selection_was_removed() {
         let source = &mut record["source"]["trafficFilter"];
         source["type"] = json!("PORT");
         source.as_object_mut().unwrap().remove("macAddressFilter");
+        let mut edit = json!({"mode":"any"});
+        if matches!(mismatch, "binding" | "disabled") {
+            source["type"] = json!("NETWORK");
+            source["networkFilter"] = json!({"networkIds":["network"],"matchOpposite":false});
+            source["macAddressFilter"] = json!("02:00:00:00:00:01");
+            edit = json!({"trafficFilter":source});
+        }
         official(&server, &record).await;
         Mock::given(method("PUT"))
             .and(path(&route))
@@ -962,7 +985,7 @@ async fn leaving_devices_verifies_that_the_native_selection_was_removed() {
             .expect(1)
             .mount(&server)
             .await;
-        if !retained {
+        if mismatch != "retained" {
             native["source"]["matching_target"] = json!("ANY");
             native["source"]["matching_target_type"] = json!("ANY");
             native["source"]
@@ -970,9 +993,20 @@ async fn leaving_devices_verifies_that_the_native_selection_was_removed() {
                 .unwrap()
                 .remove("client_macs");
         }
+        if matches!(mismatch, "binding" | "disabled") {
+            native["source"]["matching_target"] = json!("NETWORK");
+            native["source"]["matching_target_type"] = json!("SPECIFIC");
+            native["source"]["network_ids"] = json!(["native-network"]);
+            native["source"]["match_mac"] = json!(mismatch == "binding");
+            native["source"]["mac"] = json!("02:00:00:00:00:02");
+        }
         native_rows(&server, &native, 1).await;
-        let result = configure(&handler_for(&server), json!({"operation":"update","id":POLICY_ID,"confirm":true,"edit":{"source":{"mode":"any"}}})).await;
-        assert_eq!(result["verified"], !retained);
+        let result = configure(
+            &handler_for(&server),
+            json!({"operation":"update","id":POLICY_ID,"confirm":true,"edit":{"source":edit}}),
+        )
+        .await;
+        assert_eq!(result["verified"], mismatch == "none");
     }
 }
 

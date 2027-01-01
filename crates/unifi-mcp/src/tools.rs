@@ -8749,8 +8749,14 @@ impl UnifiMcp {
                                     };
                                     match tokio::time::timeout(remaining, read).await {
                                         Ok(Ok(policy)) => {
+                                            let source = &requested["source"]["trafficFilter"];
+                                            let binding_matches = firewall_edit::binding_matches(
+                                                source,
+                                                &policy["source"],
+                                            );
                                             output.verified = Some(
                                                 prior_id.is_none_or(|id| policy["_id"] == *id)
+                                                    && binding_matches
                                                     && (!raw
                                                         || policy["source"]["matching_target"]
                                                             == "MAC")
