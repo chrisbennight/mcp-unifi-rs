@@ -524,6 +524,15 @@ fn the_heading_says_what_is_done_and_to_what() {
             "action kind relayActivate, action output id 2, device id relay-1",
         ),
         (
+            "port_forwards_configure",
+            json!({
+                "configuration": {"dst_port": "443", "fwd": "192.0.2.10"},
+                "operation": "create",
+            }),
+            "Create port forward",
+            "configuration dst port 443, configuration fwd 192.0.2.10",
+        ),
+        (
             "port_forwards_update",
             json!({"changes": {"enabled": false, "name": "Web"}, "portForward": "65ab"}),
             "Change port forward",

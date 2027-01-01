@@ -1000,7 +1000,10 @@ fn has_unpublished_list(value: &Value, schemas: &[&Value], root: &Value) -> bool
 /// Fields that say what a call acts on when they are not text at the top level.
 const TARGET_FIELDS: &[&str] = &[
     "domain",
+    "dst_port",
     "externalId",
+    "fwd",
+    "fwd_port",
     "kind",
     "mac",
     "name",
