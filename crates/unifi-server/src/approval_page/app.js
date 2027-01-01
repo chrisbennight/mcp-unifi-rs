@@ -73,14 +73,20 @@ function render(request) {
   }
   return card;
 }
-async function load() {
+// Redrawing can move another request under the pointer just before a click.
+function inUse() {
+  return busy || ['INPUT', 'SELECT'].includes(document.activeElement?.tagName) || requests.querySelector('.actions:hover, .approval-controls:hover');
+}
+async function load(automatic = false) {
   const response = await fetch('/approval/api', { credentials: 'same-origin', cache: 'no-store' });
   if (!response.ok) throw new Error('Approval context unavailable');
-  context = await response.json();
+  const latest = await response.json();
+  if (automatic && inUse()) return;
+  context = latest;
   document.querySelector('#identity').textContent = `Signed in as ${context.approver}`;
   requests.replaceChildren(...(context.requests.length ? context.requests.map(render) : [node('p', 'No requests.', 'muted')]));
 }
-function refresh() { return load().catch(() => message('Unable to load approvals. Check your sign-in and refresh.', true)); }
-document.querySelector('#refresh').addEventListener('click', refresh);
+function refresh(automatic = false) { return load(automatic).catch(() => message('Unable to load approvals. Check your sign-in and refresh.', true)); }
+document.querySelector('#refresh').addEventListener('click', () => refresh());
 refresh();
-setInterval(() => { if (!busy && !['INPUT', 'SELECT'].includes(document.activeElement?.tagName)) refresh(); }, 10000);
+setInterval(() => { if (!inUse()) refresh(true); }, 10000);
