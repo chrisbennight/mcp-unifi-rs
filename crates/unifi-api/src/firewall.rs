@@ -84,7 +84,7 @@ const DESTINATION_TARGETS: &[(&str, &str)] = &[
     ("APPLICATION_CATEGORY", "APP_CATEGORY"),
 ];
 
-fn destination_matches(filter: &Value, actual: &Value) -> bool {
+fn selector_matches(filter: &Value, actual: &Value) -> bool {
     if matches!(
         filter["type"].as_str(),
         Some("SITE_TO_SITE_VPN_TUNNEL" | "VPN_SERVER")
@@ -152,17 +152,13 @@ pub fn controls_match(requested: &Value, native: &Value) -> bool {
     {
         return false;
     }
-    if !destination_matches(
-        &requested["destination"]["trafficFilter"],
-        &native["destination"],
-    ) {
-        return false;
-    }
     ["source", "destination"].into_iter().all(|side| {
-        let filter = &requested[side]["trafficFilter"]["portFilter"];
+        let selector = &requested[side]["trafficFilter"];
+        let filter = &selector["portFilter"];
         let mut expected = json!({});
         let actual = &native[side];
-        ports(&mut expected, filter).is_ok()
+        (selector["type"] == "MAC_ADDRESS" || selector_matches(selector, actual))
+            && ports(&mut expected, filter).is_ok()
             && actual["port_matching_type"].as_str().unwrap_or("ANY")
                 == expected["port_matching_type"]
             && port_values(actual) == port_values(&expected)

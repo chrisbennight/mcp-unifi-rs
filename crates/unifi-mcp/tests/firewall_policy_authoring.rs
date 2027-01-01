@@ -658,6 +658,10 @@ async fn check_device_creation(encrypted_only: bool, echo_only: bool) {
     expected["_id"] = json!("new");
     expected["index"] = json!(10001);
     expected["match_ip_sec"] = json!(encrypted_only);
+    expected["destination"]
+        .as_object_mut()
+        .unwrap()
+        .remove("matching_target_type");
     if echo_only {
         expected["icmp_typename"] = json!("ECHO_REQUEST");
     }
@@ -930,6 +934,45 @@ async fn network_edit_keeps_single_mac_binding_until_explicitly_cleared() {
         let filter = &result["requested"]["source"]["trafficFilter"];
         assert_eq!(filter["networkFilter"]["networkIds"], json!(["new"]));
         assert_eq!(filter["macAddressFilter"], json!((!clear).then_some(mac)));
+    }
+}
+
+#[tokio::test]
+async fn leaving_devices_verifies_that_the_native_selection_was_removed() {
+    for retained in [true, false] {
+        let server = MockServer::start().await;
+        mount_site(&server).await;
+        native_login(&server).await;
+        let (mut record, mut native) = selection_pair(true);
+        let route = format!("{PREFIX}/sites/{SITE_ID}/firewall/policies/{POLICY_ID}");
+        Mock::given(method("GET"))
+            .and(path(&route))
+            .respond_with(ResponseTemplate::new(200).set_body_json(&record))
+            .up_to_n_times(1)
+            .mount(&server)
+            .await;
+        native_rows(&server, &native, 1).await;
+        let source = &mut record["source"]["trafficFilter"];
+        source["type"] = json!("PORT");
+        source.as_object_mut().unwrap().remove("macAddressFilter");
+        official(&server, &record).await;
+        Mock::given(method("PUT"))
+            .and(path(&route))
+            .respond_with(ResponseTemplate::new(200).set_body_json(&record))
+            .expect(1)
+            .mount(&server)
+            .await;
+        if !retained {
+            native["source"]["matching_target"] = json!("ANY");
+            native["source"]["matching_target_type"] = json!("ANY");
+            native["source"]
+                .as_object_mut()
+                .unwrap()
+                .remove("client_macs");
+        }
+        native_rows(&server, &native, 1).await;
+        let result = configure(&handler_for(&server), json!({"operation":"update","id":POLICY_ID,"confirm":true,"edit":{"source":{"mode":"any"}}})).await;
+        assert_eq!(result["verified"], !retained);
     }
 }
 

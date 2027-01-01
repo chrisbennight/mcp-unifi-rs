@@ -8727,23 +8727,33 @@ impl UnifiMcp {
                                             requested_json_matches(requested, &after)
                                         },
                                 );
+                                let raw =
+                                    requested["source"]["trafficFilter"]["type"] == "MAC_ADDRESS";
+                                let prior_id = output
+                                    .before
+                                    .as_ref()
+                                    .and_then(|p| p.pointer("/sourceSelection/nativeId"));
                                 if matches!(output.kind, NetworkPolicyKind::FirewallPolicies)
-                                    && requested["source"]["trafficFilter"]["type"] == "MAC_ADDRESS"
+                                    && (raw || prior_id.is_some())
                                     && output.verified == Some(true)
                                 {
                                     let remaining =
                                         budget.saturating_sub(readback_started.elapsed());
-                                    match tokio::time::timeout(
-                                        remaining,
-                                        self.native_policy(
-                                            after.as_object().expect("identified policy"),
-                                        ),
-                                    )
-                                    .await
-                                    {
+                                    let record = after.as_object().expect("identified policy");
+                                    let read = async {
+                                        if raw {
+                                            self.native_policy(record).await
+                                        } else {
+                                            self.match_native_policy(record).await
+                                        }
+                                    };
+                                    match tokio::time::timeout(remaining, read).await {
                                         Ok(Ok(policy)) => {
                                             output.verified = Some(
-                                                policy["source"]["matching_target"] == "MAC"
+                                                prior_id.is_none_or(|id| policy["_id"] == *id)
+                                                    && (!raw
+                                                        || policy["source"]["matching_target"]
+                                                            == "MAC")
                                                     && firewall_edit::enforcement_matches(
                                                         requested, &policy,
                                                     )

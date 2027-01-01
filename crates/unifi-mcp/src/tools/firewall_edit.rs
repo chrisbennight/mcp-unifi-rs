@@ -447,7 +447,8 @@ impl UnifiMcp {
                     "policy controls disagree across APIs, refresh before editing",
                 ));
             }
-            before["sourceSelection"] = json!({"mode":if selected {"devices"} else {"macs"}});
+            before["sourceSelection"] =
+                json!({"mode":if selected {"devices"} else {"macs"}, "nativeId":stored["_id"]});
             (Some(before), wanted)
         } else {
             (current, wanted)
@@ -664,6 +665,13 @@ fn native_matches(wanted: &Value, after: &Value, update: bool) -> bool {
     let mut actual = after.clone();
     // The controller derives the class from matching_target on mode changes.
     for side in ["source", "destination"] {
+        if wanted[side]["matching_target"] == "ANY"
+            && actual[side]["matching_target"] == "ANY"
+            && wanted[side]["matching_target_type"] == "ANY"
+            && actual[side].get("matching_target_type").is_none()
+        {
+            actual[side]["matching_target_type"] = json!("ANY");
+        }
         if wanted[side]["port"].is_string()
             && actual[side]["port"].is_string()
             && firewall::port_values(&wanted[side]) == firewall::port_values(&actual[side])
