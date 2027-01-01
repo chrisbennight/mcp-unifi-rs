@@ -20,8 +20,9 @@ window yet. Fixes identify the affected behavior and source revision.
 
 ## Boundary summary
 
-- Gateway mode requires a rotating gateway bearer and a verified identity JWT,
-  or, when configured, a verified Authentik access token instead.
+- Gateway mode requires a rotating gateway bearer or, when configured, a
+  verified Authentik access token. An identity JWT sent with the bearer must
+  be valid.
   Its policy controls caller access. Direct HTTP requires its own rotating
   bearer; remote deployments require HTTPS at a reverse proxy. Stdio trusts
   the process owner. See [transport access](docs/transports.md#access-and-limits).

@@ -60,6 +60,7 @@ fn principal(groups: &[&str]) -> IdentityPrincipal {
         issuer: "https://gateway.test".to_owned(),
         subject: "user:test".to_owned(),
         groups: groups.iter().map(|group| (*group).to_owned()).collect(),
+        program: None,
     }
 }
 

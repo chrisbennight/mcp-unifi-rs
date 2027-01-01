@@ -134,19 +134,31 @@ Add an entry there when overriding another setting from the tables above.
 ## Gateway ingress
 
 These settings apply only to `--transport gateway`, which remains the default.
-Every gateway `/mcp` request requires both the rotating bearer and a verified
-identity JWT, or, when [Authentik tokens](#authentik-tokens-optional) are
-enabled, a verified Authentik access token in place of both. Network
-membership alone grants no access.
+Every `/mcp` request in gateway mode requires either the gateway's shared
+key (the rotating bearer) or, when [Authentik tokens](#authentik-tokens-optional)
+are enabled, a verified Authentik access token. Network membership alone does
+not grant access.
 
 | Variable | Requirement | Meaning |
 | --- | --- | --- |
 | `UNIFI_MCP_GATEWAY_BEARER_CURRENT` | Required | Gateway service bearer, at least 32 bytes and no whitespace |
 | `UNIFI_MCP_GATEWAY_BEARER_PREVIOUS` | Optional | Distinct previous bearer during rotation |
-| `UNIFI_MCP_IDENTITY_JWKS_URL` | Required | Signing-key endpoint; HTTPS or permitted local/private HTTP |
-| `UNIFI_MCP_IDENTITY_ISSUER` | Required | Exact trusted issuer |
-| `UNIFI_MCP_IDENTITY_ACTOR` | Required | Exact expected actor; whitespace is significant |
+| `UNIFI_MCP_IDENTITY_JWKS_URL` | Optional | Signing-key endpoint; HTTPS or permitted local/private HTTP |
+| `UNIFI_MCP_IDENTITY_ISSUER` | Optional | Exact trusted issuer |
+| `UNIFI_MCP_IDENTITY_ACTOR` | Optional | Exact expected actor; whitespace is significant |
 | `UNIFI_MCP_IDENTITY_AUDIENCE` | Optional | Exact expected JWT audience; absent or empty means the surface name; whitespace is significant |
+
+The `UNIFI_MCP_IDENTITY_*` settings let a gateway identify the user in a signed
+`X-MCP-Identity` token sent alongside the shared key. Set the URL, issuer, and
+actor, or none of them; setting only some stops startup. Requests that include
+the shared key without an `X-MCP-Identity` header are accepted and counted as a
+single caller named `shared-key`, including for human approval. Any invalid
+`X-MCP-Identity` token is rejected, as is any `X-MCP-Identity` token when these
+settings are absent.
+
+Each accepted request logs one `gateway login accepted` event at the `info`
+level. The event includes `user` (the verified `sub`, or `shared-key`) and, for
+an Authentik token that has one, `program` (the token's `act.act.sub`).
 
 The selected surface determines the default JWT audience: `unifi` or
 `unifi-protect`. The gateway sets the audience to the name of the server entry
@@ -162,8 +174,8 @@ empty by default in both HTTP modes.
 
 A gateway such as Tyk can exchange the caller's token at Authentik and send the
 resulting access token as the bearer, with no `X-MCP-Identity` header. Set all
-four variables to accept such tokens, or none of them to keep only the gateway
-bearer and identity JWT path. A partial set, a value with surrounding
+four variables to accept such tokens, or none of them to keep only the shared
+key path. A partial set, a value with surrounding
 whitespace, or an unreadable value stops the server at startup. The
 same variables apply to both surfaces; each deployment sets its own values.
 

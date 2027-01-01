@@ -10,7 +10,7 @@ mode applies the gateway's caller policy. See
 flowchart LR
     Local[Local MCP client] -->|stdio| Server[mcp-unifi-rs]
     Remote[HTTP MCP client] -->|dedicated bearer| Server
-    Gateway[Optional MCP gateway] -->|bearer and identity JWT| Server
+    Gateway[Optional MCP gateway] -->|bearer or signed token| Server
     Server -->|application key| Integration[Selected application Integration API]
     Server -->|local session| Application[Selected application local API]
 ```

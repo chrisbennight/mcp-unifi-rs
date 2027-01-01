@@ -137,14 +137,14 @@ fn settings(jwks: &MockServer) -> Settings {
         max_concurrent_requests: 4,
         max_body_bytes: 64 * 1024,
         bearers: Arc::new(GatewayBearers::new(BEARER.into(), None).expect("bearer")),
-        identity: IdentityVerifierSettings {
+        identity: Some(IdentityVerifierSettings {
             jwks_url: Url::parse(&format!("{}/jwks", jwks.uri())).expect("JWKS URL"),
             issuer: "https://gateway.test".into(),
             actor: ACTOR.into(),
             audience: "unifi".into(),
             request_timeout: Duration::from_secs(2),
             cache_ttl: Duration::from_mins(1),
-        },
+        }),
         authentik: None,
         approval: None,
         runtime: RuntimeSettings::Network(ControllerSettings {
@@ -182,22 +182,17 @@ fn tools_list_body() -> &'static str {
 }
 
 #[tokio::test]
-async fn each_missing_credential_fails_closed_with_401() {
+async fn requests_without_the_shared_key_fail_closed_with_401() {
     let signing = signing_key();
     let jwks = jwks_server(&signing).await;
     let cancellation = CancellationToken::new();
     let router = build_router(&settings(&jwks), handler(), &cancellation).expect("router");
 
-    let bearer = (header::AUTHORIZATION, format!("Bearer {BEARER}"));
     let identity = (
         header::HeaderName::from_static("x-mcp-identity"),
         identity_token(&signing),
     );
-    let attempts: [&[(header::HeaderName, String)]; 3] = [
-        &[],
-        std::slice::from_ref(&bearer),
-        std::slice::from_ref(&identity),
-    ];
+    let attempts: [&[(header::HeaderName, String)]; 2] = [&[], std::slice::from_ref(&identity)];
     for credentials in attempts {
         let response = router
             .clone()
@@ -330,7 +325,10 @@ async fn middleware_attaches_the_verified_principal_to_the_request() {
     let signing = signing_key();
     let jwks = jwks_server(&signing).await;
     let configuration = settings(&jwks);
-    let verifier = IdentityVerifier::new(configuration.identity.clone()).expect("verifier");
+    let verifier = configuration
+        .identity
+        .clone()
+        .map(|identity| IdentityVerifier::new(identity).expect("verifier"));
     let auth = IngressAuth::new(
         Arc::clone(&configuration.bearers),
         verifier,
