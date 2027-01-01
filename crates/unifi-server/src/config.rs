@@ -23,6 +23,7 @@ pub struct Settings {
     pub max_body_bytes: usize,
     /// Newest system-log rows read by one event search.
     pub event_scan_rows: usize,
+    pub max_response_bytes: usize,
     pub bearers: Arc<GatewayBearers>,
     /// Optional acceptance of Authentik tokens exchanged by Tyk; `None` keeps
     /// only the static bearer path.
@@ -207,6 +208,12 @@ impl Settings {
                 environment,
                 "UNIFI_MCP_EVENT_SCAN_ROWS",
                 unifi_mcp::DEFAULT_EVENT_SCAN_ROWS,
+                1,
+            )?,
+            max_response_bytes: parse_number(
+                environment,
+                "UNIFI_MCP_MAX_RESPONSE_BYTES",
+                unifi_api::DEFAULT_MAX_RESPONSE_BYTES,
                 1,
             )?,
             approval: approval_settings(environment)?,
@@ -809,6 +816,7 @@ pub(crate) mod test_support {
             max_concurrent_requests: 4,
             max_body_bytes: 16 * 1024,
             event_scan_rows: 1000,
+            max_response_bytes: unifi_api::DEFAULT_MAX_RESPONSE_BYTES,
             bearers: Arc::new(
                 GatewayBearers::new("0123456789abcdef0123456789abcdef".into(), None)
                     .expect("bearer"),

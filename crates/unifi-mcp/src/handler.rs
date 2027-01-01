@@ -257,6 +257,9 @@ impl UnifiMcp {
                 let configured = sites
                     .iter()
                     .find(|site| site.internal_reference.as_deref() == Some(legacy_site.as_ref()));
+                if let (Some(_), Some(error)) = (configured, &error) {
+                    tracing::warn!(error = %error.message, "the site list ended early after the configured site was found");
+                }
                 match (configured, error, sites.as_slice()) {
                     (Some(site), ..) | (None, None, [site]) => Ok(site.id.clone()),
                     (None, Some(error), _) => Err(error),
@@ -346,6 +349,12 @@ impl ServerHandler for UnifiMcp {
             .await.unwrap_or_else(|_| Err(McpError::internal_error("request exceeded UNIFI_MCP_REQUEST_TIMEOUT_SECONDS; a confirmed mutation may have taken effect; inspect controller state before another action", None)))
             .inspect_err(|error| tracing::warn!(tool = %request.name, error = %error.message, "tool call failed"))
             .inspect(|result| {
+                // A readback error too large for the structured result is text.
+                for text in result.content.iter().filter_map(|block| block.as_text()) {
+                    if let Some(error) = text.text.strip_prefix("readbackError: ") {
+                        tracing::warn!(tool = %request.name, error, "part of the tool call failed");
+                    }
+                }
                 let Some(output) = &result.structured_content else { return };
                 for field in ["readbackError", "readbackErrors", "readbackStopReason", "readError", "readErrors"] {
                     if let Some(error) = output.get(field) {

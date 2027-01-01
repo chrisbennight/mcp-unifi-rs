@@ -3,7 +3,10 @@
 
 use std::{
     future::Future,
-    sync::Arc,
+    sync::{
+        Arc,
+        atomic::{AtomicUsize, Ordering},
+    },
     time::{Duration, SystemTime},
 };
 
@@ -12,6 +15,17 @@ use tokio::time::Instant;
 use url::Url;
 
 use crate::{ApiError, BoundedMessage};
+
+/// The default for the largest controller answer held in memory.
+pub const DEFAULT_MAX_RESPONSE_BYTES: usize = 8 * 1024 * 1024;
+
+static MAX_RESPONSE_BYTES: AtomicUsize = AtomicUsize::new(DEFAULT_MAX_RESPONSE_BYTES);
+
+/// Set the largest controller answer every client of this process holds in
+/// memory.
+pub fn set_max_response_bytes(bytes: usize) {
+    MAX_RESPONSE_BYTES.store(bytes, Ordering::Relaxed);
+}
 
 /// Says whether a changing request may still be sent.
 pub type SubmissionGuard = Arc<dyn Fn() -> bool + Send + Sync>;
@@ -77,8 +91,7 @@ pub(crate) fn transport_failure(error: &reqwest::Error) -> ApiError {
 /// the status the controller had already sent.
 pub(crate) async fn read_body(response: Response) -> Result<Vec<u8>, ApiError> {
     let status = response.status();
-    let body = response.bytes().await.map(Vec::from).map_err(|error| {
-        let cause = transport_failure(&error);
+    let body = collect_body(response).await.map_err(|cause| {
         if status.is_success() {
             cause
         } else {
@@ -94,6 +107,27 @@ pub(crate) async fn read_body(response: Response) -> Result<Vec<u8>, ApiError> {
             body = %String::from_utf8_lossy(&body),
             "controller rejected a request"
         );
+    }
+    Ok(body)
+}
+
+async fn collect_body(mut response: Response) -> Result<Vec<u8>, ApiError> {
+    let limit = MAX_RESPONSE_BYTES.load(Ordering::Relaxed);
+    let mut body = Vec::new();
+    while let Some(chunk) = response
+        .chunk()
+        .await
+        .map_err(|error| transport_failure(&error))?
+    {
+        body.extend_from_slice(&chunk);
+        if body.len() > limit {
+            let message = format!(
+                "the answer from {} is larger than the {limit} bytes UNIFI_MCP_MAX_RESPONSE_BYTES allows, so it was not read to its end; ask for fewer rows or raise the setting",
+                response.url()
+            );
+            tracing::warn!(error = %message, "controller answer not read to its end");
+            return Err(ApiError::Transport(message.into()));
+        }
     }
     Ok(body)
 }

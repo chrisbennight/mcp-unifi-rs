@@ -131,6 +131,7 @@ pub fn build_router(
             },
         ))
     });
+    unifi_api::set_max_response_bytes(settings.max_response_bytes);
     let handler = handler
         .with_request_limits(settings.max_concurrent_requests, settings.request_timeout)
         .with_event_scan_rows(settings.event_scan_rows)

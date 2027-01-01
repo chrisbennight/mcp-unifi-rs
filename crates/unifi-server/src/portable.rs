@@ -38,6 +38,7 @@ pub struct PortableSettings {
     pub max_concurrent_requests: usize,
     pub request_timeout: Duration,
     pub event_scan_rows: usize,
+    pub max_response_bytes: usize,
     pub log_level: String,
 }
 
@@ -58,12 +59,17 @@ impl PortableSettings {
                 "UNIFI_MCP_EVENT_SCAN_ROWS",
                 unifi_mcp::DEFAULT_EVENT_SCAN_ROWS,
             )?,
+            max_response_bytes: number(
+                "UNIFI_MCP_MAX_RESPONSE_BYTES",
+                unifi_api::DEFAULT_MAX_RESPONSE_BYTES,
+            )?,
             log_level: value("UNIFI_MCP_LOG_LEVEL", "info")?,
         })
     }
 
     #[must_use]
     pub fn apply(&self, handler: UnifiMcp) -> UnifiMcp {
+        unifi_api::set_max_response_bytes(self.max_response_bytes);
         handler
             .with_local_transport()
             .with_request_limits(self.max_concurrent_requests, self.request_timeout)

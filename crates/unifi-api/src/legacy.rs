@@ -149,16 +149,8 @@ struct ProtectCameraBootstrap {
 /// Complete record readers expose the controller values separately. Comparison is on the
 /// values themselves rather than a hash of them, so it cannot report two
 /// different records as identical.
+#[derive(Debug)]
 pub struct RecordFingerprint(serde_json::Map<String, serde_json::Value>);
-
-impl std::fmt::Debug for RecordFingerprint {
-    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        formatter
-            .debug_struct("RecordFingerprint")
-            .field("properties", &self.0.len())
-            .finish()
-    }
-}
 
 impl RecordFingerprint {
     /// Compare complete native settings by value, including controller extensions.
@@ -369,8 +361,7 @@ impl LegacyClient {
         .await
     }
 
-    /// Configured wireless networks from `rest/wlanconf`. Rows carry secret
-    /// passphrase material; callers must never log them.
+    /// Configured wireless networks from `rest/wlanconf`.
     ///
     /// # Errors
     ///

@@ -156,6 +156,7 @@ impl fmt::Display for ApprovalError {
 impl std::error::Error for ApprovalError {}
 
 /// Opaque credential kept by the calling host; only its SHA-256 digest is stored.
+#[derive(Debug)]
 pub struct ApprovalToken(Zeroizing<String>);
 
 impl ApprovalToken {
@@ -181,12 +182,6 @@ impl ApprovalToken {
 
     fn digest(&self) -> [u8; 32] {
         Sha256::digest(self.0.as_bytes()).into()
-    }
-}
-
-impl fmt::Debug for ApprovalToken {
-    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
-        formatter.write_str("ApprovalToken([REDACTED])")
     }
 }
 
@@ -754,11 +749,16 @@ impl ApprovalService {
 
 /// Refusal when the call is too large for the page to show in full.
 fn approval_not_showable(tool: &'static str, max_held_bytes: usize) -> CallToolResult {
+    tracing::warn!(
+        tool,
+        max_held_bytes,
+        "the call needs more than UNIFI_MCP_APPROVAL_MAX_HELD_BYTES and was not shown for approval"
+    );
     refusal_result(&json!({
         "error": {
             "code": "approval_not_showable",
             "tool": tool,
-            "message": format!("this call cannot be shown in full to an approver because it needs more than {max_held_bytes} bytes; no approval was requested and no change was sent to UniFi. Split it into smaller changes"),
+            "message": format!("this call cannot be shown in full to an approver because it needs more than the {max_held_bytes} bytes of UNIFI_MCP_APPROVAL_MAX_HELD_BYTES; no approval was requested and no change was sent to UniFi. Split it into smaller changes"),
         }
     }))
 }

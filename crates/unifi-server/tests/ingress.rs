@@ -51,6 +51,7 @@ fn handler() -> UnifiMcp {
 fn settings() -> Settings {
     Settings {
         event_scan_rows: 1000,
+        max_response_bytes: unifi_api::DEFAULT_MAX_RESPONSE_BYTES,
         host: "127.0.0.1".into(),
         port: 8000,
         log_level: "info".into(),

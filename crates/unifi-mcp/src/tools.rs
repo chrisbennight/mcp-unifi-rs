@@ -11695,6 +11695,19 @@ where
             Ok(page) => page,
             Err(error) => return (items, Some(api_error(error))),
         };
+        // Rows of another page would count toward the total while the
+        // requested rows stay missing.
+        if page.offset != items.len() as u64 {
+            let error = McpError::internal_error(
+                format!(
+                    "the controller returned the page at offset {} instead of {}",
+                    page.offset,
+                    items.len()
+                ),
+                None,
+            );
+            return (items, Some(error));
+        }
         let fetched = page.data.len();
         items.extend(page.data);
         if items.len() as u64 >= page.total_count {

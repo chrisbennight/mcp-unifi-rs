@@ -162,6 +162,7 @@ async fn stdio_exits_on_sigint_with_stdin_still_open() {
 fn settings() -> PortableSettings {
     PortableSettings {
         event_scan_rows: 1000,
+        max_response_bytes: unifi_api::DEFAULT_MAX_RESPONSE_BYTES,
         max_body_bytes: 65536,
         max_concurrent_requests: 4,
         request_timeout: Duration::from_secs(5),

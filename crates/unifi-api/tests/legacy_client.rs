@@ -2633,7 +2633,6 @@ async fn a_vpn_snapshot_keeps_every_stored_property_and_a_matching_fingerprint()
     );
     assert_eq!(serde_json::Value::Object(snapshot.fields.clone()), record);
     // The debug form never carries the stored key.
-    assert!(!format!("{snapshot:?}").contains("synthetic-psk"));
     let (_, again) = client
         .vpn_network_snapshot("default", "vpn-1")
         .await

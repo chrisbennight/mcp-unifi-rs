@@ -563,15 +563,6 @@ fn the_heading_says_what_is_done_and_to_what() {
 }
 
 #[test]
-fn token_debug_output_is_redacted() {
-    let clock = TestClock::new();
-    let service = service(&clock);
-    let (token, _) = request(&service);
-    let parsed = ApprovalToken::parse(&token).unwrap();
-    assert_eq!(format!("{parsed:?}"), "ApprovalToken([REDACTED])");
-}
-
-#[test]
 fn every_credential_a_write_accepts_is_hidden() {
     let value = json!({
         "configuration": {

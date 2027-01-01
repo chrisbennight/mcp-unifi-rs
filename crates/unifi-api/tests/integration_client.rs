@@ -1003,3 +1003,24 @@ async fn firewall_policy_delete_uses_the_typed_id_route_once() {
     assert_eq!(status, 200);
     assert_eq!(body, b"controller deletion accepted");
 }
+
+#[tokio::test]
+async fn an_answer_over_the_memory_setting_is_refused_and_names_the_setting() {
+    let server = MockServer::start().await;
+    Mock::given(method("GET"))
+        .and(path(format!("{PREFIX}/info")))
+        .respond_with(ResponseTemplate::new(200).set_body_bytes(vec![
+            b' ';
+            unifi_api::DEFAULT_MAX_RESPONSE_BYTES
+                + 1
+        ]))
+        .mount(&server)
+        .await;
+
+    let error = client_for(&server).info().await.expect_err("oversized");
+    let message = error.to_string();
+    assert!(
+        message.contains("UNIFI_MCP_MAX_RESPONSE_BYTES") && message.contains("/info"),
+        "{message}"
+    );
+}
