@@ -122,7 +122,7 @@ pub struct ProtectInfo {
 pub struct ProtectCamera {
     pub id: String,
     pub model_key: String,
-    #[serde(deserialize_with = "required_nullable")]
+    #[serde(deserialize_with = "crate::models::value_or_absent")]
     pub name: Option<String>,
     pub state: String,
     /// Optional product type reported by some Integration API releases.
@@ -1979,16 +1979,16 @@ mod tests {
         let subscriber = CaptureSubscriber(Arc::clone(&fields));
         let error = decode_json::<Vec<ProtectCamera>>(
             "cameras",
-            br#"[{"id":"cam-sensitive","modelKey":"camera","name":987654321,"state":"CONNECTED"}]"#,
+            br#"[{"id":"cam-sensitive","modelKey":"camera","name":"Porch","state":987654321}]"#,
         )
-        .expect_err("wrong-typed name");
+        .expect_err("wrong-typed state");
 
         with_default(subscriber, || {
             log_decode_failure("cameras", 200, 123, &error);
         });
 
         let rendered = format!("{:?}", fields.lock().expect("fields lock"));
-        assert!(rendered.contains("[0].name"));
+        assert!(rendered.contains("[0].state"));
         assert!(rendered.contains("response_bytes"));
         assert!(rendered.contains("123"));
         assert!(rendered.contains("expected a string"));

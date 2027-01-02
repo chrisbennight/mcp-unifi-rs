@@ -484,7 +484,7 @@ pub const TOOL_REGISTRY: &[ToolSpec] = &[
          VLAN, or wired/wireless, with pagination. Returns each complete \
          controller record and the names of the access points.",
     ),
-    read_spec(
+    sensitive_read_spec(
         ToolKind::ClientsContext,
         "clients_context",
         "One connected client end to end: the complete controller record, \
@@ -762,7 +762,7 @@ pub const TOOL_REGISTRY: &[ToolSpec] = &[
          and neighboring rogue access points. The place to start on \
          slow-wifi questions.",
     ),
-    read_spec(
+    sensitive_read_spec(
         ToolKind::EventsSearch,
         "events_search",
         "Search Network system logs in one \
