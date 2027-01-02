@@ -117,6 +117,24 @@ async fn invalid_dpi_name_selection_keeps_the_exact_controller_body() {
 }
 
 #[tokio::test]
+async fn an_empty_success_names_its_http_status() {
+    for status in [200, 204] {
+        let server = MockServer::start().await;
+        Mock::given(method("GET"))
+            .and(path(format!("{PREFIX}/info")))
+            .respond_with(ResponseTemplate::new(status))
+            .mount(&server)
+            .await;
+        let error = client_for(&server)
+            .info()
+            .await
+            .expect_err("no JSON")
+            .to_string();
+        assert!(error.contains(&format!("HTTP {status}: EOF")), "{error}");
+    }
+}
+
+#[tokio::test]
 async fn every_request_authenticates_with_the_api_key_header() {
     let server = MockServer::start().await;
     Mock::given(method("GET"))

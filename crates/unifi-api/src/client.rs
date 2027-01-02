@@ -643,8 +643,9 @@ impl IntegrationClient {
             .await?;
         let status = response.status().as_u16();
         let bytes = http::read_body(response).await?;
-        let record = serde_json::from_slice(&bytes)
-            .map_err(|error| crate::error::decode_failure(&error, &bytes))?;
+        let record = serde_json::from_slice(&bytes).map_err(|error| {
+            crate::error::decode_failure(&format_args!("HTTP {status}: {error}"), &bytes)
+        })?;
         Ok((status, record))
     }
 
@@ -685,8 +686,9 @@ impl IntegrationClient {
             .await?;
         let status = response.status().as_u16();
         let bytes = http::read_body(response).await?;
-        let record = serde_json::from_slice(&bytes)
-            .map_err(|error| crate::error::decode_failure(&error, &bytes))?;
+        let record = serde_json::from_slice(&bytes).map_err(|error| {
+            crate::error::decode_failure(&format_args!("HTTP {status}: {error}"), &bytes)
+        })?;
         Ok((status, record))
     }
 
@@ -704,8 +706,9 @@ impl IntegrationClient {
             .await?;
         let status = response.status().as_u16();
         let bytes = http::read_body(response).await?;
-        let record = serde_json::from_slice(&bytes)
-            .map_err(|error| crate::error::decode_failure(&error, &bytes))?;
+        let record = serde_json::from_slice(&bytes).map_err(|error| {
+            crate::error::decode_failure(&format_args!("HTTP {status}: {error}"), &bytes)
+        })?;
         Ok((status, record))
     }
 
@@ -1160,8 +1163,9 @@ impl IntegrationClient {
         let (status, bytes) = self
             .post_action(&["sites", site_id, "hotspot", "vouchers"], request)
             .await?;
-        let created = serde_json::from_slice(&bytes)
-            .map_err(|error| crate::error::decode_failure(&error, &bytes))?;
+        let created = serde_json::from_slice(&bytes).map_err(|error| {
+            crate::error::decode_failure(&format_args!("HTTP {status}: {error}"), &bytes)
+        })?;
         Ok((created, status, bytes))
     }
 
@@ -1249,9 +1253,11 @@ impl IntegrationClient {
             }
             Err(error) => return Err(error),
         };
+        let status = response.status().as_u16();
         let bytes = http::read_body(response).await?;
-        let value = serde_json::from_slice(&bytes)
-            .map_err(|error| crate::error::decode_failure(&error, &bytes))?;
+        let value = serde_json::from_slice(&bytes).map_err(|error| {
+            crate::error::decode_failure(&format_args!("HTTP {status}: {error}"), &bytes)
+        })?;
         Ok((value, bytes))
     }
 
@@ -1278,8 +1284,9 @@ impl IntegrationClient {
             .await?;
         let status = response.status().as_u16();
         let bytes = http::read_body(response).await?;
-        let result = serde_json::from_slice(&bytes)
-            .map_err(|error| crate::error::decode_failure(&error, &bytes))?;
+        let result = serde_json::from_slice(&bytes).map_err(|error| {
+            crate::error::decode_failure(&format_args!("HTTP {status}: {error}"), &bytes)
+        })?;
         Ok((result, status, bytes))
     }
 
@@ -1335,10 +1342,12 @@ impl IntegrationClient {
                 &["sites", site_id, "firewall", "policies", policy_id],
             )?)
             .await?;
+        let status = response.status().as_u16();
         let bytes = http::read_body(response).await?;
         let record: std::collections::BTreeMap<String, Box<serde_json::value::RawValue>> =
-            serde_json::from_slice(&bytes)
-                .map_err(|error| crate::error::decode_failure(&error, &bytes))?;
+            serde_json::from_slice(&bytes).map_err(|error| {
+                crate::error::decode_failure(&format_args!("HTTP {status}: {error}"), &bytes)
+            })?;
         let fingerprint = RecordFingerprint::from_raw_record(&record);
         Ok((
             record,

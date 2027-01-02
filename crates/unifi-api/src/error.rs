@@ -130,6 +130,23 @@ pub enum ApiError {
 }
 
 impl ApiError {
+    /// Name the success status of a body that is not JSON, so that an empty
+    /// 200 and a 204 can be told apart.
+    pub(crate) fn with_http_status(self, status: u16) -> Self {
+        match self {
+            Self::InvalidJson {
+                endpoint,
+                reason,
+                response,
+            } => Self::InvalidJson {
+                endpoint,
+                reason: format!("HTTP {status}: {reason}"),
+                response,
+            },
+            other => other,
+        }
+    }
+
     pub(crate) fn with_refresh_failure(self, refresh: Self) -> Self {
         Self::SessionRefresh {
             original: Box::new(self),

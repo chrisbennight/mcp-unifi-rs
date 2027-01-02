@@ -165,8 +165,9 @@ impl LegacyClient {
                 RequestClass::IdempotentRead,
             ));
         }
-        let report = serde_json::from_slice(&bytes)
-            .map_err(|error| crate::error::decode_failure(&error, &bytes))?;
+        let report = serde_json::from_slice(&bytes).map_err(|error| {
+            crate::error::decode_failure(&format_args!("HTTP {}: {error}", status.as_u16()), &bytes)
+        })?;
         Ok((ActivityRead::Reported(report), bytes))
     }
 }

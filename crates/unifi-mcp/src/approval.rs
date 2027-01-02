@@ -655,7 +655,16 @@ impl ApprovalService {
                     Some(&view),
                 )
             }
-            Err(error) => self.refusal(tool, error.reason(), error, None, None),
+            Err(error) => {
+                tracing::warn!(
+                    tool,
+                    max_held_bytes,
+                    reason = error.reason(),
+                    %error,
+                    "no approval was requested for a confirmed call"
+                );
+                self.refusal(tool, error.reason(), error, None, None)
+            }
         }
     }
 

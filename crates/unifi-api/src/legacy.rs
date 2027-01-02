@@ -1719,9 +1719,11 @@ impl LegacyClient {
             response_bytes = bytes.len(),
             "Protect response received"
         );
-        let decoded = crate::protect::decode_json(endpoint, &bytes).inspect_err(|error| {
-            crate::protect::log_decode_failure(endpoint, status_code, bytes.len(), error);
-        })?;
+        let decoded = crate::protect::decode_json(endpoint, &bytes)
+            .map_err(|error: ApiError| error.with_http_status(status_code))
+            .inspect_err(|error| {
+                crate::protect::log_decode_failure(endpoint, status_code, bytes.len(), error);
+            })?;
         Ok((decoded, bytes))
     }
 
@@ -1828,8 +1830,9 @@ impl LegacyClient {
         body: Option<&serde_json::Value>,
     ) -> Result<(Vec<T>, u16, Vec<u8>), ApiError> {
         let (status, bytes) = self.execute_bytes(class, method, site, tail, body).await?;
-        let envelope: LegacyEnvelope<T> = serde_json::from_slice(&bytes)
-            .map_err(|error| crate::error::decode_failure(&error, &bytes))?;
+        let envelope: LegacyEnvelope<T> = serde_json::from_slice(&bytes).map_err(|error| {
+            crate::error::decode_failure(&format_args!("HTTP {status}: {error}"), &bytes)
+        })?;
         if envelope.meta.rc == "ok" {
             Ok((envelope.data, status, bytes))
         } else {

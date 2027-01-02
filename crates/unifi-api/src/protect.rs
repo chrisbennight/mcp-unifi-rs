@@ -1479,6 +1479,7 @@ impl ProtectClient {
             "Protect response received"
         );
         let value = decode_json(endpoint, &bytes)
+            .map_err(|error| error.with_http_status(status))
             .and_then(|value| {
                 validate(&value).map_err(|error| error.with_controller_response(&bytes))?;
                 Ok(value)
@@ -1525,9 +1526,11 @@ impl ProtectClient {
             response_bytes = bytes.len(),
             "Protect response received"
         );
-        let value = decode_json(endpoint, &bytes).inspect_err(|error| {
-            log_decode_failure(endpoint, status, bytes.len(), error);
-        })?;
+        let value = decode_json(endpoint, &bytes)
+            .map_err(|error| error.with_http_status(status))
+            .inspect_err(|error| {
+                log_decode_failure(endpoint, status, bytes.len(), error);
+            })?;
         Ok((value, status, bytes))
     }
 
