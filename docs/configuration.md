@@ -23,7 +23,7 @@ fields and error details are returned faithfully. See
 | `UNIFI_MCP_MAX_CONCURRENT_REQUESTS` | `32` | Concurrent request/tool work, including approval page requests |
 | `UNIFI_MCP_MAX_BODY_BYTES` | `1048576` | Request bytes; includes newline framing in stdio |
 | `UNIFI_MCP_EVENT_SCAN_ROWS` | `1000` | Newest system-log rows that `events_search` and `clients_context` read in one call |
-| `UNIFI_MCP_MAX_RESPONSE_BYTES` | `8388608` | Largest controller answer the server holds in memory. A larger one is refused with an error that names this setting |
+| `UNIFI_MCP_MAX_RESPONSE_BYTES` | `8388608` | Largest controller answer the server holds in memory. A larger one is refused with an error that names this setting. It is also the highest `maxBytes` of `protect_updates` |
 
 Every number must be at least 1. For what a tool result can leave out,
 see [response bounds](architecture.md#response-bounds). A confirmed mutation can

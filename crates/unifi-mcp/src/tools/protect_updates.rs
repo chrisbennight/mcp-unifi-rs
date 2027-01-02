@@ -100,6 +100,16 @@ impl UnifiMcp {
                 None,
             ));
         }
+        let held = unifi_api::max_response_bytes();
+        if input.max_bytes > held {
+            return Err(McpError::invalid_params(
+                format!(
+                    "maxBytes {} is more than this server holds in memory; UNIFI_MCP_MAX_RESPONSE_BYTES allows {held}",
+                    input.max_bytes
+                ),
+                None,
+            ));
+        }
         let source = match input.source {
             UpdateSource::Devices => ProtectSubscriptionSource::Devices,
             UpdateSource::Events => ProtectSubscriptionSource::Events,

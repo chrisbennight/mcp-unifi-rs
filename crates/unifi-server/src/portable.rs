@@ -59,10 +59,7 @@ impl PortableSettings {
                 "UNIFI_MCP_EVENT_SCAN_ROWS",
                 unifi_mcp::DEFAULT_EVENT_SCAN_ROWS,
             )?,
-            max_response_bytes: number(
-                "UNIFI_MCP_MAX_RESPONSE_BYTES",
-                unifi_api::DEFAULT_MAX_RESPONSE_BYTES,
-            )?,
+            max_response_bytes: max_response_bytes_from_env()?,
             log_level: value("UNIFI_MCP_LOG_LEVEL", "info")?,
         })
     }
@@ -75,6 +72,17 @@ impl PortableSettings {
             .with_request_limits(self.max_concurrent_requests, self.request_timeout)
             .with_event_scan_rows(self.event_scan_rows)
     }
+}
+
+/// Read the largest controller answer this process may hold in memory.
+///
+/// # Errors
+/// Rejects a malformed value and a limit below one.
+pub fn max_response_bytes_from_env() -> Result<usize> {
+    number(
+        "UNIFI_MCP_MAX_RESPONSE_BYTES",
+        unifi_api::DEFAULT_MAX_RESPONSE_BYTES,
+    )
 }
 
 fn value(name: &'static str, default: &str) -> Result<String> {

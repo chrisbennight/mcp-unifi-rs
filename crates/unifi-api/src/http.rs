@@ -27,6 +27,12 @@ pub fn set_max_response_bytes(bytes: usize) {
     MAX_RESPONSE_BYTES.store(bytes, Ordering::Relaxed);
 }
 
+/// The largest controller answer held in memory.
+#[must_use]
+pub fn max_response_bytes() -> usize {
+    MAX_RESPONSE_BYTES.load(Ordering::Relaxed)
+}
+
 /// Says whether a changing request may still be sent.
 pub type SubmissionGuard = Arc<dyn Fn() -> bool + Send + Sync>;
 
@@ -112,7 +118,7 @@ pub(crate) async fn read_body(response: Response) -> Result<Vec<u8>, ApiError> {
 }
 
 async fn collect_body(mut response: Response) -> Result<Vec<u8>, ApiError> {
-    let limit = MAX_RESPONSE_BYTES.load(Ordering::Relaxed);
+    let limit = max_response_bytes();
     let mut body = Vec::new();
     while let Some(chunk) = response
         .chunk()

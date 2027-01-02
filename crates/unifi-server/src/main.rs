@@ -10,7 +10,10 @@ use unifi_server::{
     collector::{self, CollectionSettings},
     config::Settings,
     gateway_manifest,
-    portable::{DirectHttpSettings, PortableSettings, build_direct_router, serve_stdio},
+    portable::{
+        DirectHttpSettings, PortableSettings, build_direct_router, max_response_bytes_from_env,
+        serve_stdio,
+    },
     server::{build_handler, build_router},
 };
 
@@ -61,6 +64,7 @@ async fn main() -> Result<()> {
             "collect transport requires collection enabled"
         );
         init_logging("info")?;
+        unifi_api::set_max_response_bytes(max_response_bytes_from_env()?);
         let runtime = Settings::runtime_from_env()?;
         let cancellation = CancellationToken::new();
         let task = collector::start(collection, &runtime, &cancellation)?;

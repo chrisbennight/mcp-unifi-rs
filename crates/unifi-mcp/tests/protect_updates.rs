@@ -285,6 +285,17 @@ async fn invalid_input_is_rejected_before_connection() {
     ] {
         assert!(handler.call(&call(input), None).await.is_err());
     }
+    let error = handler
+        .call(
+            &call(json!({
+                "source":"events",
+                "maxBytes": unifi_api::DEFAULT_MAX_RESPONSE_BYTES + 1
+            })),
+            None,
+        )
+        .await
+        .expect_err("more than the server holds in memory");
+    assert!(error.message.contains("UNIFI_MCP_MAX_RESPONSE_BYTES"));
     assert!(
         server
             .received_requests()

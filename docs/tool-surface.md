@@ -756,7 +756,8 @@ Observe the official Protect device or event WebSocket subscription with
 `source: "devices"` or `"events"`. The observation window includes connection
 setup. `durationMs` defaults to 1000 and must be shorter than the server
 request timeout. `maxMessages` defaults to 50 and `maxBytes` to 65536;
-all three must be positive.
+all three must be positive, and `maxBytes` must not exceed
+`UNIFI_MCP_MAX_RESPONSE_BYTES`.
 
 Each message retains its entire original payload, including unknown fields.
 Text uses `encoding: "utf8"`; binary data uses `encoding: "base64"`. Large
