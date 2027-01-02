@@ -7,7 +7,7 @@ use unifi_api::switch_ports::{SwitchPort, SwitchPortReport};
 
 use super::{
     CallToolRequestParams, CallToolResult, Deserialize, JsonSchema, McpError, Serialize, UnifiMcp,
-    api_error, parse, structured,
+    api_error, device_id, parse, structured, text,
 };
 
 #[derive(Debug, Deserialize, JsonSchema)]
@@ -159,6 +159,9 @@ pub(super) struct PortDiagnostics {
     #[serde(skip_serializing_if = "BTreeMap::is_empty")]
     #[schemars(default)]
     unrecognized_values: BTreeMap<&'static str, String>,
+    /// The port exactly as the controller reported it.
+    #[schemars(extend("type" = "object"))]
+    record: serde_json::Value,
 }
 
 #[derive(Debug, Serialize, JsonSchema)]
@@ -197,7 +200,7 @@ impl UnifiMcp {
     ) -> Result<CallToolResult, McpError> {
         let input = parse::<DevicePortsInput>(params)?;
         let device = self.resolve_device(&input.device).await?;
-        let mac = device.mac_address.as_deref().ok_or_else(|| {
+        let mac = text(&device, "macAddress").ok_or_else(|| {
             McpError::invalid_params("the selected device reports no MAC address", None)
         })?;
         let report = self
@@ -230,7 +233,7 @@ impl UnifiMcp {
             ));
         }
         structured(build_output(
-            device.id,
+            device_id(&device)?.to_owned(),
             report,
             input.only_problems,
             input.sfp_only,
@@ -314,6 +317,7 @@ fn port_diagnostics(port: &SwitchPort) -> PortDiagnostics {
     let poe = port_poe(port);
     let sfp = port_sfp(port);
     PortDiagnostics {
+        record: port.record.clone(),
         idx: port
             .port_idx
             .value()
@@ -456,7 +460,15 @@ mod tests {
     use crate::registry::TOOL_REGISTRY;
 
     fn report(value: &Value) -> SwitchPortReport {
-        serde_json::from_value(value.clone()).expect("report")
+        let mut report: SwitchPortReport = serde_json::from_value(value.clone()).expect("report");
+        for (port, record) in report
+            .port_table
+            .iter_mut()
+            .zip(value["port_table"].as_array().expect("port table"))
+        {
+            port.record = record.clone();
+        }
+        report
     }
 
     /// The gateway validates every result against the published output

@@ -151,15 +151,21 @@ impl<'de> Deserialize<'de> for Reading {
 pub struct SwitchPort {
     #[serde(default)]
     pub port_idx: Count,
+    #[serde(default, deserialize_with = "crate::models::value_or_absent")]
     pub name: Option<String>,
     /// Connector family such as `GE`, `SFP`, or `SFP+`.
+    #[serde(default, deserialize_with = "crate::models::value_or_absent")]
     pub media: Option<String>,
+    #[serde(default, deserialize_with = "crate::models::value_or_absent")]
     pub up: Option<bool>,
+    #[serde(default, deserialize_with = "crate::models::value_or_absent")]
     pub enable: Option<bool>,
     /// Negotiated speed in Mbps.
     #[serde(default)]
     pub speed: Count,
+    #[serde(default, deserialize_with = "crate::models::value_or_absent")]
     pub full_duplex: Option<bool>,
+    #[serde(default, deserialize_with = "crate::models::value_or_absent")]
     pub is_uplink: Option<bool>,
     #[serde(default)]
     pub rx_errors: Count,
@@ -170,10 +176,15 @@ pub struct SwitchPort {
     #[serde(default)]
     pub tx_dropped: Count,
     /// Whether the port hardware can deliver `PoE`.
+    #[serde(default, deserialize_with = "crate::models::value_or_absent")]
     pub port_poe: Option<bool>,
+    #[serde(default, deserialize_with = "crate::models::value_or_absent")]
     pub poe_enable: Option<bool>,
+    #[serde(default, deserialize_with = "crate::models::value_or_absent")]
     pub poe_good: Option<bool>,
+    #[serde(default, deserialize_with = "crate::models::value_or_absent")]
     pub poe_mode: Option<String>,
+    #[serde(default, deserialize_with = "crate::models::value_or_absent")]
     pub poe_class: Option<String>,
     /// Watts.
     #[serde(default)]
@@ -184,13 +195,21 @@ pub struct SwitchPort {
     /// Milliamps.
     #[serde(default)]
     pub poe_current: Reading,
+    #[serde(default, deserialize_with = "crate::models::value_or_absent")]
     pub sfp_found: Option<bool>,
+    #[serde(default, deserialize_with = "crate::models::value_or_absent")]
     pub sfp_vendor: Option<String>,
+    #[serde(default, deserialize_with = "crate::models::value_or_absent")]
     pub sfp_part: Option<String>,
+    #[serde(default, deserialize_with = "crate::models::value_or_absent")]
     pub sfp_serial: Option<String>,
+    #[serde(default, deserialize_with = "crate::models::value_or_absent")]
     pub sfp_rev: Option<String>,
+    #[serde(default, deserialize_with = "crate::models::value_or_absent")]
     pub sfp_compliance: Option<String>,
+    #[serde(default, deserialize_with = "crate::models::value_or_absent")]
     pub sfp_rxfault: Option<bool>,
+    #[serde(default, deserialize_with = "crate::models::value_or_absent")]
     pub sfp_txfault: Option<bool>,
     /// Received optical power in dBm.
     #[serde(default)]
@@ -207,6 +226,9 @@ pub struct SwitchPort {
     /// Transmit bias current in milliamps.
     #[serde(default)]
     pub sfp_current: Reading,
+    /// The port exactly as the controller reported it.
+    #[serde(skip)]
+    pub record: Value,
 }
 
 impl SwitchPort {

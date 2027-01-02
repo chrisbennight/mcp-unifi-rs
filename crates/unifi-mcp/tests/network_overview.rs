@@ -202,6 +202,7 @@ async fn overview_normalizes_both_transports_and_caches_the_site_id() {
                 "subsystems": [
                     {"subsystem": "wan", "status": "ok"},
                     {"subsystem": "wlan", "status": "warning"},
+                    {"status": "ok"},
                 ],
                 "recentEvents": counts,
                 "devices": 7,

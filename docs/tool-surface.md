@@ -1,18 +1,16 @@
 # Tool surface
 
 Typed UniFi workflows group related capabilities into useful reads and
-configuration actions. Compact summaries help discovery; complete requested
-controller records and error bodies remain available.
+configuration actions. Reads return complete controller records and error
+bodies.
 
 Every tool rejects unknown parameters and carries
-MCP behavior annotations the gateway uses for authorization. Common views
-stay compact; selected tools also return the controller's original fields.
+MCP behavior annotations the gateway uses for authorization.
 
 The registry in `crates/unifi-mcp/src/registry.rs` is the executable source of
 these names, descriptions, and classifications; this page explains them.
 
-List and search page counts accept positive caller values while preserving their
-compact defaults. Local pages use the requested count over the available rows.
+List and search page counts accept positive caller values and have defaults. Local pages use the requested count over the available rows.
 Official Network Integration pages use the documented 200-row controller limit;
 voucher pages and previews use its 1,000-row limit. Their `pageCounts` reports
 `requestedLimit`, `effectiveLimit` and `returned`, and continuation follows the
@@ -35,7 +33,7 @@ metadata in the executable registry. The gateway decides caller access.
 ### `network_overview`
 
 No parameters. One controller snapshot: application version, per-subsystem
-health, device and client totals, and `recentEvents` for the last 24 hours.
+health as the controller sends it, device and client totals, and `recentEvents` for the last 24 hours.
 That summary gives `windowStart` and `windowEnd` in epoch milliseconds,
 `total`, and `highSeverity` (HIGH or VERY_HIGH). Counts come from two bounded
 system-log queries and their controller-reported totals. They describe recent
@@ -43,17 +41,17 @@ history, not outstanding alarms; the queries are not an atomic snapshot.
 
 ### `clients_search`
 
-`query`, `ssid`, `vlan`, `connection`, `offset`, `limit`, `detail`.
+`query`, `ssid`, `vlan`, `connection`, `offset`, `limit`.
 
 Currently connected clients, matched on name, hostname, MAC, IP, SSID, VLAN, or
 wired versus wireless. Paged, name-sorted, with `totalMatches` and `nextOffset`.
-`detail` chooses concise identity-and-connection rows or full association
-detail.
+Each row is the complete controller record. `accessPointNames` maps the access
+point addresses in the page to their names.
 
-Full detail includes `counterCoverage` per client and shared `counterSemantics`.
-Known wired clients prefer the `wired-tx_bytes` / `wired-rx_bytes` pair when
-either field is present; otherwise the generic pair is used. Missing members
-stay missing: fields from different counter families are never combined.
+`counterSemantics` explains the traffic counters. For a wired client, read
+`wired-tx_bytes` and `wired-rx_bytes` when either field is present; otherwise
+read `tx_bytes` and `rx_bytes`. Do not combine the two pairs. `clients_context`
+names the pair to read for one client in `counterCoverage`, with its status:
 `reported` means both counters were supplied, `partial` means one was supplied,
 and `unavailable` means neither was supplied. These are connection counters,
 not verified WAN-only usage, rates, or totals over a shared time window.
@@ -62,32 +60,32 @@ not verified WAN-only usage, rates, or totals over a shared time window.
 
 `client` — MAC, exact name, or exact hostname.
 
-One client end to end: identity, connection and access point, signal,
-addressing including any fixed IP, usage, and its recent controller events. The
+One client end to end: the complete controller record in `client`, the access
+point name in `apName`, and its recent controller events. The
 tool to reach for when the question is about one device rather than a
 population.
 
-The counter selection and coverage match full client search. `counterSemantics`
+`counterCoverage` names the counters to read. `counterSemantics`
 states source, byte units, scope, direction, window, and reset limitations.
 
 Recent events cover the last 24 hours: read the newest site-wide system logs,
 by default 1000 (`UNIFI_MCP_EVENT_SCAN_ROWS`), and return every matching client
-event. `recentEventsTruncated` signals additional upstream rows.
+event as `message` and the complete `record`. `recentEventsTruncated` signals additional upstream rows.
 
 ### `devices_search`
 
 `query`, `state`, `offset`, `limit`.
 
-Adopted devices by name, model, MAC, or IP, optionally filtered by state.
+Adopted devices by name, model, MAC, or IP, optionally filtered by state. Each row is the complete controller record.
 
 ### `devices_status`
 
 `device` — id, MAC, or exact name.
 
-One device's status: identity, state, firmware, uptime, CPU and memory, uplink
-rates, and summarized port and radio tables. If the optional statistics read
-fails, `statisticsError` carries the controller response while identity and
-interface state remain available.
+The complete controller record in `device`, including its port and radio
+tables, and the latest `statistics`, such as uptime, CPU and memory use and
+uplink rates. If the statistics read fails, `statisticsError` carries the
+controller response and `device` remains available.
 Per-port counters, PoE power, and optical module readings are not part of
 this view; use `devices_ports`.
 
@@ -116,7 +114,9 @@ measurements, so `opticalReadingsReported` is false for them. Text the
 controller sends for a numeric field that is not a number, including a speed or
 counter, is returned in the port's `unrecognizedValues` (or the device-level
 `poe.unrecognizedValues`) rather than dropped or converted, and it does not
-prevent the other ports from being reported.
+prevent the other ports from being reported. Any other field of an unexpected
+type appears only in `record`. `record` holds the complete
+controller record of the port.
 
 Counters accumulate since the device last reset and are not rates.
 `problemIndicators` lists the evidence that fired for a port (`rxErrors`,
@@ -131,11 +131,8 @@ returned and `portsMatching` those left after filters.
 An unknown device, a device that is not a switch or gateway (including one whose
 record names no device family), a device with no port table, an unsupported route, a rejected session, and a malformed response
 (including one with no `data` list, or rows only for other devices) are distinct
-errors, never an empty result. A mismatch error reports a count, and failing to
-decode the requested device's record reports the decoder's diagnostic and
-withholds the record, which holds fields beyond the diagnostic schema. A reply
-too malformed to read as the controller's envelope is returned as the shared
-transport preserves failed responses.
+errors, never an empty result. An answer that cannot be decoded is returned in
+full with the decoder's diagnostic.
 
 ### `devices_pending_list`
 
@@ -153,8 +150,8 @@ is returned as `devices`; large metadata moves to MCP content with
 
 `section`.
 
-The normalized firewall audit view: zone-based zones and policies with their
-match semantics, plus port forwards, traffic rules, and traffic routes.
+The firewall audit view: zone-based zones and policies, port forwards, traffic
+rules, and traffic routes. Each row is the complete controller record.
 
 Zone-based sections use a capability probe. When the controller rejects that API,
 the complete original rejection is returned instead of an empty policy list.
@@ -170,8 +167,9 @@ and `readErrors` carries the controller's error. `devices_search`,
 
 `section`.
 
-Configured networks and wireless networks: VLANs, subnets, DHCP scopes, SSIDs,
-security modes, and passphrases. The gateway controls access to these values.
+Complete controller records of networks and wireless networks, including VLANs,
+subnets, DHCP scopes, SSIDs, security modes, and passphrases. `networkNames`
+maps network ids to names. The gateway controls access to these values.
 
 ### `networks_list`, `networks_status`, and `networks_configure`
 
@@ -375,12 +373,9 @@ then verify the full source membership in `network_policy_detail`.
 See [Firewall writes and concurrent edits](compatibility.md#firewall-writes-and-concurrent-edits)
 for supported combinations and reference lookups.
 
-The compact `firewall_read` policy summary supports earlier string action and
-protocol fields and the current structured fields. It reports the original
-`action.type` as `action` and `ipProtocolScope.ipVersion` as `ipProtocolScope`,
-along with the controller's signed ordering index. Full action settings and
-protocol filters remain available in `network_policy_detail` records and the
-flag update workflow's complete `beforeResponse` and `afterResponse`.
+`firewall_read` returns the complete policy records, including action settings
+and protocol filters. The flag update workflow returns them in
+`beforeResponse` and `afterResponse`.
 
 `firewall_policies_ordering_read` returns the complete user-defined policy
 ordering. `firewall_policies_ordering_configure` accepts
@@ -443,9 +438,9 @@ gateway decides caller access and disclosure.
 
 `weakSignalThresholdDbm` — defaults to -75.
 
-One wireless health snapshot: per-access-point radios and client load, the
-weakest-signal clients with their access points, and neighboring rogue access
-points. The place to start on a slow-wifi question.
+One wireless health snapshot: each access point's complete record in `device`
+with its client load, the weakest-signal clients, and neighboring rogue access
+points. Clients and rogue access points are complete controller records. The place to start on a slow-wifi question.
 
 ### `events_search`
 
@@ -458,8 +453,7 @@ positive. The tool reads the newest 1000 rows, or the number set by
 category/key substring and client MAC filters and paginates those matches.
 `totalMatches` counts matches in that scan; `fetchWindowTruncated` signals
 additional upstream rows. Use `events_read` to page through the original source.
-Rows include `time` in epoch milliseconds, `key`, `message`, `category`,
-`severity`, and `clientMac` when available. Missing timestamps fail decoding.
+Each row has a readable `message` and the complete controller `record`.
 If a received page violates its pagination contract, the error includes the
 complete accepted controller response and the validation diagnostic.
 Known entity placeholders in messages are replaced literally.
@@ -487,7 +481,8 @@ remain errors with their complete bodies. The gateway owns disclosure.
   and display name. `limit` (positive, default 50) and `offset` page the returned
   client inventory. `clientTotals` covers all returned clients, not just the page.
 - `dpiApplications` ranks the same interval's application counters. `top`
-  (positive, default 10) bounds the ranking; `totalApplications` reports the number
+  (positive) limits the ranking, and all applications are returned when it is
+  omitted; `totalApplications` reports the number
   before selection. Numeric category/application IDs remain available when
   official catalog names are missing. `namesStatus` identifies lookup failures,
   and `sourceErrors` carries each failed application or category lookup's
@@ -558,7 +553,7 @@ flag, with the original controller body when available. Large data or errors
 remain in labeled MCP content with `dataInContent` or `errorInContent`.
 If session refresh also fails, the result retains both the original report
 failure and the refresh failure, including their complete upstream bodies.
-The existing transport bounds apply. Use `stats_query` for compact summaries.
+The existing transport bounds apply. Use `stats_query` for attribution and totals.
 
 ### Protect cameras, streams, talkback, overview, and events
 
@@ -591,8 +586,9 @@ resolving it by position. `protect_overview` groups cameras by the state words
 the console itself used and wraps the official single NVR object in its
 recorder list.
 
-`cameras_status` can include the complete original local camera record with
-`includeDetails: true`, or selected top-level fields with `detailFields`.
+`cameras_search` and `cameras_status` return the complete official record in
+`record` and the complete local record in `localRecord`. With `detailFields`,
+`cameras_status` returns only the selected top-level local fields in `details`.
 `protect_overview` accepts `detailFields` to return selected top-level fields
 from the original local bootstrap, including recorder, account, and user
 records. These fields are returned completely as the console reports them,
@@ -900,13 +896,9 @@ because the official integration API exposes only a live WebSocket. It needs a
 dedicated local-session username and password in addition to the integration
 key. Requests name the curated motion, ring, smart-detection, and smart-audio
 event families explicitly because Protect otherwise ignores time bounds on
-this route. The paged response carries compact event facts by default.
-Set `includeDetails: true` to include each returned event's complete
-controller record, including detection metadata and thumbnail references. This
-choice also works with a continuation cursor. Complete expanded pages remain
-available. Use
-`detailFields` to select named controller fields when only part of an event's
-detail is needed; it can be used without `includeDetails`. Use
+this route. Each returned event has its complete controller record in
+`details`, including detection metadata and thumbnail references. Use
+`detailFields` to receive only the named controller fields. Use
 `protect_event_thumbnail` with an event id from the result to fetch its image
 as MCP image content. The thumbnail read uses the same local session, accepts
 the JPEG media type, and fails explicitly when the controller has no image for
@@ -1193,7 +1185,7 @@ matching `...InContent` marker; `generatedKey` always stays structured.
 `wlans_list` pages complete legacy WLAN records with `offset` and `limit`
 (positive, default 50). `wlans_status` takes `id` and returns the full detail
 envelope. Controller metadata and configuration values remain available,
-including passphrases and fields outside the compact network view.
+including passphrases.
 
 `wlans_groups_list` takes `kind` (`userGroups`, `wlanGroups`, `apGroups`) and
 the same pagination arguments. It returns complete group records for WLAN
@@ -1229,7 +1221,7 @@ body bound, then the selected records are returned under `response.data`.
 `totalCount` and `nextOffset` describe that collection; controller envelope
 metadata is preserved. An oversized collection fails explicitly rather than
 silently losing records. `port_forwards_status` takes `id` and returns the
-complete detail envelope, including fields outside the compact firewall view.
+complete detail envelope.
 
 `port_forwards_configure` takes `operation` (`create`, `update`, `delete`),
 optional `id`, optional typed `configuration`, and `confirm` (default false).
@@ -1276,7 +1268,7 @@ the error includes the complete accepted controller response alongside the
 validation diagnostic, including fields outside the typed voucher view.
 
 Creation returns the accepted HTTP status and complete controller body,
-including fields outside the compact voucher view. Large accepted bodies move
+including fields outside the typed voucher view. Large accepted bodies move
 to labeled MCP content with `responseBodyInContent`. An oversized voucher view
 also moves intact to content with `vouchersInContent`; issued codes remain
 available without repeating creation.
@@ -1366,8 +1358,8 @@ or `readbackError`, including fields outside the typed client view.
 - `guests_authorize` — `client` (MAC), optional time, data, and rate limits
 - `guests_unauthorize` — `client` (MAC)
 
-`guests_status` reads the current guest authorization, expiration, limits, and
-traffic usage for a connected client.
+`guests_status` returns whether a connected client is authorized as a guest and
+its complete controller record, with expiration, limits, and traffic usage.
 
 `clients_control` takes a MAC rather than a name because a blocked client is
 absent from the connected list, so only the address identifies it in every state

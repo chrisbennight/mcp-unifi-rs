@@ -259,8 +259,8 @@ async fn unifi_os_sessions_carry_the_cookie_and_echo_csrf_on_mutations() {
     let client = client_for(&server);
     let health = client.site_health("default").await.expect("health");
     assert_eq!(health.len(), 1);
-    assert_eq!(health[0].subsystem.as_deref(), Some("wlan"));
-    assert_eq!(health[0].status.as_deref(), Some("ok"));
+    assert_eq!(health[0]["subsystem"], "wlan");
+    assert_eq!(health[0]["status"], "ok");
 
     // The MAC is normalized to the lowercase form the controller stores.
     client
@@ -379,7 +379,7 @@ async fn standalone_controllers_fall_back_to_the_legacy_login_route() {
         .site_health("default")
         .await
         .expect("health");
-    assert_eq!(health[0].subsystem.as_deref(), Some("www"));
+    assert_eq!(health[0]["subsystem"], "www");
 }
 
 #[tokio::test]
@@ -423,7 +423,7 @@ async fn expired_sessions_reauthenticate_once_and_replay_the_request() {
     let client = client_for(&server);
     client.site_health("default").await.expect("first read");
     let replayed = client.site_health("default").await.expect("replayed read");
-    assert_eq!(replayed[0].subsystem.as_deref(), Some("wan"));
+    assert_eq!(replayed[0]["subsystem"], "wan");
 }
 
 #[tokio::test]
@@ -745,7 +745,7 @@ async fn a_transient_probe_failure_does_not_latch_console_detection() {
         .site_health("default")
         .await
         .expect("standalone detection after the transient clears");
-    assert_eq!(health[0].subsystem.as_deref(), Some("www"));
+    assert_eq!(health[0]["subsystem"], "www");
 }
 
 #[tokio::test]
@@ -1179,19 +1179,19 @@ async fn resource_reads_decode_their_compact_projections() {
 
     let client = client_for(&server);
     let forwards = client.port_forwards("default").await.expect("forwards");
-    assert_eq!(forwards[0].fwd.as_deref(), Some("192.0.2.20"));
+    assert_eq!(forwards[0]["fwd"], "192.0.2.20");
     let rules = client
         .traffic_rules("default")
         .await
         .expect("traffic rules");
-    assert_eq!(rules[0].action.as_deref(), Some("BLOCK"));
+    assert_eq!(rules[0]["action"], "BLOCK");
     let routes = client
         .traffic_routes("default")
         .await
         .expect("traffic routes");
-    assert_eq!(routes[0].enabled, Some(false));
+    assert_eq!(routes[0]["enabled"], false);
     let rogues = client.rogue_aps("default").await.expect("rogues");
-    assert_eq!(rogues[0].rssi, Some(-70));
+    assert_eq!(rogues[0]["rssi"], -70);
     let dpi = client.dpi_by_application("default").await.expect("dpi");
     assert_eq!(dpi.applications[0].rx_bytes, 1000);
     assert_eq!(dpi.unrecognized_records, [] as [serde_json::Value; 0]);
@@ -1231,16 +1231,16 @@ async fn active_clients_decode_association_and_addressing_fields() {
         .await
         .expect("clients");
     assert_eq!(clients.len(), 1);
-    assert_eq!(clients[0].hostname.as_deref(), Some("laptop"));
-    assert_eq!(clients[0].essid.as_deref(), Some("HomeNet"));
-    assert_eq!(clients[0].vlan, Some(10));
-    assert_eq!(clients[0].signal, Some(-52));
-    assert_eq!(clients[0].is_wired, Some(false));
-    assert_eq!(clients[0].fixed_ip.as_deref(), Some("192.168.1.50"));
+    assert_eq!(clients[0]["hostname"], "laptop");
+    assert_eq!(clients[0]["essid"], "HomeNet");
+    assert_eq!(clients[0]["vlan"], 10);
+    assert_eq!(clients[0]["signal"], -52);
+    assert_eq!(clients[0]["is_wired"], false);
+    assert_eq!(clients[0]["fixed_ip"], "192.168.1.50");
 }
 
 #[tokio::test]
-async fn network_and_wlan_configuration_reads_decode_compact_fields() {
+async fn network_and_wlan_configuration_reads_keep_complete_records() {
     let server = logged_in_server().await;
     Mock::given(method("GET"))
         .and(path("/proxy/network/api/s/default/rest/networkconf"))
@@ -1269,14 +1269,11 @@ async fn network_and_wlan_configuration_reads_decode_compact_fields() {
 
     let client = client_for(&server);
     let networks = client.networks("default").await.expect("networks");
-    assert_eq!(networks[0].vlan, Some(10));
-    assert_eq!(networks[0].dhcpd_start.as_deref(), Some("192.168.10.100"));
+    assert_eq!(networks[0]["vlan"], 10);
+    assert_eq!(networks[0]["dhcpd_start"], "192.168.10.100");
     let wlans = client.wlans("default").await.expect("wlans");
-    assert_eq!(wlans[0].name.as_deref(), Some("HomeNet"));
-    assert_eq!(
-        wlans[0].x_passphrase.as_deref(),
-        Some("wifi-secret-passphrase")
-    );
+    assert_eq!(wlans[0]["name"], "HomeNet");
+    assert_eq!(wlans[0]["x_passphrase"], "wifi-secret-passphrase");
 }
 
 #[tokio::test]

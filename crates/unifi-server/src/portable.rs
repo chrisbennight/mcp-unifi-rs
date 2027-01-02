@@ -89,7 +89,7 @@ fn value(name: &'static str, default: &str) -> Result<String> {
     match env::var(name) {
         Ok(value) => Ok(value),
         Err(env::VarError::NotPresent) => Ok(default.to_owned()),
-        Err(env::VarError::NotUnicode(_)) => bail!("{name} must be valid Unicode"),
+        Err(error) => bail!("{name}: {error}"),
     }
 }
 
@@ -143,7 +143,7 @@ fn secret(name: &'static str) -> Result<Option<zeroize::Zeroizing<String>>> {
     match env::var(name) {
         Ok(value) => Ok(Some(zeroize::Zeroizing::new(value))),
         Err(env::VarError::NotPresent) => Ok(None),
-        Err(env::VarError::NotUnicode(_)) => bail!("{name} must be valid Unicode"),
+        Err(error) => bail!("{name}: {error}"),
     }
 }
 

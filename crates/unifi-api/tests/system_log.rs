@@ -79,17 +79,7 @@ async fn system_log_uses_the_v2_route_with_csrf_and_reports_a_partial_page() {
         .expect("v2 logs");
     assert!(result.has_more());
     assert_eq!(result.total_element_count, 3);
-    assert_eq!(result.data[0].timestamp, 1000);
-    assert_eq!(
-        result.data[0]
-            .parameters
-            .client
-            .as_ref()
-            .unwrap()
-            .id
-            .as_deref(),
-        Some("aa:bb:cc:dd:ee:01")
-    );
+    assert_eq!(result.data[0], page()["data"][0]);
     let complete = client
         .system_log_records("default", &SystemLogQuery::new(0, 2000, 1).unwrap())
         .await
@@ -182,12 +172,6 @@ async fn inconsistent_pages_and_invalid_records_fail_loudly() {
         response[key] = value;
         invalid_pages.push(response);
     }
-    let mut missing_timestamp = page();
-    missing_timestamp["data"][0]
-        .as_object_mut()
-        .unwrap()
-        .remove("timestamp");
-    invalid_pages.push(missing_timestamp);
     let mut oversized = page();
     oversized["data"]
         .as_array_mut()

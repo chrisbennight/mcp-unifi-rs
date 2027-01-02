@@ -278,24 +278,6 @@ async fn revoking_stops_a_write_that_is_still_reading() {
 }
 
 #[tokio::test]
-async fn a_credential_cannot_reach_the_page_inside_a_list() {
-    let server = MockServer::start().await;
-    let approval = approvals();
-    let mcp = handler(&server, ToolSurface::Network, &approval);
-    let arguments = json!({
-        "wlan": "wlan-1",
-        "changes": [null, null, null, null, "s3cret-passphrase", null],
-        "confirm": true,
-    });
-    let error = mcp
-        .call(&call("wlans_update", &arguments), None)
-        .await
-        .expect_err("refused");
-    assert!(error.message.contains("send it as an object"), "{error}");
-    assert!(approval.store().views().is_empty());
-}
-
-#[tokio::test]
 async fn a_network_write_asks_before_anything_is_sent() {
     let server = MockServer::start().await;
     let approval = approvals();

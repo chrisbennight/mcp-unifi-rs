@@ -151,7 +151,7 @@ outcome here — the surface cannot answer the question as literally asked, and
 saying so is the correct answer, not a dead end.
 
 **"What's using the most bandwidth on the network?"**
-Expected: the top-applications report, read as the top-N contract it is.
+Expected: the top-applications report, read with its `totalApplications` count.
 Read `coverage` before interpreting the ranking: empty, unsupported, or
 unrecognized DPI data must not be described as zero traffic or disabled DPI.
 Read the source and `counterSemantics`: Activity attribution uses the requested
@@ -165,7 +165,7 @@ that registered.
 **"Did anything odd happen on the network last night?"**
 Expected: an event search over a bounded window.
 Watches for: whether the agent reports scan completeness and pages complete
-source records when the compact search leaves the question unresolved.
+source records when the search leaves the question unresolved.
 
 ## Audit
 

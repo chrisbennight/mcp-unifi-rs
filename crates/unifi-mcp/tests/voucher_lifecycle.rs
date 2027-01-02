@@ -454,8 +454,8 @@ async fn search_pages_redeemable_codes_and_detail_reads_the_same_code() {
         .expect("status")
         .structured_content
         .expect("structured");
-    assert_eq!(status["code"], "111-222");
-    assert_eq!(status["authorizedGuestCount"], 1);
+    assert_eq!(status["voucher"]["code"], "111-222");
+    assert_eq!(status["voucher"]["authorizedGuestCount"], 1);
 }
 
 #[tokio::test]
@@ -494,7 +494,7 @@ async fn independent_transport_returns_existing_codes() {
         .expect("voucher status")
         .structured_content
         .expect("structured");
-    assert_eq!(detail["code"], "111-222");
+    assert_eq!(detail["voucher"]["code"], "111-222");
 }
 
 #[tokio::test]

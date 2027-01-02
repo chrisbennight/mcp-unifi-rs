@@ -9,10 +9,9 @@ use zeroize::Zeroizing;
 use crate::{
     ApiError, BoundedMessage, ControllerConfig, RecordFingerprint, TlsMode, http,
     models::{
-        ApplicationInfo, ClientAction, ClientDetail, ClientSummary, DeviceAction, DeviceDetail,
-        DeviceStatistics, DeviceSummary, FirewallPolicy, FirewallZone, GuestActionResponse,
+        ApplicationInfo, ClientAction, ClientDetail, DeviceAction, GuestActionResponse,
         GuestAuthorizationLimits, Page, PageRequest, PortAction, SiteSummary, VoucherCreate,
-        VoucherCreateResponse, VoucherDetails,
+        VoucherCreateResponse,
     },
 };
 
@@ -300,7 +299,7 @@ impl IntegrationClient {
             InventoryDetailKind::Client => {
                 self.get_json(&["sites", site_id, "clients", id], &[]).await
             }
-            InventoryDetailKind::Device => self.device_detail_raw(site_id, id).await,
+            InventoryDetailKind::Device => self.device_detail(site_id, id).await,
             InventoryDetailKind::DeviceStatistics => {
                 self.get_json(
                     &["sites", site_id, "devices", id, "statistics", "latest"],
@@ -374,16 +373,12 @@ impl IntegrationClient {
         .map(|(record, _, _)| record)
     }
 
-    /// Read the full adopted device record for mutation readback.
+    /// Read the full adopted device record.
     ///
     /// # Errors
     ///
     /// Returns an [`ApiError`] when the request or decoding fails.
-    pub async fn device_detail_raw(
-        &self,
-        site_id: &str,
-        device_id: &str,
-    ) -> Result<Value, ApiError> {
+    pub async fn device_detail(&self, site_id: &str, device_id: &str) -> Result<Value, ApiError> {
         self.get_json(&["sites", site_id, "devices", device_id], &[])
             .await
     }
@@ -648,8 +643,9 @@ impl IntegrationClient {
             .await?;
         let status = response.status().as_u16();
         let bytes = http::read_body(response).await?;
-        let record = serde_json::from_slice(&bytes)
-            .map_err(|error| crate::error::decode_failure(&error, &bytes))?;
+        let record = serde_json::from_slice(&bytes).map_err(|error| {
+            crate::error::decode_failure(&format_args!("HTTP {status}: {error}"), &bytes)
+        })?;
         Ok((status, record))
     }
 
@@ -690,8 +686,9 @@ impl IntegrationClient {
             .await?;
         let status = response.status().as_u16();
         let bytes = http::read_body(response).await?;
-        let record = serde_json::from_slice(&bytes)
-            .map_err(|error| crate::error::decode_failure(&error, &bytes))?;
+        let record = serde_json::from_slice(&bytes).map_err(|error| {
+            crate::error::decode_failure(&format_args!("HTTP {status}: {error}"), &bytes)
+        })?;
         Ok((status, record))
     }
 
@@ -709,8 +706,9 @@ impl IntegrationClient {
             .await?;
         let status = response.status().as_u16();
         let bytes = http::read_body(response).await?;
-        let record = serde_json::from_slice(&bytes)
-            .map_err(|error| crate::error::decode_failure(&error, &bytes))?;
+        let record = serde_json::from_slice(&bytes).map_err(|error| {
+            crate::error::decode_failure(&format_args!("HTTP {status}: {error}"), &bytes)
+        })?;
         Ok((status, record))
     }
 
@@ -890,26 +888,8 @@ impl IntegrationClient {
     /// # Errors
     ///
     /// Returns an [`ApiError`] when the request or decoding fails.
-    pub async fn devices(
-        &self,
-        site_id: &str,
-        page: PageRequest,
-    ) -> Result<Page<DeviceSummary>, ApiError> {
+    pub async fn devices(&self, site_id: &str, page: PageRequest) -> Result<Page<Value>, ApiError> {
         self.get_json(&["sites", site_id, "devices"], &page_query(page))
-            .await
-    }
-
-    /// Full detail for one device, including port and radio tables.
-    ///
-    /// # Errors
-    ///
-    /// Returns an [`ApiError`] when the request or decoding fails.
-    pub async fn device_detail(
-        &self,
-        site_id: &str,
-        device_id: &str,
-    ) -> Result<DeviceDetail, ApiError> {
-        self.get_json(&["sites", site_id, "devices", device_id], &[])
             .await
     }
 
@@ -922,7 +902,7 @@ impl IntegrationClient {
         &self,
         site_id: &str,
         device_id: &str,
-    ) -> Result<DeviceStatistics, ApiError> {
+    ) -> Result<Value, ApiError> {
         self.get_json(
             &[
                 "sites",
@@ -986,11 +966,7 @@ impl IntegrationClient {
     /// # Errors
     ///
     /// Returns an [`ApiError`] when the request or decoding fails.
-    pub async fn clients(
-        &self,
-        site_id: &str,
-        page: PageRequest,
-    ) -> Result<Page<ClientSummary>, ApiError> {
+    pub async fn clients(&self, site_id: &str, page: PageRequest) -> Result<Page<Value>, ApiError> {
         self.get_json(&["sites", site_id, "clients"], &page_query(page))
             .await
     }
@@ -1021,9 +997,13 @@ impl IntegrationClient {
         site_id: &str,
         client_id: &str,
     ) -> Result<(ClientDetail, BoundedMessage), ApiError> {
-        self.get_json_with_response(&["sites", site_id, "clients", client_id], &[])
-            .await
-            .map(|(detail, bytes)| (detail, BoundedMessage::from_controller_bytes(&bytes)))
+        let (record, bytes): (Value, _) = self
+            .get_json_with_response(&["sites", site_id, "clients", client_id], &[])
+            .await?;
+        let mut detail: ClientDetail = serde_json::from_value(record.clone())
+            .map_err(|error| crate::error::decode_failure(&error, &bytes))?;
+        detail.record = record;
+        Ok((detail, BoundedMessage::from_controller_bytes(&bytes)))
     }
 
     /// Authorize one guest with optional access limits. Never retried.
@@ -1082,39 +1062,8 @@ impl IntegrationClient {
         Ok((result, status, bytes))
     }
 
-    /// # Errors
-    ///
-    /// Returns an [`ApiError`] when the request or decoding fails.
-    pub async fn vouchers(
-        &self,
-        site_id: &str,
-        page: PageRequest,
-    ) -> Result<Page<VoucherDetails>, ApiError> {
-        self.vouchers_with_response(site_id, page)
-            .await
-            .map(|(page, _)| page)
-    }
-
-    /// Read a voucher page and retain its complete accepted response for
-    /// caller-side page validation.
-    ///
-    /// # Errors
-    ///
-    /// Returns an [`ApiError`] when the request or decoding fails.
-    pub async fn vouchers_with_response(
-        &self,
-        site_id: &str,
-        page: PageRequest,
-    ) -> Result<(Page<VoucherDetails>, BoundedMessage), ApiError> {
-        self.get_json_with_response(
-            &["sites", site_id, "hotspot", "vouchers"],
-            &page_query(page),
-        )
-        .await
-        .map(|(page, bytes)| (page, BoundedMessage::from_controller_bytes(&bytes)))
-    }
-
-    /// Read one filtered voucher page with every controller record field.
+    /// Read one voucher page with every controller record field, filtered when
+    /// the caller names a filter.
     ///
     /// # Errors
     ///
@@ -1162,11 +1111,7 @@ impl IntegrationClient {
     /// # Errors
     ///
     /// Returns an [`ApiError`] when the request or decoding fails.
-    pub async fn voucher(
-        &self,
-        site_id: &str,
-        voucher_id: &str,
-    ) -> Result<VoucherDetails, ApiError> {
+    pub async fn voucher(&self, site_id: &str, voucher_id: &str) -> Result<Value, ApiError> {
         self.voucher_with_response(site_id, voucher_id)
             .await
             .map(|(voucher, _)| voucher)
@@ -1182,7 +1127,7 @@ impl IntegrationClient {
         &self,
         site_id: &str,
         voucher_id: &str,
-    ) -> Result<(VoucherDetails, BoundedMessage), ApiError> {
+    ) -> Result<(Value, BoundedMessage), ApiError> {
         self.get_json_with_response(&["sites", site_id, "hotspot", "vouchers", voucher_id], &[])
             .await
             .map(|(voucher, bytes)| (voucher, BoundedMessage::from_controller_bytes(&bytes)))
@@ -1218,8 +1163,9 @@ impl IntegrationClient {
         let (status, bytes) = self
             .post_action(&["sites", site_id, "hotspot", "vouchers"], request)
             .await?;
-        let created = serde_json::from_slice(&bytes)
-            .map_err(|error| crate::error::decode_failure(&error, &bytes))?;
+        let created = serde_json::from_slice(&bytes).map_err(|error| {
+            crate::error::decode_failure(&format_args!("HTTP {status}: {error}"), &bytes)
+        })?;
         Ok((created, status, bytes))
     }
 
@@ -1255,7 +1201,7 @@ impl IntegrationClient {
         &self,
         site_id: &str,
         page: PageRequest,
-    ) -> Result<Page<FirewallZone>, ApiError> {
+    ) -> Result<Page<Value>, ApiError> {
         self.get_json(&["sites", site_id, "firewall", "zones"], &page_query(page))
             .await
     }
@@ -1267,7 +1213,7 @@ impl IntegrationClient {
         &self,
         site_id: &str,
         page: PageRequest,
-    ) -> Result<Page<FirewallPolicy>, ApiError> {
+    ) -> Result<Page<Value>, ApiError> {
         self.get_json(
             &["sites", site_id, "firewall", "policies"],
             &page_query(page),
@@ -1307,9 +1253,11 @@ impl IntegrationClient {
             }
             Err(error) => return Err(error),
         };
+        let status = response.status().as_u16();
         let bytes = http::read_body(response).await?;
-        let value = serde_json::from_slice(&bytes)
-            .map_err(|error| crate::error::decode_failure(&error, &bytes))?;
+        let value = serde_json::from_slice(&bytes).map_err(|error| {
+            crate::error::decode_failure(&format_args!("HTTP {status}: {error}"), &bytes)
+        })?;
         Ok((value, bytes))
     }
 
@@ -1336,8 +1284,9 @@ impl IntegrationClient {
             .await?;
         let status = response.status().as_u16();
         let bytes = http::read_body(response).await?;
-        let result = serde_json::from_slice(&bytes)
-            .map_err(|error| crate::error::decode_failure(&error, &bytes))?;
+        let result = serde_json::from_slice(&bytes).map_err(|error| {
+            crate::error::decode_failure(&format_args!("HTTP {status}: {error}"), &bytes)
+        })?;
         Ok((result, status, bytes))
     }
 
@@ -1393,10 +1342,12 @@ impl IntegrationClient {
                 &["sites", site_id, "firewall", "policies", policy_id],
             )?)
             .await?;
+        let status = response.status().as_u16();
         let bytes = http::read_body(response).await?;
         let record: std::collections::BTreeMap<String, Box<serde_json::value::RawValue>> =
-            serde_json::from_slice(&bytes)
-                .map_err(|error| crate::error::decode_failure(&error, &bytes))?;
+            serde_json::from_slice(&bytes).map_err(|error| {
+                crate::error::decode_failure(&format_args!("HTTP {status}: {error}"), &bytes)
+            })?;
         let fingerprint = RecordFingerprint::from_raw_record(&record);
         Ok((
             record,

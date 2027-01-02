@@ -257,7 +257,7 @@ async fn large_application_rankings_name_every_row() {
             }))
         })
         // Ceiling of rows / 50 for each query below.
-        .expect(1 + 1 + 2 + 6 + 7)
+        .expect(7 + 1 + 2 + 6 + 7)
         .mount(&server)
         .await;
     Mock::given(method("GET"))
@@ -271,7 +271,7 @@ async fn large_application_rankings_name_every_row() {
         .mount(&server)
         .await;
     for (top, returned) in [
-        (None, 10),
+        (None, 301),
         (Some(50), 50),
         (Some(51), 51),
         (Some(300), 300),

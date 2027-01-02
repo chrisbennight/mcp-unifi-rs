@@ -116,8 +116,8 @@ pub enum SettingsError {
         variable: &'static str,
         message: String,
     },
-    #[error("secret environment variable {0} {1}")]
-    SecretEnvironment(&'static str, &'static str),
+    #[error("secret environment variable {0}: {1}")]
+    SecretEnvironment(&'static str, String),
     #[error(transparent)]
     Auth(#[from] AuthConfigError),
 }
@@ -271,10 +271,10 @@ fn authentik_settings(
             Ok(value) if value.is_empty() => None,
             Ok(value) => Some(value),
             Err(env::VarError::NotPresent) => None,
-            Err(env::VarError::NotUnicode(_)) => {
+            Err(error) => {
                 return Err(SettingsError::Invalid {
                     variable,
-                    message: "value is not valid Unicode".into(),
+                    message: error.to_string(),
                 });
             }
         });
@@ -438,10 +438,10 @@ fn surface_from_environment(
     let value = match environment("UNIFI_MCP_SURFACE") {
         Ok(value) => value,
         Err(env::VarError::NotPresent) => String::new(),
-        Err(env::VarError::NotUnicode(_)) => {
+        Err(error) => {
             return Err(SettingsError::Invalid {
                 variable: "UNIFI_MCP_SURFACE",
-                message: "value is not valid Unicode".into(),
+                message: error.to_string(),
             });
         }
     };
@@ -527,7 +527,7 @@ fn protect_from_environment(
         (Some(_), None) => {
             return Err(SettingsError::SecretEnvironment(
                 "UNIFI_MCP_PROTECT_PASSWORD",
-                "is not set",
+                "is not set".into(),
             ));
         }
         (None, Some(_)) => {
@@ -681,16 +681,8 @@ fn required_secret(
     environment: &EnvironmentLookup<'_>,
     variable: &'static str,
 ) -> Result<Zeroizing<String>, SettingsError> {
-    let value = environment(variable).map_err(|error| {
-        // The lookup error holds the value itself, so it is named, not shown.
-        SettingsError::SecretEnvironment(
-            variable,
-            match error {
-                env::VarError::NotPresent => "is not set",
-                env::VarError::NotUnicode(_) => "is not valid Unicode",
-            },
-        )
-    })?;
+    let value = environment(variable)
+        .map_err(|error| SettingsError::SecretEnvironment(variable, error.to_string()))?;
     validate_secret(variable, value)
 }
 
@@ -702,9 +694,9 @@ fn optional_secret(
         Ok(value) if value.is_empty() => Ok(None),
         Ok(value) => validate_secret(variable, value).map(Some),
         Err(env::VarError::NotPresent) => Ok(None),
-        Err(env::VarError::NotUnicode(_)) => Err(SettingsError::SecretEnvironment(
+        Err(error) => Err(SettingsError::SecretEnvironment(
             variable,
-            "is not valid Unicode",
+            error.to_string(),
         )),
     }
 }
@@ -714,7 +706,10 @@ fn validate_secret(
     value: String,
 ) -> Result<Zeroizing<String>, SettingsError> {
     if value.is_empty() {
-        return Err(SettingsError::SecretEnvironment(variable, "is empty"));
+        return Err(SettingsError::SecretEnvironment(
+            variable,
+            "is empty".into(),
+        ));
     }
     Ok(Zeroizing::new(value))
 }
@@ -1149,6 +1144,21 @@ mod tests {
                 ..
             })
         ));
+    }
+
+    #[test]
+    fn an_unreadable_secret_reports_the_complete_lookup_error() {
+        let unreadable = || {
+            env::VarError::NotUnicode(std::os::unix::ffi::OsStringExt::from_vec(vec![0x66, 0xff]))
+        };
+        let environment = |variable: &'static str| match variable {
+            "UNIFI_MCP_GATEWAY_BEARER_CURRENT" => Err(unreadable()),
+            other => complete_environment(other),
+        };
+        let error = Settings::from_environment(&environment)
+            .err()
+            .expect("unreadable");
+        assert!(error.to_string().contains(&unreadable().to_string()));
     }
 
     #[test]

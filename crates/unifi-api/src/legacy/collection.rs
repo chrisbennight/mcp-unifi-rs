@@ -120,7 +120,7 @@ impl LegacyClient {
             }
             other => other,
         };
-        let bytes = match read {
+        let (status, bytes) = match read {
             Err(
                 error @ (ApiError::Status {
                     status: 404 | 405, ..
@@ -138,13 +138,15 @@ impl LegacyClient {
         };
         serde_json::from_slice(&bytes)
             .map(ActivityRead::Reported)
-            .map_err(|error| crate::error::decode_failure(&error, &bytes))
+            .map_err(|error| {
+                crate::error::decode_failure(&format_args!("HTTP {status}: {error}"), &bytes)
+            })
     }
     async fn collect_wan_bytes(
         &self,
         site: &str,
         body: &serde_json::Value,
-    ) -> Result<Vec<u8>, ApiError> {
+    ) -> Result<(u16, Vec<u8>), ApiError> {
         let (status, bytes) = self
             .execute_bytes(
                 RequestClass::IdempotentRead,
@@ -161,6 +163,6 @@ impl LegacyClient {
                 &bytes,
             ));
         }
-        Ok(bytes)
+        Ok((status, bytes))
     }
 }

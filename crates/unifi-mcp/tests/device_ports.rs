@@ -356,6 +356,7 @@ async fn malformed_values_do_not_fail_the_report_or_pose_as_zero() {
              "port_poe": true, "poe_enable": true, "poe_power": ""},
             {"port_idx": 2, "up": true, "speed": 2500, "port_poe": true, "poe_enable": true,
              "poe_power": "oops"},
+            {"port_idx": 3, "up": "yes", "media": 7},
         ],
     });
     let server = console(&json!([record])).await;
@@ -383,6 +384,7 @@ async fn malformed_values_do_not_fail_the_report_or_pose_as_zero() {
     assert_eq!(first["unrecognizedValues"]["rx_errors"], "n/a");
     assert_eq!(first["problemIndicators"], json!(["txErrors"]));
     assert_eq!(port(&output, 2)["unrecognizedValues"]["poe_power"], "oops");
+    assert_eq!(port(&output, 3)["record"], record["port_table"][2]);
 }
 
 #[tokio::test]

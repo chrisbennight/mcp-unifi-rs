@@ -393,7 +393,8 @@ async fn guest_status_reports_current_grant_and_usage() {
         1,
     )
     .await;
-    let current = detail(true, Some(&grant("2026-09-28T00:00:00Z")));
+    let mut current = detail(true, Some(&grant("2026-09-28T00:00:00Z")));
+    current["access"]["authorization"]["usage"]["bytes"] = serde_json::json!("many");
     mount_detail(&server, &current, &current).await;
 
     let output = handler_for(&server)
@@ -406,8 +407,7 @@ async fn guest_status_reports_current_grant_and_usage() {
         .structured_content
         .expect("structured");
     assert_eq!(output["authorized"], true);
-    assert_eq!(output["authorization"]["dataUsageLimitMBytes"], 500);
-    assert_eq!(output["authorization"]["usage"]["bytes"], 10);
+    assert_eq!(output["record"], current);
 }
 
 #[tokio::test]

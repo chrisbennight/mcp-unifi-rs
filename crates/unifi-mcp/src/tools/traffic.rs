@@ -2,7 +2,7 @@
 
 use schemars::JsonSchema;
 use serde::Serialize;
-use unifi_api::models::ActiveClient;
+use serde_json::Value;
 
 #[derive(Debug, Clone, Copy, Serialize, JsonSchema, PartialEq, Eq)]
 #[serde(rename_all = "camelCase")]
@@ -93,26 +93,30 @@ pub(super) struct ClientCounterCoverage {
     pub fields: &'static str,
 }
 
-pub(super) fn client_counters(
-    client: &ActiveClient,
-) -> (Option<u64>, Option<u64>, ClientCounterCoverage) {
+/// Which counter pair a client record carries, and whether it is complete.
+pub(super) fn client_counters(client: &Value) -> ClientCounterCoverage {
+    let reported = |key: &str| !client[key].is_null();
     // Never combine fields from different counter families: they may reset
     // independently. Prefer a reported wired pair only for known wired clients.
-    let (tx, rx, fields) = if client.is_wired == Some(true)
-        && (client.wired_tx_bytes.is_some() || client.wired_rx_bytes.is_some())
+    let (tx, rx, fields) = if client["is_wired"] == true
+        && (reported("wired-tx_bytes") || reported("wired-rx_bytes"))
     {
         (
-            client.wired_tx_bytes,
-            client.wired_rx_bytes,
+            reported("wired-tx_bytes"),
+            reported("wired-rx_bytes"),
             "wired-tx_bytes, wired-rx_bytes",
         )
     } else {
-        (client.tx_bytes, client.rx_bytes, "tx_bytes, rx_bytes")
+        (
+            reported("tx_bytes"),
+            reported("rx_bytes"),
+            "tx_bytes, rx_bytes",
+        )
     };
     let status = match (tx, rx) {
-        (Some(_), Some(_)) => CoverageStatus::Reported,
-        (None, None) => CoverageStatus::Unavailable,
+        (true, true) => CoverageStatus::Reported,
+        (false, false) => CoverageStatus::Unavailable,
         _ => CoverageStatus::Partial,
     };
-    (tx, rx, ClientCounterCoverage { status, fields })
+    ClientCounterCoverage { status, fields }
 }

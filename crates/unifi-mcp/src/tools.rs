@@ -25,9 +25,8 @@ use unifi_api::{
     SiteInventoryKind, SwitchingDetailKind,
     capability::{self, FirewallGeneration},
     models::{
-        ActiveClient, ClientDetail, DeviceStatistics, DeviceSummary, DpiAvailability,
-        GuestAuthorization, GuestAuthorizationLimits, PageRequest, PortForward, PortForwardPatch,
-        Voucher, VoucherCreate, VoucherDetails, WlanConf, WlanPatch,
+        ClientDetail, DpiAvailability, GuestAuthorization, GuestAuthorizationLimits, PageRequest,
+        PortForward, PortForwardPatch, Voucher, VoucherCreate, WlanConf, WlanPatch,
     },
     protect::{
         ProtectArmRoute, ProtectBootstrap, ProtectCamera, ProtectCameraFeatureFlags,
@@ -123,7 +122,6 @@ const DEFAULT_EVENT_WINDOW_HOURS: u32 = 24;
 
 /// Statistics defaults.
 const DEFAULT_WAN_REPORT_HOURS: u32 = 24;
-const DEFAULT_TOP_APPLICATIONS: usize = 10;
 
 // ---------------------------------------------------------------------------
 // Inputs and outputs
@@ -133,25 +131,15 @@ const DEFAULT_TOP_APPLICATIONS: usize = 10;
 #[serde(deny_unknown_fields)]
 struct EmptyInput {}
 
-/// One subsystem row of controller-reported health.
-#[derive(Debug, Clone, Serialize, JsonSchema, PartialEq, Eq)]
-#[serde(rename_all = "camelCase")]
-struct SubsystemHealth {
-    /// Subsystem name as reported by the controller, such as `wan` or `wlan`.
-    subsystem: String,
-    /// Controller-reported status word, such as `ok` or `warning`.
-    status: String,
-}
-
-#[derive(Debug, Clone, Serialize, JsonSchema, PartialEq, Eq)]
+#[derive(Debug, Clone, Serialize, JsonSchema, PartialEq)]
 #[serde(rename_all = "camelCase")]
 struct NetworkOverviewOutput {
     /// Operator-chosen controller name from server configuration.
     controller: String,
     /// `UniFi` Network application version.
     application_version: String,
-    /// Controller-reported health per subsystem; unnamed rows are dropped.
-    subsystems: Vec<SubsystemHealth>,
+    /// Controller-reported health records, one per subsystem.
+    subsystems: Vec<Value>,
     /// System-log totals for the last 24 hours, not outstanding alarms.
     recent_events: RecentEventCounts,
     /// Total adopted devices on the site.
@@ -171,14 +159,6 @@ struct RecentEventCounts {
     total: u64,
     /// Controller-reported total with `HIGH` or `VERY_HIGH` severity.
     high_severity: u64,
-}
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize, JsonSchema, Default)]
-#[serde(rename_all = "lowercase")]
-enum DetailLevel {
-    #[default]
-    Concise,
-    Full,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize, JsonSchema)]
@@ -206,9 +186,6 @@ struct ClientsSearchInput {
     #[serde(default = "default_search_limit")]
     #[schemars(range(min = 1))]
     limit: usize,
-    /// Concise identity-and-connection rows, or full association detail.
-    #[serde(default)]
-    detail: DetailLevel,
 }
 
 fn default_search_limit() -> usize {
@@ -340,64 +317,23 @@ struct DeviceSelectorInput {
     device: String,
 }
 
-/// One client row; association fields populate only at `full` detail.
-#[derive(Debug, Clone, Serialize, JsonSchema, PartialEq)]
-#[serde(rename_all = "camelCase")]
-struct ClientRow {
-    #[serde(skip_serializing_if = "Option::is_none")]
-    counter_coverage: Option<ClientCounterCoverage>,
-    /// Operator alias when set, otherwise the reported hostname.
-    name: Option<String>,
-    hostname: Option<String>,
-    mac: Option<String>,
-    ip: Option<String>,
-    /// `wired`, `wireless`, or `unknown` when the controller omits the type.
-    connection: &'static str,
-    ssid: Option<String>,
-    vlan: Option<u16>,
-    /// Resolved uplink access point name; wireless only.
-    #[serde(skip_serializing_if = "Option::is_none")]
-    ap_name: Option<String>,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    signal_dbm: Option<i32>,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    network: Option<String>,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    oui: Option<String>,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    uptime_seconds: Option<u64>,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    tx_bytes: Option<u64>,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    rx_bytes: Option<u64>,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    fixed_ip: Option<String>,
-}
-
 #[derive(Debug, Clone, Serialize, JsonSchema, PartialEq)]
 #[serde(rename_all = "camelCase")]
 struct ClientsSearchOutput {
     /// Why access point names may be missing.
     #[serde(skip_serializing_if = "Option::is_none")]
     read_error: Option<String>,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    counter_semantics: Option<CounterSemantics>,
-    clients: Vec<ClientRow>,
+    counter_semantics: CounterSemantics,
+    /// Complete controller records. A wired client can carry separate
+    /// `wired-tx_bytes` and `wired-rx_bytes` counters.
+    clients: Vec<Value>,
+    /// Access point names for the `ap_mac` values in these records.
+    access_point_names: BTreeMap<String, String>,
     /// Total rows matching the filters before pagination.
     total_matches: u64,
     /// Offset of the next page when more rows remain.
     #[serde(skip_serializing_if = "Option::is_none")]
     next_offset: Option<usize>,
-}
-
-#[derive(Debug, Clone, Serialize, JsonSchema, PartialEq)]
-#[serde(rename_all = "camelCase")]
-struct ClientEvent {
-    /// Epoch milliseconds.
-    time: Option<u64>,
-    key: Option<String>,
-    /// Bounded controller-reported message text; untrusted.
-    message: Option<String>,
 }
 
 #[derive(Debug, Clone, Serialize, JsonSchema, PartialEq)]
@@ -408,57 +344,27 @@ struct ClientContextOutput {
     read_error: Option<String>,
     counter_coverage: ClientCounterCoverage,
     counter_semantics: CounterSemantics,
-    name: Option<String>,
-    hostname: Option<String>,
-    mac: Option<String>,
-    oui: Option<String>,
-    /// `wired`, `wireless`, or `unknown` when the controller omits the type.
-    connection: &'static str,
-    ssid: Option<String>,
-    vlan: Option<u16>,
-    network: Option<String>,
+    /// Complete controller record.
+    #[schemars(extend("type" = "object"))]
+    client: Value,
+    /// Name of the access point in the record's `ap_mac`.
     ap_name: Option<String>,
-    ap_mac: Option<String>,
-    channel: Option<u16>,
-    radio: Option<String>,
-    signal_dbm: Option<i32>,
-    rssi: Option<i32>,
-    uptime_seconds: Option<u64>,
-    /// Epoch seconds.
-    last_seen: Option<u64>,
-    ip: Option<String>,
-    use_fixed_ip: Option<bool>,
-    fixed_ip: Option<String>,
-    tx_bytes: Option<u64>,
-    rx_bytes: Option<u64>,
-    /// Up to 20 events for this client from a 200-row site-wide system-log
-    /// scan over the last 24 hours, newest first.
-    recent_events: Vec<ClientEvent>,
-    /// Present when the controller reports additional site-wide rows or
-    /// more than 20 events matched this client.
+    /// Events for this client in the scanned site-wide system log of the last
+    /// 24 hours, newest first.
+    recent_events: Vec<EventRow>,
+    /// Present when the controller reports site-wide rows beyond the scan.
     #[serde(skip_serializing_if = "Option::is_none")]
     recent_events_truncated: Option<bool>,
 }
 
-#[derive(Debug, Clone, Serialize, JsonSchema, PartialEq, Eq)]
-#[serde(rename_all = "camelCase")]
-struct DeviceRow {
-    id: String,
-    name: Option<String>,
-    model: Option<String>,
-    mac: Option<String>,
-    ip: Option<String>,
-    state: Option<String>,
-    firmware_version: Option<String>,
-}
-
-#[derive(Debug, Clone, Serialize, JsonSchema, PartialEq, Eq)]
+#[derive(Debug, Clone, Serialize, JsonSchema, PartialEq)]
 #[serde(rename_all = "camelCase")]
 struct DevicesSearchOutput {
     /// Why devices may be missing: a later inventory page failed.
     #[serde(skip_serializing_if = "Option::is_none")]
     read_error: Option<String>,
-    devices: Vec<DeviceRow>,
+    /// Complete controller records.
+    devices: Vec<Value>,
     /// Total rows matching the filters before pagination. Scoped to the
     /// complete inventory.
     total_matches: u64,
@@ -469,53 +375,18 @@ struct DevicesSearchOutput {
 
 #[derive(Debug, Clone, Serialize, JsonSchema, PartialEq)]
 #[serde(rename_all = "camelCase")]
-struct DeviceStatisticsView {
-    uptime_seconds: Option<u64>,
-    cpu_utilization_pct: Option<f64>,
-    memory_utilization_pct: Option<f64>,
-    uplink_tx_rate_bps: Option<u64>,
-    uplink_rx_rate_bps: Option<u64>,
-}
-
-#[derive(Debug, Clone, Serialize, JsonSchema, PartialEq, Eq)]
-#[serde(rename_all = "camelCase")]
-struct DevicePortRow {
-    idx: Option<u32>,
-    state: Option<String>,
-    connector: Option<String>,
-    speed_mbps: Option<u32>,
-}
-
-#[derive(Debug, Clone, Serialize, JsonSchema, PartialEq)]
-#[serde(rename_all = "camelCase")]
-struct DeviceRadioRow {
-    wlan_standard: Option<String>,
-    frequency_ghz: Option<f64>,
-    channel: Option<u32>,
-    channel_width_mhz: Option<u32>,
-}
-
-#[derive(Debug, Clone, Serialize, JsonSchema, PartialEq)]
-#[serde(rename_all = "camelCase")]
 struct DeviceStatusOutput {
-    id: String,
-    name: Option<String>,
-    model: Option<String>,
-    mac: Option<String>,
-    ip: Option<String>,
-    state: Option<String>,
-    firmware_version: Option<String>,
-    /// Absent when the statistics read fails, such as for an offline
-    /// device; identity and state above remain authoritative.
+    /// Complete controller record, with port and radio tables.
+    #[schemars(extend("type" = "object"))]
+    device: Value,
+    /// Complete latest statistics record. Absent when that read fails, such as
+    /// for an offline device; the device record remains authoritative.
     #[serde(skip_serializing_if = "Option::is_none")]
-    statistics: Option<DeviceStatisticsView>,
+    #[schemars(extend("type" = ["object", "null"]))]
+    statistics: Option<Value>,
     /// Controller error from the optional statistics read, if that read failed.
     #[serde(skip_serializing_if = "Option::is_none")]
     statistics_error: Option<String>,
-    /// Summarized port table, bounded.
-    ports: Vec<DevicePortRow>,
-    /// Summarized radio table, bounded.
-    radios: Vec<DeviceRadioRow>,
 }
 
 #[derive(Debug, Deserialize, JsonSchema)]
@@ -553,11 +424,8 @@ struct CameraSelectorInput {
 struct CameraStatusInput {
     /// Camera id, exact reported name, or display name from `cameras_search`.
     camera: String,
-    /// Include the complete local bootstrap camera record.
-    #[serde(default)]
-    include_details: bool,
-    /// Top-level fields to include from the local bootstrap camera record.
-    /// Use this to keep the response small when only a few fields are needed.
+    /// Top-level fields of the local camera record to return in `details`
+    /// instead of the complete `localRecord`.
     detail_fields: Option<Vec<String>>,
 }
 
@@ -628,6 +496,7 @@ struct ProtectDevicesStatusInput {
 #[serde(rename_all = "camelCase")]
 struct ProtectDevicesStatusOutput {
     kind: ProtectDeviceKind,
+    #[schemars(extend("type" = "object"))]
     device: Value,
 }
 
@@ -2058,7 +1927,15 @@ struct CameraView {
     features: Option<CameraFeaturesView>,
     #[serde(skip_serializing_if = "Option::is_none")]
     connection: Option<CameraConnectionView>,
-    /// Original local camera fields, included only when requested by status.
+    /// Complete camera record from the official API.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[schemars(extend("type" = ["object", "null"]))]
+    record: Option<Value>,
+    /// Complete camera record from the optional local session.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[schemars(extend("type" = ["object", "null"]))]
+    local_record: Option<Value>,
+    /// The local record fields a status call named in `detailFields`.
     #[serde(skip_serializing_if = "Option::is_none")]
     details: Option<Map<String, Value>>,
     /// Whether optional local data enriched this row.
@@ -2206,6 +2083,13 @@ struct RecorderView {
     #[serde(skip_serializing_if = "Option::is_none")]
     storage: Option<RecorderStorageView>,
     enriched: bool,
+    /// Complete recorder record from the official API.
+    #[schemars(extend("type" = "object"))]
+    record: Value,
+    /// Complete recorder record from the optional local session.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[schemars(extend("type" = ["object", "null"]))]
+    local_record: Option<Value>,
 }
 
 #[derive(Debug, Clone, Serialize, JsonSchema, PartialEq)]
@@ -2316,7 +2200,8 @@ struct CameraReferenceView {
 struct CameraInventory {
     application_version: String,
     cameras: Vec<CameraView>,
-    public_nvr: Option<ProtectNvr>,
+    /// The official recorder and its complete record.
+    public_nvr: Option<(ProtectNvr, Value)>,
     local_bootstrap: Option<ProtectBootstrap>,
     local_state: LocalEnrichmentState,
     local_error: Option<ApiError>,
@@ -2378,11 +2263,8 @@ struct ProtectEventsInput {
     #[serde(default = "default_search_limit")]
     #[schemars(range(min = 1))]
     limit: usize,
-    /// Include the controller's complete record for every returned event.
-    /// Omitted or false keeps search pages compact.
-    include_details: Option<bool>,
-    /// Select named controller fields instead of the full record.
-    /// This also enables details when `includeDetails` is omitted.
+    /// Return only these controller fields in `details` instead of the
+    /// complete record.
     detail_fields: Option<Vec<String>>,
 }
 
@@ -2403,9 +2285,8 @@ struct ProtectEventView {
     #[serde(skip_serializing_if = "Option::is_none")]
     camera_name: Option<String>,
     detection_types: Vec<String>,
-    /// Complete event fields exactly as the controller returned them, when requested.
-    #[serde(skip_serializing_if = "Option::is_none")]
-    details: Option<serde_json::Map<String, Value>>,
+    /// Event fields exactly as the controller returned them.
+    details: serde_json::Map<String, Value>,
 }
 
 #[derive(Debug, Clone, Serialize, JsonSchema, PartialEq, Eq)]
@@ -3332,13 +3213,6 @@ enum NetworksSection {
 
 #[derive(Debug, Clone, Serialize, JsonSchema, PartialEq, Eq)]
 #[serde(rename_all = "camelCase")]
-struct ZoneView {
-    id: String,
-    name: Option<String>,
-}
-
-#[derive(Debug, Clone, Serialize, JsonSchema, PartialEq, Eq)]
-#[serde(rename_all = "camelCase")]
 struct PolicyView {
     id: String,
     name: Option<String>,
@@ -3375,34 +3249,7 @@ struct PortForwardView {
     protocol: Option<String>,
 }
 
-#[derive(Debug, Clone, Serialize, JsonSchema, PartialEq, Eq)]
-#[serde(rename_all = "camelCase")]
-struct TrafficRuleView {
-    id: String,
-    description: Option<String>,
-    enabled: Option<bool>,
-    action: Option<String>,
-    /// What the rule matches, such as `INTERNET`, `DOMAIN`, or `IP`.
-    matching_target: Option<String>,
-    network_id: Option<String>,
-    domains: Vec<String>,
-}
-
-#[derive(Debug, Clone, Serialize, JsonSchema, PartialEq, Eq)]
-#[serde(rename_all = "camelCase")]
-struct TrafficRouteView {
-    id: String,
-    description: Option<String>,
-    enabled: Option<bool>,
-    /// What the route matches, such as `INTERNET`, `DOMAIN`, or `IP`.
-    matching_target: Option<String>,
-    network_id: Option<String>,
-    /// Egress interface the matched traffic is steered onto.
-    interface: Option<String>,
-    domains: Vec<String>,
-}
-
-#[derive(Debug, Clone, Serialize, JsonSchema, PartialEq, Eq)]
+#[derive(Debug, Clone, Serialize, JsonSchema, PartialEq)]
 #[serde(rename_all = "camelCase")]
 struct FirewallReadOutput {
     /// Why zones or policies may be missing: a page of them failed.
@@ -3424,44 +3271,12 @@ struct FirewallReadOutput {
     /// is never a bare empty list. Absent with `generation`.
     #[serde(skip_serializing_if = "Option::is_none")]
     generation_note: Option<&'static str>,
-    zones: Vec<ZoneView>,
-    policies: Vec<PolicyView>,
-    port_forwards: Vec<PortForwardView>,
-    traffic_rules: Vec<TrafficRuleView>,
-    traffic_routes: Vec<TrafficRouteView>,
-}
-
-#[derive(Debug, Clone, Serialize, JsonSchema, PartialEq, Eq)]
-#[serde(rename_all = "camelCase")]
-struct NetworkView {
-    name: Option<String>,
-    purpose: Option<String>,
-    vlan: Option<u16>,
-    subnet: Option<String>,
-    enabled: Option<bool>,
-    dhcp_enabled: Option<bool>,
-    dhcp_start: Option<String>,
-    dhcp_stop: Option<String>,
-}
-
-#[derive(Debug, Clone, Serialize, JsonSchema, PartialEq, Eq)]
-#[serde(rename_all = "camelCase")]
-struct WlanView {
-    /// Stable controller id; `wlans_update` addresses a network by this.
-    id: String,
-    ssid: Option<String>,
-    enabled: Option<bool>,
-    security: Option<String>,
-    hidden: Option<bool>,
-    /// Backing network name resolved from configuration.
-    network: Option<String>,
-    /// Controller-reported passphrase, when present. The gateway classifies
-    /// this tool's result as sensitive.
-    #[serde(skip_serializing_if = "Option::is_none")]
-    passphrase: Option<String>,
-    /// Controller id of the selected RADIUS profile, when set.
-    #[serde(skip_serializing_if = "Option::is_none")]
-    radius_profile_id: Option<String>,
+    /// Every section holds complete controller records.
+    zones: Vec<Value>,
+    policies: Vec<Value>,
+    port_forwards: Vec<Value>,
+    traffic_rules: Vec<Value>,
+    traffic_routes: Vec<Value>,
 }
 
 /// Security modes accepted by the legacy wireless-network API.
@@ -3735,8 +3550,9 @@ struct GuestsAuthorizeOutput {
 struct GuestStatusOutput {
     client: String,
     authorized: bool,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    authorization: Option<GuestAuthorizationView>,
+    /// Complete controller record of the connected client.
+    #[schemars(extend("type" = "object"))]
+    record: Value,
 }
 
 /// What `firewall_policies_update` can change on one zone-based policy.
@@ -3969,9 +3785,9 @@ struct VouchersRevokeMatchingOutput {
 #[serde(rename_all = "camelCase")]
 struct VoucherRevokeOutput {
     voucher_id: String,
-    name: String,
-    expired: bool,
-    authorized_guest_count: u64,
+    /// Complete controller record before the deletion.
+    #[schemars(extend("type" = "object"))]
+    voucher: Value,
     applied: bool,
     #[serde(skip_serializing_if = "Option::is_none")]
     response_status: Option<u16>,
@@ -3991,54 +3807,18 @@ struct VoucherRevokeOutput {
 
 #[derive(Debug, Serialize, JsonSchema)]
 #[serde(rename_all = "camelCase")]
-struct VoucherReadView {
-    id: String,
-    /// Redeemable guest code; classified as sensitive result data.
-    code: String,
-    name: String,
-    created_at: String,
-    expired: bool,
-    authorized_guest_count: u64,
-    time_limit_minutes: u32,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    activated_at: Option<String>,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    expires_at: Option<String>,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    authorized_guest_limit: Option<u64>,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    data_usage_limit_m_bytes: Option<u64>,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    rx_rate_limit_kbps: Option<u64>,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    tx_rate_limit_kbps: Option<u64>,
-}
-
-impl From<VoucherDetails> for VoucherReadView {
-    fn from(voucher: VoucherDetails) -> Self {
-        Self {
-            id: voucher.id,
-            code: voucher.code,
-            name: voucher.name,
-            created_at: voucher.created_at,
-            expired: voucher.expired,
-            authorized_guest_count: voucher.authorized_guest_count,
-            time_limit_minutes: voucher.time_limit_minutes,
-            activated_at: voucher.activated_at,
-            expires_at: voucher.expires_at,
-            authorized_guest_limit: voucher.authorized_guest_limit,
-            data_usage_limit_m_bytes: voucher.data_usage_limit_m_bytes,
-            rx_rate_limit_kbps: voucher.rx_rate_limit_kbps,
-            tx_rate_limit_kbps: voucher.tx_rate_limit_kbps,
-        }
-    }
+struct VoucherStatusOutput {
+    /// Complete controller record, including the redeemable code.
+    #[schemars(extend("type" = "object"))]
+    voucher: Value,
 }
 
 #[derive(Debug, Serialize, JsonSchema)]
 #[serde(rename_all = "camelCase")]
 struct VouchersSearchOutput {
     page_counts: PageCounts,
-    vouchers: Vec<VoucherReadView>,
+    /// Complete controller records, including redeemable codes.
+    vouchers: Vec<Value>,
     offset: u64,
     limit: u64,
     total_count: u64,
@@ -4294,11 +4074,15 @@ struct ClientsControlOutput {
     warnings: Vec<String>,
 }
 
-#[derive(Debug, Clone, Serialize, JsonSchema, PartialEq, Eq)]
+#[derive(Debug, Clone, Serialize, JsonSchema, PartialEq)]
 #[serde(rename_all = "camelCase")]
 struct NetworksReadOutput {
-    networks: Vec<NetworkView>,
-    wlans: Vec<WlanView>,
+    /// Complete controller records.
+    networks: Vec<Value>,
+    /// Complete controller records, including passphrases.
+    wlans: Vec<Value>,
+    /// Network names for the `networkconf_id` values in `wlans`.
+    network_names: BTreeMap<String, Value>,
 }
 
 #[derive(Debug, Deserialize, JsonSchema)]
@@ -4312,34 +4096,13 @@ struct WifiDiagnoseInput {
 #[derive(Debug, Clone, Serialize, JsonSchema, PartialEq)]
 #[serde(rename_all = "camelCase")]
 struct AccessPointHealth {
-    name: Option<String>,
-    mac: Option<String>,
-    state: Option<String>,
-    radios: Vec<DeviceRadioRow>,
+    /// Complete controller record, with the radio table.
+    #[schemars(extend("type" = "object"))]
+    device: Value,
     /// Connected wireless clients associated to this access point.
     clients: u32,
     /// Of those, clients below the weak-signal threshold.
     weak_clients: u32,
-}
-
-#[derive(Debug, Clone, Serialize, JsonSchema, PartialEq, Eq)]
-#[serde(rename_all = "camelCase")]
-struct WeakClientRow {
-    name: Option<String>,
-    mac: Option<String>,
-    ssid: Option<String>,
-    ap_name: Option<String>,
-    signal_dbm: i32,
-    rssi: Option<i32>,
-}
-
-#[derive(Debug, Clone, Serialize, JsonSchema, PartialEq, Eq)]
-#[serde(rename_all = "camelCase")]
-struct RogueApRow {
-    ssid: Option<String>,
-    bssid: Option<String>,
-    channel: Option<u32>,
-    rssi: Option<i32>,
 }
 
 #[derive(Debug, Clone, Serialize, JsonSchema, PartialEq)]
@@ -4351,10 +4114,10 @@ struct WifiDiagnoseOutput {
     /// The threshold the weak-client sections were computed against.
     weak_signal_threshold_dbm: i32,
     access_points: Vec<AccessPointHealth>,
-    /// The weakest-signal clients, worst first, bounded.
-    weak_clients: Vec<WeakClientRow>,
-    /// Neighboring access points reported by the controller, bounded.
-    rogue_aps: Vec<RogueApRow>,
+    /// Complete records of the clients below the threshold, weakest first.
+    weak_clients: Vec<Value>,
+    /// Complete records of neighboring access points.
+    rogue_aps: Vec<Value>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize, JsonSchema)]
@@ -4387,25 +4150,17 @@ struct EventsSearchInput {
     limit: usize,
 }
 
-#[derive(Debug, Clone, Serialize, JsonSchema, PartialEq, Eq)]
+#[derive(Debug, Clone, Serialize, JsonSchema, PartialEq)]
 #[serde(rename_all = "camelCase")]
 struct EventRow {
-    /// Epoch milliseconds.
-    time: u64,
-    key: Option<String>,
-    /// Bounded controller-reported message text; untrusted.
+    /// The record's message with its entity names filled in; untrusted.
     message: Option<String>,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    category: Option<String>,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    severity: Option<String>,
-    /// The client id as the controller reports it: a MAC address, or another
-    /// id for a client such as a VPN user.
-    #[serde(skip_serializing_if = "Option::is_none")]
-    client_mac: Option<String>,
+    /// Complete controller record.
+    #[schemars(extend("type" = "object"))]
+    record: Value,
 }
 
-#[derive(Debug, Clone, Serialize, JsonSchema, PartialEq, Eq)]
+#[derive(Debug, Clone, Serialize, JsonSchema, PartialEq)]
 #[serde(rename_all = "camelCase")]
 struct EventsSearchOutput {
     rows: Vec<EventRow>,
@@ -4437,7 +4192,8 @@ struct StatsQueryInput {
     /// Positive window in hours; defaults to 24. Activity reports end at the
     /// latest completed UTC hour; wanHourly retains its window ending now.
     hours: Option<u32>,
-    /// Positive number of top applications for the DPI report. Defaults to 10.
+    /// Positive number of top applications for the DPI report. All
+    /// applications are returned when this is omitted.
     #[schemars(range(min = 1))]
     top: Option<usize>,
     /// Fixed interval boundaries in epoch milliseconds. Supply both, on UTC
@@ -4751,7 +4507,7 @@ impl ToolSpec {
                 tool::<FirewallPoliciesDeleteInput, FirewallPoliciesDeleteOutput>(self)
             }
             ToolKind::VouchersSearch => tool::<VouchersSearchInput, VouchersSearchOutput>(self),
-            ToolKind::VouchersStatus => tool::<VoucherIdInput, VoucherReadView>(self),
+            ToolKind::VouchersStatus => tool::<VoucherIdInput, VoucherStatusOutput>(self),
             ToolKind::VouchersRevoke => tool::<VoucherRevokeInput, VoucherRevokeOutput>(self),
             ToolKind::VouchersRevokeMatching => {
                 tool::<VouchersRevokeMatchingInput, VouchersRevokeMatchingOutput>(self)
@@ -4973,7 +4729,7 @@ impl UnifiMcp {
         else {
             return self.run(spec, params).await;
         };
-        let refusal = match approval.check(spec, params, principal)? {
+        let refusal = match approval.check(spec, params, principal) {
             Check::Run(call, None) => return self.run(spec, &call).await,
             Check::Run(call, Some(guard)) => {
                 return unifi_api::with_submission_guard(guard, self.run(spec, &call)).await;
@@ -5127,15 +4883,7 @@ impl UnifiMcp {
             .legacy()
             .site_health(self.legacy_site())
             .await
-            .map_err(api_error)?
-            .into_iter()
-            .filter_map(|row| {
-                Some(SubsystemHealth {
-                    subsystem: row.subsystem?,
-                    status: row.status.unwrap_or_else(|| "unknown".to_owned()),
-                })
-            })
-            .collect();
+            .map_err(api_error)?;
         let (window_start, window_end) = log_window(DEFAULT_EVENT_WINDOW_HOURS)?;
         let query = SystemLogQuery::new(window_start, window_end, 1).map_err(api_error)?;
         let total = self
@@ -5202,24 +4950,28 @@ impl UnifiMcp {
 
         let total = clients.len();
         let offset = input.offset;
-        let page: Vec<ActiveClient> = clients.into_iter().skip(offset).take(input.limit).collect();
+        let page: Vec<Value> = clients.into_iter().skip(offset).take(input.limit).collect();
         let next_offset = next_offset(offset, page.len(), total);
 
         // Resolve access point names only when a returned row actually
         // carries an access point to resolve.
-        let (ap_names, read_error) = if page.iter().any(|client| client.ap_mac.is_some()) {
+        let (names, read_error) = if page.iter().any(|client| text(client, "ap_mac").is_some()) {
             self.device_names_by_mac().await
         } else {
             (std::collections::HashMap::new(), None)
         };
-        let rows = page
-            .into_iter()
-            .map(|client| client_row(client, &ap_names, input.detail))
+        let access_point_names = page
+            .iter()
+            .filter_map(|client| {
+                let mac = text(client, "ap_mac")?;
+                Some((mac.to_owned(), names.get(&normalize_mac(mac))?.clone()))
+            })
             .collect();
         structured(ClientsSearchOutput {
             read_error,
-            counter_semantics: (input.detail == DetailLevel::Full).then(CounterSemantics::client),
-            clients: rows,
+            counter_semantics: CounterSemantics::client(),
+            clients: page,
+            access_point_names,
             total_matches: total as u64,
             next_offset,
         })
@@ -5260,12 +5012,12 @@ impl UnifiMcp {
             }
         };
 
-        let (ap_names, read_error) = if client.ap_mac.is_some() {
+        let (ap_names, read_error) = if text(&client, "ap_mac").is_some() {
             self.device_names_by_mac().await
         } else {
             (std::collections::HashMap::new(), None)
         };
-        let client_mac = client.mac.as_deref().map(normalize_mac);
+        let client_mac = text(&client, "mac").map(normalize_mac);
         let (window_start, window_end) = log_window(DEFAULT_EVENT_WINDOW_HOURS)?;
         let query = SystemLogQuery::new(window_start, window_end, self.event_scan_rows())
             .map_err(api_error)?;
@@ -5278,54 +5030,18 @@ impl UnifiMcp {
         let mut matching_events: Vec<_> = scanned_events
             .data
             .into_iter()
-            .map(event_row)
-            .filter(|event| {
-                event.client_mac.as_deref().map(normalize_mac) == client_mac
-                    && client_mac.is_some()
-                    && (window_start..=window_end).contains(&event.time)
-            })
+            .filter(|event| client_mac.is_some() && event_client(event) == client_mac)
             .collect();
-        matching_events.sort_by_key(|event| std::cmp::Reverse(event.time));
-        let recent_events = matching_events
-            .into_iter()
-            .map(|event| ClientEvent {
-                time: Some(event.time),
-                key: event.key,
-                message: event.message,
-            })
-            .collect();
+        matching_events.sort_by_key(|event| std::cmp::Reverse(event["timestamp"].as_u64()));
 
-        let ap_name = client
-            .ap_mac
-            .as_deref()
-            .and_then(|mac| ap_names.get(&normalize_mac(mac)).cloned());
-        let (tx_bytes, rx_bytes, counter_coverage) = client_counters(&client);
         structured(ClientContextOutput {
             read_error,
-            counter_coverage,
+            counter_coverage: client_counters(&client),
             counter_semantics: CounterSemantics::client(),
-            name: client.name.clone().or_else(|| client.hostname.clone()),
-            hostname: client.hostname,
-            mac: client.mac,
-            oui: client.oui,
-            connection: connection_word(client.is_wired),
-            ssid: client.essid,
-            vlan: client.vlan,
-            network: client.network,
-            ap_name,
-            ap_mac: client.ap_mac,
-            channel: client.channel,
-            radio: client.radio,
-            signal_dbm: client.signal,
-            rssi: client.rssi,
-            uptime_seconds: client.uptime,
-            last_seen: client.last_seen,
-            ip: client.ip,
-            use_fixed_ip: client.use_fixedip,
-            fixed_ip: client.fixed_ip,
-            tx_bytes,
-            rx_bytes,
-            recent_events,
+            ap_name: text(&client, "ap_mac")
+                .and_then(|mac| ap_names.get(&normalize_mac(mac)).cloned()),
+            client,
+            recent_events: matching_events.into_iter().map(event_row).collect(),
             recent_events_truncated: recent_events_truncated.then_some(true),
         })
     }
@@ -5348,19 +5064,14 @@ impl UnifiMcp {
         let read_error = error.map(|error| error.message.into_owned());
         devices.retain(|device| device_matches(device, query.as_deref(), state.as_deref()));
         devices.sort_by(|left, right| {
-            sort_key(left.name.as_deref())
-                .cmp(&sort_key(right.name.as_deref()))
-                .then_with(|| left.id.cmp(&right.id))
+            sort_key(text(left, "name"))
+                .cmp(&sort_key(text(right, "name")))
+                .then_with(|| text(left, "id").cmp(&text(right, "id")))
         });
 
         let total = devices.len();
         let offset = input.offset;
-        let rows: Vec<DeviceRow> = devices
-            .into_iter()
-            .skip(offset)
-            .take(input.limit)
-            .map(device_row)
-            .collect();
+        let rows: Vec<Value> = devices.into_iter().skip(offset).take(input.limit).collect();
         let next_offset = next_offset(offset, rows.len(), total);
         structured(DevicesSearchOutput {
             read_error,
@@ -5482,11 +5193,8 @@ impl UnifiMcp {
                 output.readback_error =
                     Some("device readback skipped near request deadline".to_owned());
             } else {
-                match tokio::time::timeout(
-                    budget,
-                    self.integration().device_detail_raw(&site_id, &id),
-                )
-                .await
+                match tokio::time::timeout(budget, self.integration().device_detail(&site_id, &id))
+                    .await
                 {
                     Ok(Ok(after)) => {
                         output.verified =
@@ -5549,7 +5257,7 @@ impl UnifiMcp {
             match tokio::time::timeout(
                 budget,
                 self.integration()
-                    .device_detail_raw(&site_id, &output.device_id),
+                    .device_detail(&site_id, &output.device_id),
             )
             .await
             {
@@ -5569,7 +5277,7 @@ impl UnifiMcp {
     }
 
     /// Resolve an id, MAC, or exact name to exactly one adopted device.
-    pub(super) async fn resolve_device(&self, selector: &str) -> Result<DeviceSummary, McpError> {
+    pub(super) async fn resolve_device(&self, selector: &str) -> Result<Value, McpError> {
         let selector = selector.trim();
         if selector.is_empty() {
             return Err(McpError::invalid_params(
@@ -5612,51 +5320,24 @@ impl UnifiMcp {
         let site_id = self.site_id().await?;
         let detail = self
             .integration()
-            .device_detail(&site_id, &device.id)
+            .device_detail(&site_id, device_id(&device)?)
             .await
             .map_err(api_error)?;
         // Statistics are best-effort by contract: an offline device still
         // reports identity and state, with `statistics` absent.
         let (statistics, statistics_error) = match self
             .integration()
-            .device_statistics(&site_id, &device.id)
+            .device_statistics(&site_id, device_id(&device)?)
             .await
         {
-            Ok(statistics) => (Some(statistics_view(&statistics)), None),
+            Ok(statistics) => (Some(statistics), None),
             Err(error) => (None, Some(error)),
         };
 
-        let interfaces = detail.interfaces.unwrap_or_default();
         structured(DeviceStatusOutput {
-            id: detail.id,
-            name: detail.name,
-            model: detail.model,
-            mac: detail.mac_address,
-            ip: detail.ip_address,
-            state: detail.state,
-            firmware_version: detail.firmware_version,
+            device: detail,
             statistics,
             statistics_error: statistics_error.as_ref().map(ToString::to_string),
-            ports: interfaces
-                .ports
-                .into_iter()
-                .map(|port| DevicePortRow {
-                    idx: port.idx,
-                    state: port.state,
-                    connector: port.connector,
-                    speed_mbps: port.speed_mbps,
-                })
-                .collect(),
-            radios: interfaces
-                .radios
-                .into_iter()
-                .map(|radio| DeviceRadioRow {
-                    wlan_standard: radio.wlan_standard,
-                    frequency_ghz: radio.frequency_g_hz,
-                    channel: radio.channel,
-                    channel_width_mhz: radio.channel_width_m_hz,
-                })
-                .collect(),
         })
     }
 
@@ -5769,7 +5450,7 @@ impl UnifiMcp {
                     .as_deref()
                     .expect("local bootstrap response retained"),
             )?;
-            Some(public_nvr)
+            Some((public_nvr, accepted_record(&nvr_response)?))
         } else {
             None
         };
@@ -5783,6 +5464,15 @@ impl UnifiMcp {
                 camera_view(camera, local, local_nvr, local_state)
             })
             .collect();
+        if scope == CameraInventoryScope::Full {
+            let records = accepted_record(&public_response)?;
+            for camera in &mut cameras {
+                camera.record = record_with_id(&records, &camera.id);
+                camera.local_record = local_bootstrap
+                    .as_ref()
+                    .and_then(|bootstrap| record_with_id(&bootstrap.raw["cameras"], &camera.id));
+            }
+        }
         cameras.sort_by(|left, right| left.display_name.cmp(&right.display_name));
         Ok(CameraInventory {
             application_version,
@@ -6648,36 +6338,22 @@ impl UnifiMcp {
         params: &CallToolRequestParams,
     ) -> Result<CallToolResult, McpError> {
         let input = parse::<CameraStatusInput>(params)?;
-        validate_bootstrap_detail_request(input.include_details, input.detail_fields.as_deref())?;
+        validate_bootstrap_detail_request(input.detail_fields.as_deref())?;
         let selector = camera_selector(&input.camera)?;
         let inventory = self.camera_inventory(CameraInventoryScope::Full).await?;
-        let details = if input.include_details || input.detail_fields.is_some() {
-            let raw = inventory.local_bootstrap.as_ref().ok_or_else(|| {
-                inventory.local_error.as_ref().map_or_else(
+        let mut camera = camera_by_selector(&inventory, selector)?;
+        if let Some(fields) = input.detail_fields.as_deref() {
+            if inventory.local_bootstrap.is_none() {
+                return Err(inventory.local_error.as_ref().map_or_else(
                     || McpError::invalid_params("local Protect details are unavailable", None),
                     |error| api_error(error.clone()),
-                )
+                ));
+            }
+            let record = camera.local_record.take().ok_or_else(|| {
+                McpError::invalid_params("selected camera is absent from the local bootstrap", None)
             })?;
-            let camera = camera_by_selector_ref(&inventory, selector)?;
-            let row = raw.raw["cameras"]
-                .as_array()
-                .and_then(|rows| rows.iter().find(|row| row["id"] == camera.id))
-                .ok_or_else(|| {
-                    McpError::invalid_params(
-                        "selected camera is absent from the local bootstrap",
-                        None,
-                    )
-                })?;
-            Some(select_bootstrap_details(
-                row,
-                input.include_details,
-                input.detail_fields.as_deref(),
-            )?)
-        } else {
-            None
-        };
-        let mut camera = camera_by_selector(&inventory, selector)?;
-        camera.details = details;
+            camera.details = Some(select_bootstrap_details(&record, fields)?);
+        }
         camera.local_error = inventory.local_error.as_ref().map(ToString::to_string);
         structured(camera)
     }
@@ -7275,7 +6951,7 @@ impl UnifiMcp {
                 record_in_content: None,
             }));
         }
-        validate_bootstrap_detail_request(false, input.detail_fields.as_deref())?;
+        validate_bootstrap_detail_request(input.detail_fields.as_deref())?;
         let inventory = self.camera_inventory(CameraInventoryScope::Full).await?;
         let CameraInventory {
             application_version,
@@ -7302,12 +6978,26 @@ impl UnifiMcp {
             .collect();
         let recording_summary_complete = cameras.iter().all(|camera| camera.recording.is_some());
 
-        let public_nvr = match public_nvr {
-            Some(nvr) => nvr,
-            None => self.protect().nvr().await.map_err(api_error)?,
+        let (public_nvr, nvr_record) = if let Some(nvr) = public_nvr {
+            nvr
+        } else {
+            let (nvr, response) = self
+                .protect()
+                .nvr_with_response()
+                .await
+                .map_err(api_error)?;
+            let record = accepted_record(&response)?;
+            (nvr, record)
         };
         let local_nvr = local_bootstrap.as_ref().map(|bootstrap| &bootstrap.nvr);
-        let recorders = vec![recorder_view(public_nvr, local_nvr)];
+        let recorders = vec![recorder_view(
+            public_nvr,
+            local_nvr,
+            nvr_record,
+            local_bootstrap
+                .as_ref()
+                .map(|bootstrap| bootstrap.raw["nvr"].clone()),
+        )];
 
         let idle_count = idle.len();
 
@@ -7319,11 +7009,7 @@ impl UnifiMcp {
                         |error| api_error(error.clone()),
                     )
                 })?;
-                Some(select_bootstrap_details(
-                    &bootstrap.raw,
-                    false,
-                    Some(fields),
-                )?)
+                Some(select_bootstrap_details(&bootstrap.raw, fields)?)
             }
             None => None,
         };
@@ -7351,7 +7037,7 @@ impl UnifiMcp {
         params: &CallToolRequestParams,
     ) -> Result<CallToolResult, McpError> {
         let input = parse::<ProtectEventsInput>(params)?;
-        let (include_details, detail_fields) = event_detail_selection(&input)?;
+        let detail_fields = event_detail_selection(&input)?;
         let limit = input.limit;
         validate_page(limit)?;
 
@@ -7422,11 +7108,7 @@ impl UnifiMcp {
                     camera_id: event.camera,
                     camera_name,
                     detection_types: event.smart_detect_types.into_iter().collect(),
-                    details: select_event_details(
-                        event.details,
-                        include_details,
-                        detail_fields.as_deref(),
-                    ),
+                    details: select_event_details(event.details, detail_fields.as_deref()),
                 }
             })
             .collect();
@@ -7515,17 +7197,26 @@ impl UnifiMcp {
         // Each section is fetched only when the narrowing selects it, so a
         // narrowed read never fails on an endpoint it did not ask for.
         let port_forwards = if wanted(FirewallSection::PortForwards) {
-            self.port_forwards_section().await?
+            self.legacy()
+                .port_forwards(self.legacy_site())
+                .await
+                .map_err(api_error)?
         } else {
             Vec::new()
         };
         let traffic_rules = if wanted(FirewallSection::TrafficRules) {
-            self.traffic_rules_section().await?
+            self.legacy()
+                .traffic_rules(self.legacy_site())
+                .await
+                .map_err(api_error)?
         } else {
             Vec::new()
         };
         let traffic_routes = if wanted(FirewallSection::TrafficRoutes) {
-            self.traffic_routes_section().await?
+            self.legacy()
+                .traffic_routes(self.legacy_site())
+                .await
+                .map_err(api_error)?
         } else {
             Vec::new()
         };
@@ -7543,110 +7234,22 @@ impl UnifiMcp {
         })
     }
 
-    async fn zones_section(&self, site_id: &str) -> (Vec<ZoneView>, Option<McpError>) {
-        let (zones, error) = paged_gather(|offset| async move {
+    async fn zones_section(&self, site_id: &str) -> (Vec<Value>, Option<McpError>) {
+        paged_gather(|offset| async move {
             self.integration()
                 .firewall_zones(site_id, page_at(offset))
                 .await
         })
-        .await;
-        let zones = zones
-            .into_iter()
-            .map(|zone| ZoneView {
-                id: zone.id,
-                name: zone.name,
-            })
-            .collect();
-        (zones, error)
+        .await
     }
 
-    async fn policies_section(&self, site_id: &str) -> (Vec<PolicyView>, Option<McpError>) {
-        let (policies, error) = paged_gather(|offset| async move {
+    async fn policies_section(&self, site_id: &str) -> (Vec<Value>, Option<McpError>) {
+        paged_gather(|offset| async move {
             self.integration()
                 .firewall_policies(site_id, page_at(offset))
                 .await
         })
-        .await;
-        let policies = policies
-            .into_iter()
-            .map(|policy| PolicyView {
-                id: policy.id,
-                name: policy.name,
-                enabled: policy.enabled,
-                logging_enabled: policy.logging_enabled,
-                action: policy
-                    .action
-                    .as_ref()
-                    .and_then(|value| firewall_attribute_name(value, "type"))
-                    .map(str::to_owned),
-                index: policy.index,
-                ip_protocol_scope: policy
-                    .ip_protocol_scope
-                    .as_ref()
-                    .and_then(|value| firewall_attribute_name(value, "ipVersion"))
-                    .map(str::to_owned),
-                source_zone_id: policy.source.as_ref().and_then(|side| side.zone_id.clone()),
-                source_port: policy.source.as_ref().and_then(|side| side.port.clone()),
-                destination_zone_id: policy
-                    .destination
-                    .as_ref()
-                    .and_then(|side| side.zone_id.clone()),
-                destination_port: policy
-                    .destination
-                    .as_ref()
-                    .and_then(|side| side.port.clone()),
-            })
-            .collect();
-        (policies, error)
-    }
-
-    async fn port_forwards_section(&self) -> Result<Vec<PortForwardView>, McpError> {
-        Ok(self
-            .legacy()
-            .port_forwards(self.legacy_site())
-            .await
-            .map_err(api_error)?
-            .into_iter()
-            .map(port_forward_view)
-            .collect())
-    }
-
-    async fn traffic_rules_section(&self) -> Result<Vec<TrafficRuleView>, McpError> {
-        Ok(self
-            .legacy()
-            .traffic_rules(self.legacy_site())
-            .await
-            .map_err(api_error)?
-            .into_iter()
-            .map(|rule| TrafficRuleView {
-                id: rule.id,
-                description: rule.description,
-                enabled: rule.enabled,
-                action: rule.action,
-                matching_target: rule.matching_target,
-                network_id: rule.network_id,
-                domains: rule.domains,
-            })
-            .collect())
-    }
-
-    async fn traffic_routes_section(&self) -> Result<Vec<TrafficRouteView>, McpError> {
-        Ok(self
-            .legacy()
-            .traffic_routes(self.legacy_site())
-            .await
-            .map_err(api_error)?
-            .into_iter()
-            .map(|route| TrafficRouteView {
-                id: route.id,
-                description: route.description,
-                enabled: route.enabled,
-                matching_target: route.matching_target,
-                network_id: route.network_id,
-                interface: route.interface,
-                domains: route.domains,
-            })
-            .collect())
+        .await
     }
 
     async fn networks_read(
@@ -7671,47 +7274,23 @@ impl UnifiMcp {
                 .map_err(api_error)?
         };
 
-        let network_names: std::collections::HashMap<String, Option<String>> = networks
+        let network_names = wlans
             .iter()
-            .map(|network| (network.id.clone(), network.name.clone()))
+            .filter_map(|wlan| {
+                let id = text(wlan, "networkconf_id")?;
+                let network = networks.iter().find(|network| network["_id"] == id)?;
+                Some((id.to_owned(), network["name"].clone()))
+            })
             .collect();
-        let network_views = if input.section == Some(NetworksSection::Wlans) {
+        let networks = if input.section == Some(NetworksSection::Wlans) {
             Vec::new()
         } else {
             networks
-                .into_iter()
-                .map(|network| NetworkView {
-                    name: network.name,
-                    purpose: network.purpose,
-                    vlan: network.vlan,
-                    subnet: network.ip_subnet,
-                    enabled: network.enabled,
-                    dhcp_enabled: network.dhcpd_enabled,
-                    dhcp_start: network.dhcpd_start,
-                    dhcp_stop: network.dhcpd_stop,
-                })
-                .collect()
         };
-        let wlan_views = wlans
-            .into_iter()
-            .map(|wlan| WlanView {
-                id: wlan.id,
-                ssid: wlan.name,
-                enabled: wlan.enabled,
-                security: wlan.security,
-                hidden: wlan.hide_ssid,
-                network: wlan
-                    .networkconf_id
-                    .as_ref()
-                    .and_then(|id| network_names.get(id).cloned())
-                    .flatten(),
-                passphrase: wlan.x_passphrase,
-                radius_profile_id: wlan.radius_profile_id,
-            })
-            .collect();
         structured(NetworksReadOutput {
-            networks: network_views,
-            wlans: wlan_views,
+            networks,
+            wlans,
+            network_names,
         })
     }
 
@@ -8893,7 +8472,7 @@ impl UnifiMcp {
             authorized: access
                 .authorized
                 .expect("validated guest authorization state"),
-            authorization: access.authorization.map(Into::into),
+            record: detail.record,
         })
     }
 
@@ -9032,9 +8611,9 @@ impl UnifiMcp {
         })
         .await;
         clients
-            .into_iter()
-            .find(|client| client.mac_address.as_deref().map(normalize_mac).as_deref() == Some(mac))
-            .map(|client| client.id)
+            .iter()
+            .find(|client| text(client, "macAddress").map(normalize_mac).as_deref() == Some(mac))
+            .and_then(|client| text(client, "id").map(str::to_owned))
             .ok_or_else(|| {
                 error.unwrap_or_else(|| {
                     McpError::invalid_params(
@@ -9065,14 +8644,14 @@ impl UnifiMcp {
         let warnings = device_control_warnings(input.action);
         let mut output = DevicesControlOutput {
             device: input.device,
-            name: detail.name.clone(),
+            name: text(&detail, "name").map(str::to_owned),
             action: input.action.word(),
             port,
             applied: false,
             response_status: None,
             response_body: None,
             response_body_in_content: None,
-            state_before: detail.state,
+            state_before: text(&detail, "state").map(str::to_owned),
             state_after: None,
             readback_error: None,
             readback_error_in_content: None,
@@ -9104,7 +8683,7 @@ impl UnifiMcp {
             DeviceControl::Locate | DeviceControl::EndLocate => {
                 // The locate LED is a legacy-only command, addressed by the
                 // hardware address the device record already carries.
-                let mac = detail.mac_address.as_deref().ok_or_else(|| {
+                let mac = text(&detail, "macAddress").ok_or_else(|| {
                     McpError::invalid_params(
                         "the controller reports no hardware address for this device, \
                          so its locate LED cannot be addressed",
@@ -9138,8 +8717,8 @@ impl UnifiMcp {
             .await
             {
                 Ok(Ok(after)) => {
-                    output.name = after.name;
-                    output.state_after = after.state;
+                    output.name = text(&after, "name").map(str::to_owned);
+                    output.state_after = text(&after, "state").map(str::to_owned);
                 }
                 Ok(Err(error)) => output.readback_error = Some(error.to_string()),
                 Err(_) => output.readback_error = Some("device readback timed out".to_owned()),
@@ -9218,7 +8797,7 @@ impl UnifiMcp {
             .await
             .map_err(api_error)?
             .iter()
-            .any(|client| client.mac.as_deref().map(normalize_mac).as_deref() == Some(mac)))
+            .any(|client| text(client, "mac").map(normalize_mac).as_deref() == Some(mac)))
     }
 
     /// Change one wireless network, previewing unless the caller confirms.
@@ -9824,12 +9403,13 @@ impl UnifiMcp {
         let site_id = self.site_id().await?;
         let (page, response) = self
             .integration()
-            .vouchers_with_response(
+            .voucher_records(
                 &site_id,
                 PageRequest {
                     offset: u64::from(input.offset),
                     limit: voucher_limit(input.limit),
                 },
+                None,
             )
             .await
             .map_err(api_error)?;
@@ -9861,7 +9441,7 @@ impl UnifiMcp {
                 effective_limit: page.limit,
                 returned: page.data.len(),
             },
-            vouchers: page.data.into_iter().map(VoucherReadView::from).collect(),
+            vouchers: page.data,
             offset: page.offset,
             limit: page.limit,
             total_count: page.total_count,
@@ -9881,13 +9461,13 @@ impl UnifiMcp {
             .voucher_with_response(&site_id, id)
             .await
             .map_err(api_error)?;
-        if voucher.id != id {
+        if voucher["id"] != id {
             return Err(page_validation_error(
                 &response,
                 "controller returned a different voucher id",
             ));
         }
-        structured(VoucherReadView::from(voucher))
+        structured(VoucherStatusOutput { voucher })
     }
 
     #[expect(
@@ -10015,17 +9595,15 @@ impl UnifiMcp {
             .voucher_with_response(&site_id, id)
             .await
             .map_err(api_error)?;
-        if voucher.id != id {
+        if voucher["id"] != id {
             return Err(page_validation_error(
                 &response,
                 "controller returned a different voucher id",
             ));
         }
         let mut result = VoucherRevokeOutput {
-            voucher_id: voucher.id,
-            name: voucher.name,
-            expired: voucher.expired,
-            authorized_guest_count: voucher.authorized_guest_count,
+            voucher_id: id.to_owned(),
+            voucher,
             applied: false,
             response_status: None,
             response_body: None,
@@ -10067,7 +9645,7 @@ impl UnifiMcp {
                 false
             }
             Ok((voucher, response)) => {
-                if voucher.id != id {
+                if voucher["id"] != id {
                     let error = ApiError::DecodeResponse {
                         response,
                         diagnostic: BoundedMessage::new(
@@ -10138,7 +9716,7 @@ impl UnifiMcp {
             )
             .await
             {
-                Ok(Ok((persisted, _))) if persisted.id == id && persisted.code == code => {}
+                Ok(Ok((persisted, _))) if persisted["id"] == id && persisted["code"] == code => {}
                 Ok(Ok((_, response))) => {
                     result.verified = false;
                     let message = ApiError::DecodeResponse {
@@ -10291,17 +9869,7 @@ impl UnifiMcp {
             .map_err(api_error)?;
         let (inventory, error) = self.device_inventory().await;
         let read_error = error.map(|error| error.message.into_owned());
-        let ap_names: std::collections::HashMap<String, String> = inventory
-            .iter()
-            .filter_map(|device| {
-                Some((
-                    normalize_mac(device.mac_address.as_deref()?),
-                    device.name.clone()?,
-                ))
-            })
-            .collect();
-
-        let (clients_by_ap, weak_clients) = wireless_load(&clients, threshold, &ap_names);
+        let (clients_by_ap, weak_clients) = wireless_load(clients, threshold);
 
         // An access point is identified by its radios, so idle access points
         // appear with zero load.
@@ -10310,40 +9878,32 @@ impl UnifiMcp {
         for device in &inventory {
             let detail = self
                 .integration()
-                .device_detail(&site_id, &device.id)
+                .device_detail(&site_id, device_id(device)?)
                 .await
                 .map_err(api_error)?;
-            let all_radios = detail.interfaces.unwrap_or_default().radios;
-            let radios: Vec<DeviceRadioRow> = all_radios
-                .into_iter()
-                .map(|radio| DeviceRadioRow {
-                    wlan_standard: radio.wlan_standard,
-                    frequency_ghz: radio.frequency_g_hz,
-                    channel: radio.channel,
-                    channel_width_mhz: radio.channel_width_m_hz,
-                })
-                .collect();
-            if radios.is_empty() {
+            if detail["interfaces"]["radios"]
+                .as_array()
+                .is_none_or(Vec::is_empty)
+            {
                 continue;
             }
-            let (client_count, weak_count) = device
-                .mac_address
-                .as_deref()
+            let (client_count, weak_count) = text(device, "macAddress")
                 .map(normalize_mac)
                 .and_then(|mac| clients_by_ap.get(&mac))
                 .copied()
                 .unwrap_or_default();
             access_points.push(AccessPointHealth {
-                name: detail.name,
-                mac: detail.mac_address,
-                state: detail.state,
-                radios,
+                device: detail,
                 clients: client_count,
                 weak_clients: weak_count,
             });
         }
 
-        let rogue_aps = self.rogue_section().await?;
+        let rogue_aps = self
+            .legacy()
+            .rogue_aps(self.legacy_site())
+            .await
+            .map_err(api_error)?;
 
         structured(WifiDiagnoseOutput {
             read_error,
@@ -10352,22 +9912,6 @@ impl UnifiMcp {
             weak_clients,
             rogue_aps,
         })
-    }
-
-    async fn rogue_section(&self) -> Result<Vec<RogueApRow>, McpError> {
-        Ok(self
-            .legacy()
-            .rogue_aps(self.legacy_site())
-            .await
-            .map_err(api_error)?
-            .into_iter()
-            .map(|rogue| RogueApRow {
-                ssid: rogue.essid,
-                bssid: rogue.bssid,
-                channel: rogue.channel,
-                rssi: rogue.rssi,
-            })
-            .collect())
     }
 
     async fn events_search(
@@ -10399,28 +9943,32 @@ impl UnifiMcp {
             .await
             .map_err(system_log::read_error)?;
         let fetch_window_truncated = page.has_more();
-        let mut rows: Vec<_> = page.data.into_iter().map(event_row).collect();
+        let mut rows = page.data;
 
         rows.retain(|row| {
-            (window_start_ms..=now_ms).contains(&row.time)
+            row["timestamp"]
+                .as_u64()
+                .is_none_or(|time| (window_start_ms..=now_ms).contains(&time))
                 && category.as_deref().is_none_or(|category| {
-                    row.key
-                        .as_deref()
-                        .is_some_and(|key| key.to_lowercase().contains(category))
-                        || row
-                            .category
-                            .as_deref()
+                    ["key", "event", "category"].into_iter().any(|field| {
+                        text(row, field)
                             .is_some_and(|value| value.to_lowercase().contains(category))
+                    })
                 })
-                && client.as_deref().is_none_or(|client| {
-                    row.client_mac.as_deref().map(normalize_mac) == Some(client.to_owned())
-                })
+                && client
+                    .as_deref()
+                    .is_none_or(|client| event_client(row).as_deref() == Some(client))
         });
-        rows.sort_by_key(|row| std::cmp::Reverse(row.time));
+        rows.sort_by_key(|row| std::cmp::Reverse(row["timestamp"].as_u64()));
 
         let total = rows.len();
         let offset = input.offset;
-        let page: Vec<EventRow> = rows.into_iter().skip(offset).take(input.limit).collect();
+        let page: Vec<EventRow> = rows
+            .into_iter()
+            .skip(offset)
+            .take(input.limit)
+            .map(event_row)
+            .collect();
         let next_offset = next_offset(offset, page.len(), total);
         structured(EventsSearchOutput {
             rows: page,
@@ -10649,7 +10197,7 @@ impl UnifiMcp {
     }
 
     /// The adopted devices read, and the error that ended the read early.
-    async fn device_inventory(&self) -> (Vec<DeviceSummary>, Option<McpError>) {
+    async fn device_inventory(&self) -> (Vec<Value>, Option<McpError>) {
         let site_id = match self.site_id().await {
             Ok(site_id) => site_id,
             Err(error) => return (Vec::new(), Some(error)),
@@ -10668,56 +10216,71 @@ impl UnifiMcp {
     ) -> (std::collections::HashMap<String, String>, Option<String>) {
         let (devices, error) = self.device_inventory().await;
         let names = devices
-            .into_iter()
+            .iter()
             .filter_map(|device| {
-                Some((normalize_mac(device.mac_address.as_deref()?), device.name?))
+                Some((
+                    normalize_mac(text(device, "macAddress")?),
+                    text(device, "name")?.to_owned(),
+                ))
             })
             .collect();
         (names, error.map(|error| error.message.into_owned()))
     }
 }
 
-/// Group wireless clients by access point and collect the weakest, worst
+/// Group wireless clients by access point and collect the weak ones, weakest
 /// first. The per-access-point counts are (clients, weak).
 fn wireless_load(
-    clients: &[ActiveClient],
+    clients: Vec<Value>,
     threshold: i32,
-    ap_names: &std::collections::HashMap<String, String>,
-) -> (
-    std::collections::HashMap<String, (u32, u32)>,
-    Vec<WeakClientRow>,
-) {
+) -> (std::collections::HashMap<String, (u32, u32)>, Vec<Value>) {
     let mut clients_by_ap: std::collections::HashMap<String, (u32, u32)> =
         std::collections::HashMap::new();
-    let mut weak_clients: Vec<WeakClientRow> = Vec::new();
+    let mut weak_clients = Vec::new();
     for client in clients {
-        if client.is_wired == Some(true) {
+        if client["is_wired"] == true {
             continue;
         }
         // Weakness is judged before association: a below-threshold client
         // with no reported access point still belongs in the weak list.
-        let ap_mac = client.ap_mac.as_deref().map(normalize_mac);
-        let weak = client.signal.is_some_and(|signal| signal < threshold);
-        if let Some(ap_mac) = &ap_mac {
-            let entry = clients_by_ap.entry(ap_mac.clone()).or_default();
+        let weak = client["signal"]
+            .as_i64()
+            .is_some_and(|signal| signal < i64::from(threshold));
+        if let Some(ap_mac) = text(&client, "ap_mac") {
+            let entry = clients_by_ap.entry(normalize_mac(ap_mac)).or_default();
             entry.0 += 1;
             if weak {
                 entry.1 += 1;
             }
         }
         if weak {
-            weak_clients.push(WeakClientRow {
-                name: client.name.clone().or_else(|| client.hostname.clone()),
-                mac: client.mac.clone(),
-                ssid: client.essid.clone(),
-                ap_name: ap_mac.and_then(|mac| ap_names.get(&mac).cloned()),
-                signal_dbm: client.signal.unwrap_or(threshold),
-                rssi: client.rssi,
-            });
+            weak_clients.push(client);
         }
     }
-    weak_clients.sort_by_key(|client| client.signal_dbm);
+    weak_clients.sort_by_key(|client| client["signal"].as_i64());
     (clients_by_ap, weak_clients)
+}
+
+/// A text field of a controller record.
+fn text<'a>(record: &'a Value, key: &str) -> Option<&'a str> {
+    record[key].as_str()
+}
+
+/// The id that addresses a device on the official API.
+fn device_id(device: &Value) -> Result<&str, McpError> {
+    text(device, "id").ok_or_else(|| {
+        McpError::internal_error(
+            format!("the controller reported a device without a text id: {device}"),
+            None,
+        )
+    })
+}
+
+/// The client an event is about, comparable with a normalized address.
+fn event_client(event: &Value) -> Option<String> {
+    event["parameters"]["CLIENT"]["id"]
+        .as_str()
+        .map(normalize_mac)
 }
 
 fn validate_page(limit: usize) -> Result<(), McpError> {
@@ -10727,9 +10290,7 @@ fn validate_page(limit: usize) -> Result<(), McpError> {
     Ok(())
 }
 
-fn event_detail_selection(
-    input: &ProtectEventsInput,
-) -> Result<(bool, Option<Vec<String>>), McpError> {
+fn event_detail_selection(input: &ProtectEventsInput) -> Result<Option<Vec<String>>, McpError> {
     let fields = input.detail_fields.clone();
     if fields
         .as_ref()
@@ -10740,24 +10301,17 @@ fn event_detail_selection(
             None,
         ));
     }
-    Ok((
-        input.include_details.unwrap_or(false) || fields.is_some(),
-        fields,
-    ))
+    Ok(fields)
 }
 
 fn select_event_details(
     mut details: Map<String, Value>,
-    include_details: bool,
     fields: Option<&[String]>,
-) -> Option<Map<String, Value>> {
-    if !include_details {
-        return None;
-    }
+) -> Map<String, Value> {
     if let Some(fields) = fields {
         details.retain(|name, _| fields.iter().any(|field| field == name));
     }
-    Some(details)
+    details
 }
 
 fn resolve_protect_event_query(
@@ -10937,16 +10491,7 @@ fn camera_by_selector_ref<'a>(
     }
 }
 
-fn validate_bootstrap_detail_request(
-    include_all: bool,
-    fields: Option<&[String]>,
-) -> Result<(), McpError> {
-    if include_all && fields.is_some() {
-        return Err(McpError::invalid_params(
-            "use includeDetails or detailFields, not both",
-            None,
-        ));
-    }
+fn validate_bootstrap_detail_request(fields: Option<&[String]>) -> Result<(), McpError> {
     if let Some(fields) = fields {
         if fields.is_empty() {
             return Err(McpError::invalid_params(
@@ -10966,17 +10511,11 @@ fn validate_bootstrap_detail_request(
 
 fn select_bootstrap_details(
     raw: &Value,
-    include_all: bool,
-    fields: Option<&[String]>,
+    fields: &[String],
 ) -> Result<Map<String, Value>, McpError> {
     let object = raw
         .as_object()
         .ok_or_else(|| McpError::invalid_params("local Protect record is not an object", None))?;
-    if include_all {
-        return Ok(object.clone());
-    }
-    let fields =
-        fields.ok_or_else(|| McpError::invalid_params("detailFields is required", None))?;
     let mut selected = Map::new();
     for field in fields {
         let value = object.get(field).ok_or_else(|| {
@@ -11460,134 +10999,87 @@ fn sort_key(name: Option<&str>) -> String {
     name.unwrap_or_default().to_lowercase()
 }
 
-fn connection_word(is_wired: Option<bool>) -> &'static str {
-    match is_wired {
-        Some(true) => "wired",
-        Some(false) => "wireless",
-        // The controller omitted the optional field; never fabricate a type.
-        None => "unknown",
-    }
+/// Whether any of the named text fields contains the lowercase query.
+fn any_field_contains(record: &Value, fields: &[&str], query: &str) -> bool {
+    fields
+        .iter()
+        .any(|field| text(record, field).is_some_and(|value| value.to_lowercase().contains(query)))
 }
 
 fn client_matches(
-    client: &ActiveClient,
+    client: &Value,
     query: Option<&str>,
     ssid: Option<&str>,
     vlan: Option<u16>,
 ) -> bool {
-    if let Some(query) = query {
-        let haystacks = [
-            client.name.as_deref(),
-            client.hostname.as_deref(),
-            client.mac.as_deref(),
-            client.ip.as_deref(),
-        ];
-        if !haystacks
-            .iter()
-            .flatten()
-            .any(|value| value.to_lowercase().contains(query))
-        {
-            return false;
-        }
-    }
-    if let Some(ssid) = ssid
-        && client
-            .essid
-            .as_deref()
-            .is_none_or(|essid| essid.to_lowercase() != ssid)
-    {
-        return false;
-    }
-    if let Some(vlan) = vlan
-        && client.vlan != Some(vlan)
-    {
-        return false;
-    }
-    true
+    query.is_none_or(|query| any_field_contains(client, &["name", "hostname", "mac", "ip"], query))
+        && ssid.is_none_or(|ssid| {
+            text(client, "essid").is_some_and(|essid| essid.to_lowercase() == ssid)
+        })
+        && vlan.is_none_or(|vlan| {
+            client["vlan"] == vlan
+                || text(client, "vlan").is_some_and(|value| value.parse() == Ok(vlan))
+        })
 }
 
 /// A connection filter matches only rows that state their type; rows with
 /// the field absent appear in unfiltered results only.
-fn connection_matches(client: &ActiveClient, connection: Option<ConnectionKind>) -> bool {
+fn connection_matches(client: &Value, connection: Option<ConnectionKind>) -> bool {
     match connection {
         None => true,
-        Some(ConnectionKind::Wired) => client.is_wired == Some(true),
-        Some(ConnectionKind::Wireless) => client.is_wired == Some(false),
+        Some(ConnectionKind::Wired) => client["is_wired"] == true,
+        Some(ConnectionKind::Wireless) => client["is_wired"] == false,
     }
 }
 
 /// Tiered client selection: the globally unique MAC is authoritative and a
 /// name or hostname is consulted only when no MAC matches, so a colliding
 /// name can never shadow an identifier.
-fn select_clients(clients: Vec<ActiveClient>, selector: &str) -> Vec<ActiveClient> {
+fn select_clients(clients: Vec<Value>, selector: &str) -> Vec<Value> {
     let selector_mac = normalize_mac(selector);
-    let (by_mac, rest): (Vec<ActiveClient>, Vec<ActiveClient>) = clients
+    let (by_mac, rest): (Vec<Value>, Vec<Value>) = clients
         .into_iter()
-        .partition(|client| client.mac.as_deref().map(normalize_mac) == Some(selector_mac.clone()));
+        .partition(|client| text(client, "mac").map(normalize_mac).as_ref() == Some(&selector_mac));
     if !by_mac.is_empty() {
         return by_mac;
     }
     let selector_name = selector.to_lowercase();
     rest.into_iter()
         .filter(|client| {
-            client
-                .name
-                .as_deref()
-                .is_some_and(|name| name.to_lowercase() == selector_name)
-                || client
-                    .hostname
-                    .as_deref()
-                    .is_some_and(|hostname| hostname.to_lowercase() == selector_name)
+            ["name", "hostname"].into_iter().any(|field| {
+                text(client, field).is_some_and(|name| name.to_lowercase() == selector_name)
+            })
         })
         .collect()
 }
 
-fn device_matches(device: &DeviceSummary, query: Option<&str>, state: Option<&str>) -> bool {
-    if let Some(query) = query {
-        let haystacks = [
-            device.name.as_deref(),
-            device.model.as_deref(),
-            device.mac_address.as_deref(),
-            device.ip_address.as_deref(),
-        ];
-        if !haystacks
-            .iter()
-            .flatten()
-            .any(|value| value.to_lowercase().contains(query))
-        {
-            return false;
-        }
-    }
-    if let Some(state) = state
-        && device
-            .state
-            .as_deref()
-            .is_none_or(|value| value.to_lowercase() != state)
-    {
-        return false;
-    }
-    true
+fn device_matches(device: &Value, query: Option<&str>, state: Option<&str>) -> bool {
+    query.is_none_or(|query| {
+        any_field_contains(device, &["name", "model", "macAddress", "ipAddress"], query)
+    }) && state.is_none_or(|state| {
+        text(device, "state").is_some_and(|value| value.to_lowercase() == state)
+    })
 }
 
 /// Tiered device selection: id, then MAC, then name, so a colliding name
 /// can never shadow an identifier. The boolean reports whether the match
 /// came from a globally unique identifier tier.
 fn select_devices<'inventory>(
-    inventory: &'inventory [DeviceSummary],
+    inventory: &'inventory [Value],
     selector: &str,
-) -> Vec<&'inventory DeviceSummary> {
-    let by_id: Vec<&DeviceSummary> = inventory
+) -> Vec<&'inventory Value> {
+    let by_id: Vec<&Value> = inventory
         .iter()
-        .filter(|device| device.id == selector)
+        .filter(|device| device["id"] == selector)
         .collect();
     if !by_id.is_empty() {
         return by_id;
     }
     let selector_mac = normalize_mac(selector);
-    let by_mac: Vec<&DeviceSummary> = inventory
+    let by_mac: Vec<&Value> = inventory
         .iter()
         .filter(|device| {
-            device.mac_address.as_deref().map(normalize_mac) == Some(selector_mac.clone())
+            text(device, "macAddress").map(normalize_mac).as_ref() == Some(&selector_mac)
         })
         .collect();
     if !by_mac.is_empty() {
@@ -11597,81 +11089,18 @@ fn select_devices<'inventory>(
     inventory
         .iter()
         .filter(|device| {
-            device
-                .name
-                .as_deref()
-                .is_some_and(|name| name.to_lowercase() == selector_name)
+            text(device, "name").is_some_and(|name| name.to_lowercase() == selector_name)
         })
         .collect()
 }
 
-fn sort_clients(clients: &mut [ActiveClient]) {
-    clients.sort_by(|left, right| {
-        sort_key(left.name.as_deref().or(left.hostname.as_deref()))
-            .cmp(&sort_key(
-                right.name.as_deref().or(right.hostname.as_deref()),
-            ))
-            .then_with(|| left.mac.cmp(&right.mac))
+fn sort_clients(clients: &mut [Value]) {
+    clients.sort_by_cached_key(|client| {
+        (
+            sort_key(text(client, "name").or_else(|| text(client, "hostname"))),
+            text(client, "mac").map(str::to_owned),
+        )
     });
-}
-
-fn client_row(
-    client: ActiveClient,
-    ap_names: &std::collections::HashMap<String, String>,
-    detail: DetailLevel,
-) -> ClientRow {
-    let ap_name = client
-        .ap_mac
-        .as_deref()
-        .and_then(|mac| ap_names.get(&normalize_mac(mac)).cloned());
-    let full = detail == DetailLevel::Full;
-    let (tx_bytes, rx_bytes, counter_coverage) = client_counters(&client);
-    ClientRow {
-        counter_coverage: full.then_some(counter_coverage),
-        name: client.name.clone().or_else(|| client.hostname.clone()),
-        hostname: client.hostname,
-        mac: client.mac,
-        ip: client.ip,
-        connection: connection_word(client.is_wired),
-        ssid: client.essid,
-        vlan: client.vlan,
-        ap_name,
-        signal_dbm: client.signal.filter(|_| full),
-        network: client.network.filter(|_| full),
-        oui: client.oui.filter(|_| full),
-        uptime_seconds: client.uptime.filter(|_| full),
-        tx_bytes: tx_bytes.filter(|_| full),
-        rx_bytes: rx_bytes.filter(|_| full),
-        fixed_ip: client.fixed_ip.filter(|_| full),
-    }
-}
-
-fn device_row(device: DeviceSummary) -> DeviceRow {
-    DeviceRow {
-        id: device.id,
-        name: device.name,
-        model: device.model,
-        mac: device.mac_address,
-        ip: device.ip_address,
-        state: device.state,
-        firmware_version: device.firmware_version,
-    }
-}
-
-fn statistics_view(statistics: &DeviceStatistics) -> DeviceStatisticsView {
-    DeviceStatisticsView {
-        uptime_seconds: statistics.uptime_sec,
-        cpu_utilization_pct: statistics.cpu_utilization_pct,
-        memory_utilization_pct: statistics.memory_utilization_pct,
-        uplink_tx_rate_bps: statistics
-            .uplink
-            .as_ref()
-            .and_then(|uplink| uplink.tx_rate_bps),
-        uplink_rx_rate_bps: statistics
-            .uplink
-            .as_ref()
-            .and_then(|uplink| uplink.rx_rate_bps),
-    }
 }
 
 /// One page of a complete scan, at the largest size the controller accepts.
@@ -12206,9 +11635,7 @@ fn camera_view(
         product_type: camera
             .device_type
             .or_else(|| local.and_then(|value| value.device_type.clone())),
-        hardware_model: local
-            .and_then(|value| value.market_name.clone())
-            .and_then(nonblank_text),
+        hardware_model: local.and_then(|value| value.market_name.clone()),
         classes: camera_classes(flags, local),
         state: camera.state,
         active_patrol_slot: patrol_slot_view(camera.active_patrol_slot),
@@ -12235,6 +11662,8 @@ fn camera_view(
         audio,
         features: camera_features(flags, local),
         connection: local.and_then(camera_connection),
+        record: None,
+        local_record: None,
         details: None,
         local_enrichment: local_enrichment_word(local, local_state).to_owned(),
         local_error: None,
@@ -12469,7 +11898,30 @@ fn class_filter_available(cameras: &[CameraView], wanted: &str) -> Result<bool, 
     Ok(cameras.iter().all(|camera| reported(camera).is_some()))
 }
 
-fn recorder_view(nvr: ProtectNvr, local: Option<&ProtectLocalNvr>) -> RecorderView {
+/// The record an accepted response holds, with every field.
+fn accepted_record(response: &[u8]) -> Result<Value, McpError> {
+    serde_json::from_slice(response).map_err(|error| {
+        page_validation_error(
+            &BoundedMessage::from_controller_bytes(response),
+            error.to_string(),
+        )
+    })
+}
+
+fn record_with_id(records: &Value, id: &str) -> Option<Value> {
+    records
+        .as_array()?
+        .iter()
+        .find(|record| record["id"] == id)
+        .cloned()
+}
+
+fn recorder_view(
+    nvr: ProtectNvr,
+    local: Option<&ProtectLocalNvr>,
+    record: Value,
+    local_record: Option<Value>,
+) -> RecorderView {
     let storage = local
         .and_then(|value| value.storage_stats.as_ref())
         .map(recorder_storage_view);
@@ -12508,9 +11960,7 @@ fn recorder_view(nvr: ProtectNvr, local: Option<&ProtectLocalNvr>) -> RecorderVi
         product_type: nvr
             .device_type
             .or_else(|| local.and_then(|value| value.device_type.clone())),
-        hardware_model: local
-            .and_then(|value| value.market_name.clone())
-            .and_then(nonblank_text),
+        hardware_model: local.and_then(|value| value.market_name.clone()),
         protect_version: local.and_then(|value| value.version.clone()),
         console_version: local.and_then(|value| value.ucore_version.clone()),
         database_available: local.and_then(|value| value.is_db_available),
@@ -12531,6 +11981,8 @@ fn recorder_view(nvr: ProtectNvr, local: Option<&ProtectLocalNvr>) -> RecorderVi
         last_drive_slow_event_ms: local.and_then(|value| value.last_drive_slow_event),
         storage,
         enriched: local.is_some(),
+        record,
+        local_record,
     }
 }
 
@@ -14411,9 +13863,8 @@ mod tests {
     use super::{
         BOOLEAN_SCHEMA_KEYWORDS, ClientsSearchInput, FIREWALL_POLICY_CHANGE_FIELDS,
         FirewallPolicyChanges, JSON_SCHEMA_TYPES, POLICY_WIRE_NAMES, PORT_FORWARD_CHANGE_FIELDS,
-        PORT_FORWARD_WIRE_NAMES, PolicyView, PortForwardChanges, PortForwardView,
-        WLAN_CHANGE_FIELDS, WLAN_WIRE_NAMES, WlanChanges, WlanView, normalize_portable_schema,
-        parse, schema_object, structured, trust_annotated,
+        PORT_FORWARD_WIRE_NAMES, PortForwardChanges, WLAN_CHANGE_FIELDS, WLAN_WIRE_NAMES,
+        WlanChanges, normalize_portable_schema, parse, schema_object, structured, trust_annotated,
     };
     use crate::mutation::FieldOutcome;
     use crate::registry::{TOOL_REGISTRY, ToolBehavior};
@@ -14772,13 +14223,6 @@ mod tests {
         assert_eq!(super::next_offset(0, 100, 100), None);
         assert_eq!(super::next_offset(10_000, 50, 20_000), Some(10_050));
         assert_eq!(super::next_offset(100_000, 50, 200_000), Some(100_050));
-    }
-
-    #[test]
-    fn an_omitted_connection_type_is_never_fabricated() {
-        assert_eq!(super::connection_word(None), "unknown");
-        assert_eq!(super::connection_word(Some(true)), "wired");
-        assert_eq!(super::connection_word(Some(false)), "wireless");
     }
 
     #[test]
@@ -15144,50 +14588,31 @@ mod tests {
         }
     }
 
-    /// A value read from a resource must be writable back under the name it
-    /// was read under. The read schema, the write schema, and the list a
-    /// rejection quotes are three independent declarations, so without this
-    /// they drift silently: the wireless read calls it `hidden` while the wire
-    /// calls it `hide_ssid`, and a patch field named for the wire would be a
-    /// name no caller can learn from any read.
+    /// A rejected change quotes the accepted fields, so that list must match the
+    /// schema the caller was given.
     #[test]
-    fn every_write_names_its_fields_as_the_matching_read_emits_them() {
-        for (write_tool, read_tool, read, write, declared) in [
+    fn the_listed_change_fields_match_each_write_schema() {
+        for (write_tool, mut write, declared) in [
             (
                 "wlans_update",
-                "networks_read",
-                schema_property_names::<WlanView>(),
                 schema_property_names::<WlanChanges>(),
                 WLAN_CHANGE_FIELDS,
             ),
             (
                 "port_forwards_update",
-                "firewall_read",
-                schema_property_names::<PortForwardView>(),
                 schema_property_names::<PortForwardChanges>(),
                 PORT_FORWARD_CHANGE_FIELDS,
             ),
             (
                 "firewall_policies_update",
-                "firewall_read",
-                schema_property_names::<PolicyView>(),
                 schema_property_names::<FirewallPolicyChanges>(),
                 FIREWALL_POLICY_CHANGE_FIELDS,
             ),
         ] {
-            for field in &write {
-                assert!(
-                    read.contains(field),
-                    "{write_tool} accepts {field}, which {read_tool} never emits"
-                );
-            }
-            // The diagnostic list is what a caller is told; it must be the
-            // real schema rather than a copy that can fall behind it.
             let mut declared: Vec<String> = declared.iter().map(|f| (*f).to_owned()).collect();
             declared.sort();
-            let mut actual = write;
-            actual.sort();
-            assert_eq!(declared, actual, "{write_tool}");
+            write.sort();
+            assert_eq!(declared, write, "{write_tool}");
         }
     }
 

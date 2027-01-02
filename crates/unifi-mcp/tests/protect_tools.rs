@@ -1625,7 +1625,7 @@ async fn local_bootstrap_fields_can_be_requested_without_losing_their_values() {
             &call(
                 "cameras_status",
                 &serde_json::json!({
-                    "camera": "cam-front", "includeDetails": true
+                    "camera": "cam-front"
                 }),
             ),
             None,
@@ -1635,7 +1635,7 @@ async fn local_bootstrap_fields_can_be_requested_without_losing_their_values() {
         .structured_content
         .expect("structured");
     assert_eq!(
-        full_camera["details"]["controllerExtension"]["enabled"],
+        full_camera["localRecord"]["controllerExtension"]["enabled"],
         true
     );
 
@@ -2227,7 +2227,7 @@ async fn duplicate_local_camera_ids_keep_the_bootstrap_response() {
         .call(
             &call(
                 "cameras_status",
-                &serde_json::json!({"camera": "cam-front", "includeDetails": true}),
+                &serde_json::json!({"camera": "cam-front", "detailFields": ["name"]}),
             ),
             None,
         )
@@ -2328,23 +2328,17 @@ async fn partial_local_inventory_never_turns_model_filter_into_a_false_empty_res
 }
 
 #[tokio::test]
-async fn a_blank_local_market_name_is_not_complete_model_data() {
+async fn blank_text_and_unexpected_types_are_passed_on() {
     let server = MockServer::start().await;
-    console_with(&server, sample_cameras()).await;
+    let mut cameras = sample_cameras();
+    cameras[2]["micVolume"] = serde_json::json!("loud");
+    console_with(&server, cameras.clone()).await;
     let mut bootstrap = sample_bootstrap();
     bootstrap["cameras"][2]["marketName"] = serde_json::json!("  ");
+    bootstrap["cameras"][2]["micVolume"] = serde_json::json!("loud");
     bootstrap["cameras"][2]["recordingSettings"]["mode"] = serde_json::json!("future-mode");
     local_console_with(&server, bootstrap).await;
     let handler = handler_with_events(&server);
-
-    let error = handler
-        .call(
-            &call("cameras_search", &serde_json::json!({"model": "G5"})),
-            None,
-        )
-        .await
-        .expect_err("blank model data");
-    assert!(error.message.contains("model filtering is unavailable"));
 
     let camera = handler
         .call(
@@ -2355,6 +2349,9 @@ async fn a_blank_local_market_name_is_not_complete_model_data() {
         .expect("unknown recording mode")
         .structured_content
         .expect("structured");
+    assert_eq!(camera["hardwareModel"], "  ");
+    assert_eq!(camera["record"], cameras[2]);
+    assert_eq!(camera["localRecord"]["micVolume"], "loud");
     assert_eq!(camera["recordingMode"], "future-mode");
     assert!(camera.get("recordingConfigured").is_none());
     assert!(camera.get("recordingEnabled").is_none());
@@ -2432,7 +2429,7 @@ async fn protect_events_filters_and_continues_without_a_hidden_scan_ceiling() {
         .and(query_param("offset", "0"))
         .and(query_param("types", "motion"))
         .respond_with(ResponseTemplate::new(200).set_body_json(serde_json::json!([
-            {"id": "event-3", "type": "smartDetectZone", "start": 1900,
+            {"id": "event-3", "type": "smartDetectZone", "start": 1900, "score": "high",
              "camera": "cam-front", "smartDetectTypes": detection_types},
             {"id": "event-2", "type": "motion", "start": 1800,
              "camera": "cam-back"},
@@ -2477,7 +2474,7 @@ async fn protect_events_filters_and_continues_without_a_hidden_scan_ceiling() {
         .expect("first page");
     let output = first.structured_content.expect("structured");
     assert_eq!(output["rows"].as_array().expect("rows").len(), 1);
-    assert!(output["rows"][0].get("details").is_none());
+    assert_eq!(output["rows"][0]["details"]["score"], "high");
     assert_eq!(output["rows"][0]["cameraName"], " Front Door ");
     assert_eq!(
         output["rows"][0]["detectionTypes"]
@@ -2496,7 +2493,7 @@ async fn protect_events_filters_and_continues_without_a_hidden_scan_ceiling() {
         .call(
             &call(
                 "protect_events",
-                &serde_json::json!({"cursor": cursor.clone(), "limit": 2, "includeDetails": true}),
+                &serde_json::json!({"cursor": cursor.clone(), "limit": 2}),
             ),
             None,
         )
@@ -2980,7 +2977,7 @@ async fn configured_local_session_reports_unavailable_when_bootstrap_cannot_be_r
         .call(
             &call(
                 "cameras_status",
-                &serde_json::json!({"camera": "cam-front", "includeDetails": true}),
+                &serde_json::json!({"camera": "cam-front", "detailFields": ["name"]}),
             ),
             None,
         )
@@ -3044,7 +3041,7 @@ async fn malformed_local_bootstrap_reaches_camera_results_and_errors() {
         .call(
             &call(
                 "cameras_status",
-                &serde_json::json!({"camera": "cam-front", "includeDetails": true}),
+                &serde_json::json!({"camera": "cam-front", "detailFields": ["name"]}),
             ),
             None,
         )

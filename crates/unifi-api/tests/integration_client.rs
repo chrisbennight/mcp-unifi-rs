@@ -117,6 +117,24 @@ async fn invalid_dpi_name_selection_keeps_the_exact_controller_body() {
 }
 
 #[tokio::test]
+async fn an_empty_success_names_its_http_status() {
+    for status in [200, 204] {
+        let server = MockServer::start().await;
+        Mock::given(method("GET"))
+            .and(path(format!("{PREFIX}/info")))
+            .respond_with(ResponseTemplate::new(status))
+            .mount(&server)
+            .await;
+        let error = client_for(&server)
+            .info()
+            .await
+            .expect_err("no JSON")
+            .to_string();
+        assert!(error.contains(&format!("HTTP {status}: EOF")), "{error}");
+    }
+}
+
+#[tokio::test]
 async fn every_request_authenticates_with_the_api_key_header() {
     let server = MockServer::start().await;
     Mock::given(method("GET"))
@@ -287,11 +305,11 @@ async fn device_detail_decodes_port_and_radio_tables() {
         .device_detail("site-1", "device-1")
         .await
         .expect("device detail");
-    let interfaces = detail.interfaces.expect("interfaces");
-    assert_eq!(interfaces.ports.len(), 2);
-    assert_eq!(interfaces.ports[0].speed_mbps, Some(1000));
-    assert_eq!(interfaces.ports[1].state.as_deref(), Some("DOWN"));
-    assert_eq!(interfaces.radios[0].channel, Some(44));
+    let interfaces = &detail["interfaces"];
+    assert_eq!(interfaces["ports"].as_array().expect("ports").len(), 2);
+    assert_eq!(interfaces["ports"][0]["speedMbps"], 1000);
+    assert_eq!(interfaces["ports"][1]["state"], "DOWN");
+    assert_eq!(interfaces["radios"][0]["channel"], 44);
 }
 
 #[tokio::test]
@@ -377,27 +395,21 @@ async fn devices_clients_and_statistics_decode_compact_fields() {
         .devices("s1", PageRequest::default())
         .await
         .expect("devices");
-    assert_eq!(devices.data[0].model.as_deref(), Some("USW-24-POE"));
+    assert_eq!(devices.data[0]["model"], "USW-24-POE");
 
     let statistics = client
         .device_statistics("s1", "d1")
         .await
         .expect("statistics");
-    assert_eq!(statistics.uptime_sec, Some(86400));
-    assert_eq!(
-        statistics
-            .uplink
-            .as_ref()
-            .and_then(|uplink| uplink.rx_rate_bps),
-        Some(2000)
-    );
+    assert_eq!(statistics["uptimeSec"], 86400);
+    assert_eq!(statistics["uplink"]["rxRateBps"], 2000);
 
     let clients = client
         .clients("s1", PageRequest::default())
         .await
         .expect("clients");
-    assert_eq!(clients.data[0].kind.as_deref(), Some("WIRELESS"));
-    assert_eq!(clients.data[0].uplink_device_id.as_deref(), Some("d1"));
+    assert_eq!(clients.data[0]["type"], "WIRELESS");
+    assert_eq!(clients.data[0]["uplinkDeviceId"], "d1");
 }
 
 #[tokio::test]
@@ -518,15 +530,16 @@ async fn vouchers_round_trip_create_list_and_delete() {
     assert_eq!(created.vouchers[0].code.as_deref(), Some("111-222"));
 
     let listed = client
-        .vouchers("s1", PageRequest::default())
+        .voucher_records("s1", PageRequest::default(), None)
         .await
-        .expect("list");
-    assert_eq!(listed.data[0].id, "v1");
-    assert_eq!(listed.data[0].code, "111-222");
+        .expect("list")
+        .0;
+    assert_eq!(listed.data[0]["id"], "v1");
+    assert_eq!(listed.data[0]["code"], "111-222");
 
     let detail = client.voucher("s1", "v1").await.expect("detail");
-    assert_eq!(detail.code, "111-222");
-    assert!(!detail.expired);
+    assert_eq!(detail["code"], "111-222");
+    assert_eq!(detail["expired"], false);
 
     client.delete_voucher("s1", "v1").await.expect("delete");
 }
@@ -975,15 +988,9 @@ async fn firewall_policies_decode_the_compact_projection() {
         .firewall_policies("s1", PageRequest::default())
         .await
         .expect("policies");
-    assert_eq!(page.data[0].id, "p1");
-    assert_eq!(page.data[0].enabled, Some(true));
-    assert_eq!(
-        page.data[0]
-            .action
-            .as_ref()
-            .and_then(serde_json::Value::as_str),
-        Some("ALLOW")
-    );
+    assert_eq!(page.data[0]["id"], "p1");
+    assert_eq!(page.data[0]["enabled"], true);
+    assert_eq!(page.data[0]["action"], "ALLOW");
 }
 
 #[tokio::test]
