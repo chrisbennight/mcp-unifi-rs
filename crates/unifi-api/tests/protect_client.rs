@@ -791,7 +791,7 @@ async fn invalid_json_and_schema_mismatch_retain_bounded_controller_responses() 
         .respond_with(
             ResponseTemplate::new(200).set_body_json(serde_json::json!([{
                 "id": "cam-sensitive", "modelKey": "camera",
-                "name": 987_654_321, "state": "CONNECTED"
+                "name": "Porch", "state": 987_654_321
             }])),
         )
         .mount(&schema_server)

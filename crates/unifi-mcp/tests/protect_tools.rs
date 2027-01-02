@@ -2332,6 +2332,7 @@ async fn blank_text_and_unexpected_types_are_passed_on() {
     let server = MockServer::start().await;
     let mut cameras = sample_cameras();
     cameras[2]["micVolume"] = serde_json::json!("loud");
+    cameras[1]["name"] = serde_json::json!(7);
     console_with(&server, cameras.clone()).await;
     let mut bootstrap = sample_bootstrap();
     bootstrap["cameras"][2]["marketName"] = serde_json::json!("  ");
