@@ -503,31 +503,7 @@ async fn policy_delete_previews_scope_without_sending_delete() {
     assert_eq!(output["applied"], false);
     assert_eq!(output["policy"]["sourceZoneId"], "zone-iot");
     assert_eq!(output["policy"]["index"], -10);
-    assert!(
-        !output["preview"]["omittedFields"]
-            .as_array()
-            .expect("omitted fields")
-            .contains(&serde_json::json!("index"))
-    );
-    assert_eq!(output["preview"]["details"]["schedule"], record["schedule"]);
-    assert_eq!(
-        output["preview"]["details"]["ipsecFilter"],
-        record["ipsecFilter"]
-    );
-    assert_eq!(output["preview"]["details"]["source"], record["source"]);
-    assert_eq!(
-        output["preview"]["details"]["destination"],
-        record["destination"]
-    );
-    assert_eq!(
-        output["preview"]["details"]["ipProtocolScope"],
-        record["ipProtocolScope"]
-    );
-    assert_eq!(
-        output["preview"]["details"]["connectionStateFilter"],
-        record["connectionStateFilter"]
-    );
-    assert_eq!(output["preview"]["complete"], true);
+    assert_eq!(output["beforeResponse"], record.to_string());
 }
 
 #[tokio::test]
@@ -648,23 +624,7 @@ async fn policy_delete_keeps_large_preview_and_confirmed_result_returnable() {
         .await
         .expect("bounded preview");
     let preview = preview_result.structured_content.expect("structured");
-    assert_eq!(preview["preview"]["complete"], false);
-    assert!(
-        preview["preview"]["omittedFields"]
-            .to_string()
-            .contains("source")
-    );
-    assert!(
-        preview["preview"]["omittedFields"]
-            .to_string()
-            .contains("description")
-    );
-    assert!(
-        preview["policy"]["name"]
-            .as_str()
-            .expect("name")
-            .ends_with('…')
-    );
+    assert_eq!(preview["policy"]["name"], record["name"]);
     assert_eq!(preview["beforeResponseInContent"], true);
     assert!(preview_result.content.iter().any(|item| {
         matches!(item, rmcp::model::ContentBlock::Text(text) if text.text.contains(&record.to_string()))
@@ -728,9 +688,7 @@ async fn policy_delete_preserves_controller_detail_keys_and_values() {
             .expect("controller detail preserved")
             .structured_content
             .expect("structured");
-        assert_eq!(output["preview"]["details"]["source"], record["source"]);
-        assert_eq!(output["preview"]["details"]["metadata"], record["metadata"]);
-        assert_eq!(output["preview"]["complete"], true);
+        assert_eq!(output["beforeResponse"], record.to_string());
         assert_eq!(output["applied"], confirm);
     }
 }

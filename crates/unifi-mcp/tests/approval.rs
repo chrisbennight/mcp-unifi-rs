@@ -57,6 +57,7 @@ fn approvals() -> Arc<ApprovalService> {
             pending_ttl: Duration::from_mins(15),
             once_ttl: Duration::from_mins(5),
             max_duration: Duration::from_hours(24),
+            max_held_bytes: 4 * 1024 * 1024,
         },
     ))
 }

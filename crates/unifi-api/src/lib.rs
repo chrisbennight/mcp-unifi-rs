@@ -37,7 +37,10 @@ pub use client::{
 };
 pub use config::{ControllerConfig, TlsMode};
 pub use error::{ApiError, BoundedMessage};
-pub use http::{SubmissionGuard, with_submission_guard};
+pub use http::{
+    DEFAULT_MAX_RESPONSE_BYTES, SubmissionGuard, max_response_bytes, set_max_response_bytes,
+    with_deadline, with_submission_guard,
+};
 pub use legacy::{
     LegacyClient, LegacyConfig, LegacyDiagnosticSource, MAXIMUM_PROTECT_EVENT_PAGE_LIMIT,
     RecordFingerprint,

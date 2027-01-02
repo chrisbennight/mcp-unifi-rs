@@ -210,7 +210,7 @@ async fn application_ranking_uses_verified_category_and_application_name_mapping
 }
 
 #[tokio::test]
-async fn large_application_rankings_preserve_bounded_name_enrichment() {
+async fn large_application_rankings_name_every_row() {
     let server = MockServer::start().await;
     login_mock(&server).await;
     let mut data = fixture();
@@ -232,31 +232,34 @@ async fn large_application_rankings_preserve_bounded_name_enrichment() {
         .collect();
     activity_mock(&server, data).await;
     evidence_mock(&server, wan()).await;
-    for (count, requests) in [(10, 1), (50, 4)] {
-        let selected = 302 - count..=301;
-        let filter = format!(
-            "id.in({})",
-            selected
-                .clone()
-                .map(|id| ((1_u32 << 16) | id).to_string())
-                .collect::<Vec<_>>()
-                .join(",")
-        );
-        let names: Vec<_> = selected
-            .map(|id| json!({"id":(1_u32 << 16) | id,"name":format!("Application {id}")}))
-            .collect();
-        Mock::given(method("GET"))
-            .and(path("/proxy/network/integration/v1/dpi/applications"))
-            .and(query_param("filter", filter))
-            .and(query_param("limit", "50"))
-            .and(query_param("offset", "0"))
-            .respond_with(ResponseTemplate::new(200).set_body_json(json!({
-                "offset":0,"limit":50,"count":count,"totalCount":2112,"data":names
-            })))
-            .expect(requests)
-            .mount(&server)
-            .await;
-    }
+    Mock::given(method("GET"))
+        .and(path("/proxy/network/integration/v1/dpi/applications"))
+        .and(query_param("limit", "50"))
+        .and(query_param("offset", "0"))
+        .respond_with(|request: &wiremock::Request| {
+            let (_, filter) = request
+                .url
+                .query_pairs()
+                .find(|(key, _)| key == "filter")
+                .expect("filter");
+            let names: Vec<_> = filter
+                .trim_start_matches("id.in(")
+                .trim_end_matches(')')
+                .split(',')
+                .map(|id| {
+                    let id: u32 = id.parse().expect("application id");
+                    json!({"id":id,"name":format!("Application {}", id & 0xffff)})
+                })
+                .collect();
+            assert!(names.len() <= 50);
+            ResponseTemplate::new(200).set_body_json(json!({
+                "offset":0,"limit":50,"count":names.len(),"totalCount":2112,"data":names
+            }))
+        })
+        // Ceiling of rows / 50 for each query below.
+        .expect(1 + 1 + 2 + 6 + 7)
+        .mount(&server)
+        .await;
     Mock::given(method("GET"))
         .and(path("/proxy/network/integration/v1/dpi/categories"))
         .and(query_param("filter", "id.in(1)"))
@@ -287,20 +290,9 @@ async fn large_application_rankings_preserve_bounded_name_enrichment() {
             assert_eq!(row["applicationId"], id);
             assert_eq!(row["rxBytes"], id);
             assert_eq!(row["categoryName"], "Known category");
-            if index < 50 {
-                assert_eq!(row["applicationName"], format!("Application {id}"));
-            } else {
-                assert!(row["applicationName"].is_null());
-            }
+            assert_eq!(row["applicationName"], format!("Application {id}"));
         }
-        assert_eq!(
-            output["activity"]["namesStatus"],
-            if returned <= 50 {
-                "reported"
-            } else {
-                "partial"
-            }
-        );
+        assert_eq!(output["activity"]["namesStatus"], "reported");
         assert_eq!(output["sourceErrors"], json!([]));
     }
 }
@@ -337,7 +329,9 @@ async fn invalid_dpi_lookup_returns_its_controller_response_with_activity() {
     input["top"] = json!(1);
     let output = query(&server, input).await;
     assert_eq!(output["topApplications"][0]["rxBytes"], 400);
-    assert_eq!(output["activity"]["namesStatus"], "unavailable");
+    // The category lookup worked, so its name is returned beside the error.
+    assert_eq!(output["topApplications"][0]["categoryName"], "File sharing");
+    assert_eq!(output["activity"]["namesStatus"], "partial");
     assert_eq!(output["sourceErrors"][0]["source"], "dpiApplications");
     assert!(
         output["sourceErrors"][0]["error"]

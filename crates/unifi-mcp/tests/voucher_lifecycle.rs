@@ -385,7 +385,6 @@ async fn bulk_invalid_bounds_fail_before_controller_calls() {
     let handler = handler_for(&server);
     for arguments in [
         serde_json::json!({"filter":" "}),
-        serde_json::json!({"filter":"x".repeat(2049)}),
         serde_json::json!({"filter":"expired.eq(true)","previewLimit":0}),
         serde_json::json!({"filter":"expired.eq(true)","previewOffset":2_147_483_648_u64}),
     ] {

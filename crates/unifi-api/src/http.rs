@@ -1,22 +1,44 @@
-//! Crate-private HTTP plumbing shared by both controller clients: bounded
-//! body reads, segment-encoded URL assembly, and `Retry-After` extraction.
+//! Crate-private HTTP plumbing shared by both controller clients:
+//! body reads, transport failures, segment-encoded URL assembly, and `Retry-After` extraction.
 
-use std::{future::Future, sync::Arc, time::Duration};
+use std::{
+    future::Future,
+    sync::{
+        Arc,
+        atomic::{AtomicUsize, Ordering},
+    },
+    time::{Duration, SystemTime},
+};
 
 use reqwest::{Method, RequestBuilder, Response, header::RETRY_AFTER};
+use tokio::time::Instant;
 use url::Url;
 
 use crate::{ApiError, BoundedMessage};
 
-/// Hard budget for any response body. A payload beyond this is refused
-/// mid-stream rather than buffered.
-pub(crate) const MAXIMUM_RESPONSE_BYTES: usize = 4 * 1024 * 1024;
+/// The default for the largest controller answer held in memory.
+pub const DEFAULT_MAX_RESPONSE_BYTES: usize = 8 * 1024 * 1024;
+
+static MAX_RESPONSE_BYTES: AtomicUsize = AtomicUsize::new(DEFAULT_MAX_RESPONSE_BYTES);
+
+/// Set the largest controller answer every client of this process holds in
+/// memory.
+pub fn set_max_response_bytes(bytes: usize) {
+    MAX_RESPONSE_BYTES.store(bytes, Ordering::Relaxed);
+}
+
+/// The largest controller answer held in memory.
+#[must_use]
+pub fn max_response_bytes() -> usize {
+    MAX_RESPONSE_BYTES.load(Ordering::Relaxed)
+}
 
 /// Says whether a changing request may still be sent.
 pub type SubmissionGuard = Arc<dyn Fn() -> bool + Send + Sync>;
 
 tokio::task_local! {
     static SUBMISSION_GUARD: SubmissionGuard;
+    static DEADLINE: Instant;
 }
 
 /// Run `future` and check `guard` immediately before each changing request it
@@ -26,33 +48,92 @@ pub async fn with_submission_guard<F: Future>(guard: SubmissionGuard, future: F)
     SUBMISSION_GUARD.scope(guard, future).await
 }
 
+/// Run `future`, which the caller stops at `deadline`. A rate-limited read
+/// whose `Retry-After` ends later returns the controller's answer at once
+/// instead of sleeping until it is stopped.
+pub async fn with_deadline<F: Future>(deadline: Instant, future: F) -> F::Output {
+    DEADLINE.scope(deadline, future).await
+}
+
+/// Whether waiting `delay` for one retry ends within the controller timeout
+/// and before the caller's deadline.
+pub(crate) fn retry_fits(delay: Duration, timeout: Duration) -> bool {
+    delay <= timeout
+        && DEADLINE
+            .try_with(|deadline| Instant::now() + delay < *deadline)
+            .unwrap_or(true)
+}
+
 pub(crate) async fn send(request: RequestBuilder) -> Result<Response, ApiError> {
-    let transport = |error: reqwest::Error| {
-        ApiError::Transport(BoundedMessage::new(&error.without_url().to_string()))
-    };
     let (client, request) = request.build_split();
-    let request = request.map_err(transport)?;
+    let request = request.map_err(|error| transport_failure(&error))?;
     if request.method() != Method::GET
         && SUBMISSION_GUARD.try_with(|guard| !guard()).unwrap_or(false)
     {
         return Err(ApiError::ApprovalEnded);
     }
-    client.execute(request).await.map_err(transport)
+    client
+        .execute(request)
+        .await
+        .map_err(|error| transport_failure(&error))
 }
 
-/// Read a response body in chunks against the hard byte budget so an
-/// oversized controller payload is refused mid-stream, never buffered whole.
-pub(crate) async fn read_bounded_body(mut response: Response) -> Result<Vec<u8>, ApiError> {
-    let mut body = Vec::new();
-    while let Some(chunk) = response.chunk().await.map_err(|error| {
-        ApiError::Transport(BoundedMessage::new(&error.without_url().to_string()))
-    })? {
-        if body.len() + chunk.len() > MAXIMUM_RESPONSE_BYTES {
-            return Err(ApiError::ResponseTooLarge {
-                limit: MAXIMUM_RESPONSE_BYTES,
-            });
+/// A transport failure with every cause below it: `reqwest` itself prints only
+/// "error sending request", not the refused connection or rejected certificate.
+pub(crate) fn transport_failure(error: &reqwest::Error) -> ApiError {
+    let mut message = error.to_string();
+    let mut cause = std::error::Error::source(error);
+    while let Some(next) = cause {
+        message.push_str(": ");
+        message.push_str(&next.to_string());
+        cause = next.source();
+    }
+    tracing::warn!(error = %message, "controller request failed");
+    ApiError::Transport(BoundedMessage::new(&message))
+}
+
+/// The whole body. A rejection is logged here with its status and body, because
+/// every client reads it here. When its body breaks off, the error still carries
+/// the status the controller had already sent.
+pub(crate) async fn read_body(response: Response) -> Result<Vec<u8>, ApiError> {
+    let status = response.status();
+    let body = collect_body(response).await.map_err(|cause| {
+        if status.is_success() {
+            cause
+        } else {
+            ApiError::Status {
+                status: status.as_u16(),
+                message: BoundedMessage::new(&format!("the error body could not be read: {cause}")),
+            }
         }
+    })?;
+    if !status.is_success() {
+        tracing::warn!(
+            status = status.as_u16(),
+            body = %String::from_utf8_lossy(&body),
+            "controller rejected a request"
+        );
+    }
+    Ok(body)
+}
+
+async fn collect_body(mut response: Response) -> Result<Vec<u8>, ApiError> {
+    let limit = max_response_bytes();
+    let mut body = Vec::new();
+    while let Some(chunk) = response
+        .chunk()
+        .await
+        .map_err(|error| transport_failure(&error))?
+    {
         body.extend_from_slice(&chunk);
+        if body.len() > limit {
+            let message = format!(
+                "the answer from {} is larger than the {limit} bytes UNIFI_MCP_MAX_RESPONSE_BYTES allows, so it was not read to its end; ask for fewer rows or raise the setting",
+                response.url()
+            );
+            tracing::warn!(error = %message, "controller answer not read to its end");
+            return Err(ApiError::Transport(message.into()));
+        }
     }
     Ok(body)
 }
@@ -60,10 +141,15 @@ pub(crate) async fn read_bounded_body(mut response: Response) -> Result<Vec<u8>,
 /// Retain the body of a rate-limit response along with its retry timing.
 pub(crate) async fn rate_limited(response: Response) -> Result<ApiError, ApiError> {
     let retry_after = retry_after(&response);
-    let bytes = read_bounded_body(response).await?;
+    let message = match read_body(response).await {
+        Ok(bytes) => BoundedMessage::from_controller_bytes(&bytes),
+        // The body broke off; the status and the retry time already arrived.
+        Err(ApiError::Status { message, .. }) => message,
+        Err(error) => return Err(error),
+    };
     Ok(ApiError::RateLimited {
         retry_after,
-        message: BoundedMessage::from_controller_bytes(&bytes),
+        message,
     })
 }
 
@@ -101,15 +187,13 @@ pub(crate) fn build_url(
     Ok(url)
 }
 
-/// `Retry-After` in its delta-seconds form, which is what the controller
-/// emits. The HTTP-date form deliberately parses to `None`: the request then
-/// surfaces as rate limited to the caller instead of being opportunistically
-/// retried.
+/// `Retry-After` as a number of seconds or as an HTTP date. A date that has
+/// already passed means no wait.
 pub(crate) fn retry_after(response: &Response) -> Option<Duration> {
-    response
-        .headers()
-        .get(RETRY_AFTER)
-        .and_then(|value| value.to_str().ok())
-        .and_then(|value| value.trim().parse::<u64>().ok())
-        .map(Duration::from_secs)
+    let value = response.headers().get(RETRY_AFTER)?.to_str().ok()?.trim();
+    if let Ok(seconds) = value.parse() {
+        return Some(Duration::from_secs(seconds));
+    }
+    let date = httpdate::parse_http_date(value).ok()?;
+    Some(date.duration_since(SystemTime::now()).unwrap_or_default())
 }

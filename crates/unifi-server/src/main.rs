@@ -10,7 +10,10 @@ use unifi_server::{
     collector::{self, CollectionSettings},
     config::Settings,
     gateway_manifest,
-    portable::{DirectHttpSettings, PortableSettings, build_direct_router, serve_stdio},
+    portable::{
+        DirectHttpSettings, PortableSettings, build_direct_router, max_response_bytes_from_env,
+        serve_stdio,
+    },
     server::{build_handler, build_router},
 };
 
@@ -61,6 +64,7 @@ async fn main() -> Result<()> {
             "collect transport requires collection enabled"
         );
         init_logging("info")?;
+        unifi_api::set_max_response_bytes(max_response_bytes_from_env()?);
         let runtime = Settings::runtime_from_env()?;
         let cancellation = CancellationToken::new();
         let task = collector::start(collection, &runtime, &cancellation)?;
@@ -153,16 +157,10 @@ async fn shutdown(cancellation: CancellationToken) {
 }
 
 fn init_logging(level: &str) -> Result<()> {
-    // The SDK logs complete requests, results and notifications, including
-    // secret-bearing fields. A separate filter keeps those events disabled
-    // even when an operator selects a more specific debug/trace directive.
     let logs = tracing_subscriber::fmt::layer()
         .json()
         .with_writer(std::io::stderr)
-        .with_filter(EnvFilter::try_new(level).context("invalid log filter")?)
-        .with_filter(tracing_subscriber::filter::filter_fn(|metadata| {
-            !metadata.target().starts_with("rmcp")
-        }));
+        .with_filter(EnvFilter::try_new(level).context("invalid log filter")?);
     tracing_subscriber::registry().with(logs).init();
     Ok(())
 }
@@ -200,7 +198,8 @@ async fn healthcheck() -> Result<()> {
         .context("health request")?;
     anyhow::ensure!(
         response.status().is_success(),
-        "health endpoint is not ready"
+        "health endpoint returned HTTP {}",
+        response.status()
     );
     Ok(())
 }

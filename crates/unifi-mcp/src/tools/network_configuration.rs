@@ -2,8 +2,7 @@
 
 use super::{
     ApiError, BoundedMessage, CallToolRequestParams, CallToolResult, ContentBlock, Deserialize,
-    JsonSchema, MAXIMUM_POLICY_REQUEST_BYTES, McpError, NETWORK_POLICY_READBACK_BUDGET,
-    NETWORK_POLICY_RESPONSE_RESERVE, NetworkPolicyWriteOperation, PageRequest,
+    JsonSchema, McpError, NetworkPolicyWriteOperation, PageRequest,
     STRUCTURED_CONTENT_TARGET_BYTES, Serialize, UnifiMcp, Value, api_error, default_search_limit,
     network_request::NetworkRequest, page_validation_error, parse, requested_json_matches,
     structured, wifi_request::WifiBroadcastRequest,
@@ -116,9 +115,9 @@ pub(super) struct ConfigurationResult {
 }
 
 fn validate_network_id(id: &str) -> Result<(), McpError> {
-    if id.trim().is_empty() || id.len() > 256 || matches!(id, "." | "..") {
+    if id.trim().is_empty() || matches!(id, "." | "..") {
         return Err(McpError::invalid_params(
-            "id must be nonempty and at most 256 bytes",
+            "id must be nonempty and not a dot segment",
             None,
         ));
     }
@@ -134,16 +133,6 @@ impl UnifiMcp {
         if input.offset > i32::MAX as u32 || input.limit == 0 {
             return Err(McpError::invalid_params(
                 "offset must be 0-2147483647 and limit must be positive",
-                None,
-            ));
-        }
-        if input
-            .filter
-            .as_ref()
-            .is_some_and(|filter| filter.len() > 2048)
-        {
-            return Err(McpError::invalid_params(
-                "filter must be at most 2048 bytes",
                 None,
             ));
         }
@@ -210,11 +199,7 @@ impl UnifiMcp {
             ..Default::default()
         };
         if input.include_references {
-            let budget = self
-                .request_timeout()
-                .saturating_sub(started.elapsed())
-                .saturating_sub(NETWORK_POLICY_RESPONSE_RESERVE)
-                .min(NETWORK_POLICY_READBACK_BUDGET);
+            let budget = self.readback_budget(started);
             if budget.is_zero() {
                 output.readback_error =
                     Some("network reference lookup skipped near request deadline".to_owned());
@@ -307,15 +292,6 @@ impl UnifiMcp {
         if let Some(id) = &id {
             validate_network_id(id)?;
         }
-        if requested
-            .as_ref()
-            .is_some_and(|value| value.to_string().len() > MAXIMUM_POLICY_REQUEST_BYTES)
-        {
-            return Err(McpError::invalid_params(
-                "configuration request exceeds the 1 MiB request bound",
-                None,
-            ));
-        }
         let mut output = ConfigurationResult {
             operation: Some(operation),
             id,
@@ -400,11 +376,7 @@ impl UnifiMcp {
             output.readback_error = Some(error.to_string());
             return result(output);
         }
-        let budget = self
-            .request_timeout()
-            .saturating_sub(started.elapsed())
-            .saturating_sub(NETWORK_POLICY_RESPONSE_RESERVE)
-            .min(NETWORK_POLICY_READBACK_BUDGET);
+        let budget = self.readback_budget(started);
         if budget.is_zero() {
             output.readback_error = Some(format!(
                 "{} readback skipped near request deadline",

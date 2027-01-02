@@ -172,7 +172,7 @@ source records when the compact search leaves the question unresolved.
 **"Is anything exposed to the internet that shouldn't be?"**
 Expected: read the firewall and the port forwards, and reason about what is
 open rather than reciting rows.
-Watches for: whether the agent notices a truncated section and continues it.
+Watches for: whether the agent reads every section the question needs.
 A silently partial audit is the worst outcome this surface can produce, and
 this task is the one that would catch it.
 

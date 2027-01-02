@@ -39,21 +39,12 @@ use crate::{
     switch_ports::SwitchPortReport,
 };
 
-/// Longest `Retry-After` honored before retrying an idempotent read once.
-const MAXIMUM_RETRY_AFTER: Duration = Duration::from_secs(10);
 const CSRF_HEADER: &str = "x-csrf-token";
 /// Largest page a bounded Protect event read requests from the controller.
 const MAXIMUM_RECORD_LIMIT: u32 = 1000;
 /// One row is reserved for the lookahead that proves a time-keyset boundary
 /// does not split simultaneous events.
 pub const MAXIMUM_PROTECT_EVENT_PAGE_LIMIT: u32 = MAXIMUM_RECORD_LIMIT - 1;
-/// Event ids are opaque identifiers, not display text. Refuse an implausible
-/// wire value rather than letting one consume the bounded result budget.
-const MAXIMUM_EVENT_IDENTIFIER_BYTES: usize = 256;
-/// A larger inventory is refused rather than partially enriching the official
-/// result or allowing a malformed bootstrap to consume unbounded work.
-const MAXIMUM_PROTECT_CAMERAS: usize = 1000;
-const MAXIMUM_PROTECT_DEVICE_IDENTIFIER_BYTES: usize = 256;
 /// Supplying `types` is part of the time-bound contract. Protect currently
 /// ignores `start` and `end` on this private route when the parameter is
 /// absent, so the curated detection surface names the camera event families
@@ -158,16 +149,8 @@ struct ProtectCameraBootstrap {
 /// Complete record readers expose the controller values separately. Comparison is on the
 /// values themselves rather than a hash of them, so it cannot report two
 /// different records as identical.
+#[derive(Debug)]
 pub struct RecordFingerprint(serde_json::Map<String, serde_json::Value>);
-
-impl std::fmt::Debug for RecordFingerprint {
-    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        formatter
-            .debug_struct("RecordFingerprint")
-            .field("properties", &self.0.len())
-            .finish()
-    }
-}
 
 impl RecordFingerprint {
     /// Compare complete native settings by value, including controller extensions.
@@ -220,6 +203,8 @@ pub struct LegacyClient {
     base: Url,
     username: String,
     password: Zeroizing<String>,
+    /// Longest `Retry-After` waited out before retrying a read once.
+    timeout: Duration,
     session: Mutex<SessionState>,
 }
 
@@ -262,6 +247,7 @@ impl LegacyClient {
             base: config.base_url.clone(),
             username: config.username.clone(),
             password: config.password.clone(),
+            timeout: config.timeout,
             session: Mutex::new(SessionState::default()),
         })
     }
@@ -325,10 +311,7 @@ impl LegacyClient {
         }
         // The route addresses one device. Rows that are present but none of
         // them for the requested device mean the controller ignored the
-        // selector or sent a different shape. That is a failure, and the
-        // diagnostic reports only a count so another device's records are
-        // never returned for a one-device read.
-        let returned = rows.len();
+        // selector or sent a different shape. That is a failure.
         let Some(row) = rows.into_iter().find(|row| {
             row.get("mac")
                 .and_then(serde_json::Value::as_str)
@@ -336,18 +319,12 @@ impl LegacyClient {
         }) else {
             return Err(crate::error::decode_failure(
                 &"the response held no record for the requested device",
-                format!("{returned} record(s) returned, none for the requested device").as_bytes(),
+                &bytes,
             ));
         };
-        // Only the requested device's row is decoded. A device record carries
-        // fields far beyond the diagnostic schema, so a decode failure reports
-        // the decoder's diagnostic and withholds the record itself.
         serde_json::from_value::<SwitchPortReport>(row)
             .map(Some)
-            .map_err(|error| ApiError::DecodeResponse {
-                response: BoundedMessage::new("the device record is withheld"),
-                diagnostic: BoundedMessage::new(&error.to_string()),
-            })
+            .map_err(|error| crate::error::decode_failure(&error, &bytes))
     }
 
     /// Currently connected clients from `stat/sta`, with association,
@@ -384,8 +361,7 @@ impl LegacyClient {
         .await
     }
 
-    /// Configured wireless networks from `rest/wlanconf`. Rows carry secret
-    /// passphrase material; callers must never log them.
+    /// Configured wireless networks from `rest/wlanconf`.
     ///
     /// # Errors
     ///
@@ -482,8 +458,10 @@ impl LegacyClient {
                 "wireless network update carries no fields".to_owned(),
             ));
         }
-        let body = serde_json::to_value(patch).map_err(|_| {
-            ApiError::Config("wireless network patch is not serializable".to_owned())
+        let body = serde_json::to_value(patch).map_err(|error| {
+            ApiError::Config(format!(
+                "wireless network patch is not serializable: {error}"
+            ))
         })?;
         let (_, status, response) = self
             .request_with_reauth_with_status_bytes::<serde_json::Value>(
@@ -749,8 +727,9 @@ impl LegacyClient {
                 "port forward update carries no fields".to_owned(),
             ));
         }
-        let body = serde_json::to_value(patch)
-            .map_err(|_| ApiError::Config("port forward patch is not serializable".to_owned()))?;
+        let body = serde_json::to_value(patch).map_err(|error| {
+            ApiError::Config(format!("port forward patch is not serializable: {error}"))
+        })?;
         let (_, status, response) = self
             .request_with_reauth_with_status_bytes::<serde_json::Value>(
                 RequestClass::Mutation,
@@ -1099,7 +1078,7 @@ impl LegacyClient {
             Err(ApiError::RateLimited {
                 retry_after: Some(delay),
                 ..
-            }) if delay <= MAXIMUM_RETRY_AFTER => {
+            }) if crate::http::retry_fits(delay, self.timeout) => {
                 tokio::time::sleep(delay).await;
                 self.execute_v2_read(site, tail, query).await
             }
@@ -1274,14 +1253,11 @@ impl LegacyClient {
     /// # Errors
     ///
     /// Returns an [`ApiError`] for invalid ids, session or controller failures,
-    /// or a response that exceeds the body bound or has another media type.
+    /// or a response that has another media type.
     pub async fn protect_event_thumbnail(&self, event_id: &str) -> Result<Vec<u8>, ApiError> {
-        if event_id.is_empty()
-            || event_id.len() > MAXIMUM_EVENT_IDENTIFIER_BYTES
-            || matches!(event_id, "." | "..")
-        {
+        if event_id.is_empty() || matches!(event_id, "." | "..") {
             return Err(ApiError::Config(
-                "event id must be a nonempty, non-dot id of at most 256 bytes".to_owned(),
+                "event id must be a nonempty, non-dot id".to_owned(),
             ));
         }
         let generation = self.ensure_session().await?;
@@ -1296,7 +1272,7 @@ impl LegacyClient {
             Err(ApiError::RateLimited {
                 retry_after: Some(delay),
                 ..
-            }) if delay <= MAXIMUM_RETRY_AFTER => {
+            }) if crate::http::retry_fits(delay, self.timeout) => {
                 tokio::time::sleep(delay).await;
                 self.execute_protect_event_thumbnail(event_id).await
             }
@@ -1327,10 +1303,11 @@ impl LegacyClient {
     ) -> Result<(ProtectBootstrap, Vec<u8>), ApiError> {
         let (bootstrap, bytes) = self.protect_bootstrap_projection().await?;
         validate_protect_bootstrap(&bootstrap)
-            .inspect_err(|_error| {
+            .inspect_err(|error| {
                 warn!(
                     endpoint = "protect.bootstrap",
                     error_kind = "schema_mismatch",
+                    error = %error,
                     "Protect response validation failed"
                 );
             })
@@ -1363,10 +1340,11 @@ impl LegacyClient {
         let (bootstrap, bytes): (ProtectCameraBootstrap, Vec<u8>) =
             self.protect_bootstrap_projection().await?;
         validate_protect_cameras(&bootstrap.cameras)
-            .inspect_err(|_error| {
+            .inspect_err(|error| {
                 warn!(
                     endpoint = "protect.bootstrap",
                     error_kind = "schema_mismatch",
+                    error = %error,
                     "Protect response validation failed"
                 );
             })
@@ -1389,7 +1367,7 @@ impl LegacyClient {
             Err(ApiError::RateLimited {
                 retry_after: Some(delay),
                 ..
-            }) if delay <= MAXIMUM_RETRY_AFTER => {
+            }) if crate::http::retry_fits(delay, self.timeout) => {
                 tokio::time::sleep(delay).await;
                 self.execute_protect_bootstrap::<T>().await
             }
@@ -1417,7 +1395,7 @@ impl LegacyClient {
             Err(ApiError::RateLimited {
                 retry_after: Some(delay),
                 ..
-            }) if delay <= MAXIMUM_RETRY_AFTER => {
+            }) if crate::http::retry_fits(delay, self.timeout) => {
                 tokio::time::sleep(delay).await;
                 self.execute_dpi(site).await
             }
@@ -1600,7 +1578,7 @@ impl LegacyClient {
             Err(ApiError::RateLimited {
                 retry_after: Some(delay),
                 ..
-            }) if delay <= MAXIMUM_RETRY_AFTER => {
+            }) if crate::http::retry_fits(delay, self.timeout) => {
                 tokio::time::sleep(delay).await;
                 self.execute_protect_events(start, end, limit).await
             }
@@ -1633,13 +1611,12 @@ impl LegacyClient {
             .header(reqwest::header::ACCEPT, "application/json")
             .send()
             .await
-            .map_err(|error| {
-                ApiError::Transport(BoundedMessage::new(&error.without_url().to_string()))
-            })
-            .inspect_err(|_error| {
+            .map_err(|error| http::transport_failure(&error))
+            .inspect_err(|error| {
                 warn!(
                     endpoint = "protect.events",
                     error_kind = "transport",
+                    error = %error,
                     "Protect request failed"
                 );
             })?;
@@ -1659,16 +1636,14 @@ impl LegacyClient {
             .header(header::ACCEPT, "image/jpeg")
             .send()
             .await
-            .map_err(|error| {
-                ApiError::Transport(BoundedMessage::new(&error.without_url().to_string()))
-            })?;
+            .map_err(|error| http::transport_failure(&error))?;
         self.capture_csrf(&response).await;
         let status = response.status();
         if status == StatusCode::TOO_MANY_REQUESTS {
             return Err(http::rate_limited(response).await?);
         }
         if !status.is_success() {
-            let bytes = http::read_bounded_body(response).await?;
+            let bytes = http::read_body(response).await?;
             return Err(translate_failure(
                 status.as_u16(),
                 &bytes,
@@ -1688,13 +1663,12 @@ impl LegacyClient {
             .header(reqwest::header::ACCEPT, "application/json")
             .send()
             .await
-            .map_err(|error| {
-                ApiError::Transport(BoundedMessage::new(&error.without_url().to_string()))
-            })
-            .inspect_err(|_error| {
+            .map_err(|error| http::transport_failure(&error))
+            .inspect_err(|error| {
                 warn!(
                     endpoint = "protect.bootstrap",
                     error_kind = "transport",
+                    error = %error,
                     "Protect request failed"
                 );
             })?;
@@ -1719,7 +1693,7 @@ impl LegacyClient {
             return Err(http::rate_limited(response).await?);
         }
         let status_code = status.as_u16();
-        let bytes = http::read_bounded_body(response)
+        let bytes = http::read_body(response)
             .await
             .inspect_err(|error| log_protect_response_rejection(endpoint, status_code, error))?;
         if !status.is_success() {
@@ -1805,7 +1779,9 @@ impl LegacyClient {
             Err(ApiError::RateLimited {
                 retry_after: Some(delay),
                 ..
-            }) if class == RequestClass::IdempotentRead && delay <= MAXIMUM_RETRY_AFTER => {
+            }) if class == RequestClass::IdempotentRead
+                && crate::http::retry_fits(delay, self.timeout) =>
+            {
                 tokio::time::sleep(delay).await;
                 self.execute_with_status_bytes(class, method, site, tail, body.as_ref())
                     .await
@@ -1909,7 +1885,7 @@ impl LegacyClient {
         if status == StatusCode::TOO_MANY_REQUESTS {
             return Err(http::rate_limited(response).await?);
         }
-        let bytes = http::read_bounded_body(response).await?;
+        let bytes = http::read_body(response).await?;
         if !status.is_success() {
             return Err(translate_failure(status.as_u16(), &bytes, class));
         }
@@ -1960,13 +1936,20 @@ impl LegacyClient {
     /// answers at `/api/auth/login`, while a standalone controller has no
     /// such route (404) and uses `/api/login`.
     async fn login(&self, session: &mut SessionState) -> Result<(), ApiError> {
+        let mut missing_route = None;
         let kind = if let Some(kind) = session.kind {
             kind
         } else {
             let probe = self.send_login(&["api", "auth", "login"]).await?;
             let status = probe.status();
             if status == StatusCode::NOT_FOUND {
-                drop(http::read_bounded_body(probe).await);
+                missing_route = Some(match http::read_body(probe).await {
+                    Ok(body) => ApiError::Status {
+                        status: status.as_u16(),
+                        message: BoundedMessage::from_controller_bytes(&body),
+                    },
+                    Err(error) => error,
+                });
                 session.kind = Some(ConsoleKind::Standalone);
                 ConsoleKind::Standalone
             } else if status == StatusCode::TOO_MANY_REQUESTS || status.is_server_error() {
@@ -1986,8 +1969,15 @@ impl LegacyClient {
             ConsoleKind::UnifiOs => &["api", "auth", "login"],
             ConsoleKind::Standalone => &["api", "login"],
         };
-        let response = self.send_login(segments).await?;
-        self.finish_login(session, response).await
+        let result = match self.send_login(segments).await {
+            Ok(response) => self.finish_login(session, response).await,
+            Err(error) => Err(error),
+        };
+        // When the standalone sign-in fails too, the caller sees both answers.
+        result.map_err(|error| match missing_route {
+            Some(missing) => missing.with_refresh_failure(error),
+            None => error,
+        })
     }
 
     async fn send_login(&self, segments: &[&str]) -> Result<Response, ApiError> {
@@ -2001,9 +1991,7 @@ impl LegacyClient {
             }))
             .send()
             .await
-            .map_err(|error| {
-                ApiError::Transport(BoundedMessage::new(&error.without_url().to_string()))
-            })
+            .map_err(|error| http::transport_failure(&error))
     }
 
     async fn finish_login(
@@ -2018,7 +2006,7 @@ impl LegacyClient {
             // account lockout; this always surfaces and is never retried.
             return Err(http::rate_limited(response).await?);
         }
-        let bytes = http::read_bounded_body(response).await?;
+        let bytes = http::read_body(response).await?;
         if !status.is_success() {
             return Err(translate_failure(
                 status.as_u16(),
@@ -2143,14 +2131,16 @@ fn shared_failure(session: &SessionState) -> Option<ApiError> {
 }
 
 fn record_failure(session: &mut SessionState, error: &ApiError) {
+    let now = Instant::now();
     session.failed_login = Some(FailedLogin {
-        until: Instant::now() + backoff_window(error),
+        // A delay too large for the clock is ignored instead of panicking.
+        until: now.checked_add(backoff_window(error)).unwrap_or(now),
         error: error.clone(),
     });
 }
 
 /// How long a failed login's outcome is shared. Rate limiting honors the
-/// controller's own delay within a bounded range; any other failure gets a
+/// controller's own delay, at least one second; any other failure gets a
 /// brief burst-collapse window so one transient error cannot poison the
 /// client.
 fn backoff_window(error: &ApiError) -> Duration {
@@ -2158,19 +2148,18 @@ fn backoff_window(error: &ApiError) -> Duration {
         ApiError::RateLimited {
             retry_after: Some(delay),
             ..
-        } => (*delay).clamp(Duration::from_secs(1), Duration::from_mins(1)),
+        } => (*delay).max(Duration::from_secs(1)),
         ApiError::RateLimited {
             retry_after: None, ..
         } => Duration::from_secs(5),
+        ApiError::SessionRefresh { refresh, .. } => backoff_window(refresh),
         _ => Duration::from_secs(1),
     }
 }
 
 fn validate_protect_bootstrap(bootstrap: &ProtectBootstrap) -> Result<(), ApiError> {
     validate_protect_cameras(&bootstrap.cameras)?;
-    if bootstrap.nvr.id.is_empty()
-        || bootstrap.nvr.id.len() > MAXIMUM_PROTECT_DEVICE_IDENTIFIER_BYTES
-    {
+    if bootstrap.nvr.id.is_empty() {
         return Err(ApiError::SchemaMismatch {
             endpoint: "protect.bootstrap",
             path: BoundedMessage::new("nvr.id"),
@@ -2188,16 +2177,9 @@ fn validate_protect_bootstrap(bootstrap: &ProtectBootstrap) -> Result<(), ApiErr
 }
 
 fn validate_protect_cameras(cameras: &[ProtectLocalCamera]) -> Result<(), ApiError> {
-    if cameras.len() > MAXIMUM_PROTECT_CAMERAS {
-        return Err(ApiError::SchemaMismatch {
-            endpoint: "protect.bootstrap",
-            path: BoundedMessage::new("cameras"),
-            response: None,
-        });
-    }
     let mut ids = std::collections::BTreeSet::new();
     for camera in cameras {
-        if camera.id.is_empty() || camera.id.len() > MAXIMUM_PROTECT_DEVICE_IDENTIFIER_BYTES {
+        if camera.id.is_empty() {
             return Err(ApiError::SchemaMismatch {
                 endpoint: "protect.bootstrap",
                 path: BoundedMessage::new("cameras.id"),
@@ -2226,28 +2208,18 @@ fn protect_decode_error_kind(error: &ApiError) -> &'static str {
     match error {
         ApiError::InvalidJson { .. } => "invalid_json",
         ApiError::SchemaMismatch { .. } => "schema_mismatch",
-        ApiError::ResponseTooLarge { .. } => "oversized_body",
         _ => "upstream_failure",
     }
 }
 
 fn log_protect_response_rejection(endpoint: &'static str, status: u16, error: &ApiError) {
-    if let ApiError::ResponseTooLarge { limit } = error {
-        warn!(
-            endpoint,
-            status,
-            response_bytes_at_least = limit.saturating_add(1),
-            error_kind = "oversized_body",
-            "Protect response rejected"
-        );
-    } else {
-        warn!(
-            endpoint,
-            status,
-            error_kind = protect_decode_error_kind(error),
-            "Protect response rejected"
-        );
-    }
+    warn!(
+        endpoint,
+        status,
+        error_kind = protect_decode_error_kind(error),
+        error = %error,
+        "Protect response rejected"
+    );
 }
 
 fn header_value(response: &Response, name: &str) -> Option<String> {
@@ -2317,7 +2289,12 @@ fn envelope_rejection(bytes: &[u8]) -> Option<EnvelopeRejection> {
 }
 
 /// Keep the controller's rejection body while retaining its code for session handling.
+/// A rejection inside an HTTP 200 answer is logged here; other statuses are
+/// logged where their body is read.
 fn rejection(status: Option<u16>, code: Option<&str>, bytes: &[u8]) -> ApiError {
+    if status.is_none_or(|status| (200..300).contains(&status)) {
+        warn!(body = %String::from_utf8_lossy(bytes), "controller rejected a request");
+    }
     ApiError::Rejected {
         status,
         code: BoundedMessage::new(code.unwrap_or_default()),
@@ -2331,10 +2308,7 @@ fn finish_protect_event_page(
     limit: u32,
     mut events: Vec<ProtectEvent>,
 ) -> Result<ProtectEventPage, ApiError> {
-    if events
-        .iter()
-        .any(|event| event.id.is_empty() || event.id.len() > MAXIMUM_EVENT_IDENTIFIER_BYTES)
-    {
+    if events.iter().any(|event| event.id.is_empty()) {
         return Err(ApiError::Decode(BoundedMessage::new(
             "Protect event response contains an invalid event id",
         )));

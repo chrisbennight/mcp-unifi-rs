@@ -46,8 +46,8 @@ action before confirming a mutation.
 Tool results can contain network inventory, configuration, and working
 credentials. The gateway must grant access according to its policy. Operators
 of direct HTTP and stdio must restrict who can connect and must protect stored
-results. SDK payload logging is disabled even when the application log filter
-requests verbose SDK logs.
+results. When the log filter asks for verbose SDK logs, they contain complete
+requests and results, so protect those logs as well.
 
 A timeout or broken connection after a confirmed write is an ambiguous outcome,
 not proof that the write failed. Inspect controller state before another action.

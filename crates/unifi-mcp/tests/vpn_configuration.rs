@@ -42,16 +42,6 @@ fn with(mut record: Value, changes: &Value) -> Value {
     record
 }
 
-/// The `offset` query parameter of an official list request.
-fn requested_offset(request: &wiremock::Request) -> u64 {
-    request
-        .url
-        .query_pairs()
-        .find(|(key, _)| key == "offset")
-        .and_then(|(_, value)| value.parse().ok())
-        .unwrap_or(0)
-}
-
 fn ok_envelope(data: &Value) -> Value {
     json!({"meta": {"rc": "ok"}, "data": data})
 }
@@ -534,7 +524,6 @@ async fn bad_requests_and_non_vpn_purposes_are_refused_before_any_call() {
         json!({"operation": "update", "id": "a", "configuration": {"site_id": "b"}}),
         json!({"operation": "update", "id": "a", "configuration": {}}),
         json!({"operation": "update", "configuration": {"name": "x"}}),
-        json!({"operation": "update", "id": "a", "configuration": {"name": "x".repeat(1025)}}),
         json!({"operation": "create", "configuration": {"name": "New", "vpn_type": "ipsec-vpn"}}),
         json!({"operation": "create", "configuration": {"purpose": "site-vpn"}}),
         json!({"operation": "create", "configuration": {"purpose": "corporate", "vpn_type": "ipsec-vpn"}}),
@@ -820,132 +809,6 @@ async fn a_match_on_an_earlier_page_survives_a_later_page_failure() {
 }
 
 #[tokio::test]
-async fn the_origin_scan_never_requests_rows_past_its_ceiling() {
-    let server = MockServer::start().await;
-    logged_in(&server).await;
-    let before = fixture("ipsec_without_profile");
-    mount_record(&server, &before, &before).await;
-    // Every page comes back shorter than requested, and nothing matches.
-    let rows: Vec<Value> = (0..150)
-        .map(|index| {
-            tunnel(
-                &format!("00000000-0000-4000-8000-{index:012}"),
-                "USER_DEFINED",
-            )
-        })
-        .collect();
-    Mock::given(method("GET"))
-        .and(path(format!("{PREFIX}/sites")))
-        .respond_with(ResponseTemplate::new(200).set_body_json(json!({
-            "offset": 0, "limit": 100, "count": 1, "totalCount": 1,
-            "data": [{"id": SITE_ID, "name": "Default", "internalReference": "default"}]
-        })))
-        .mount(&server)
-        .await;
-    Mock::given(method("GET"))
-        .and(path(format!(
-            "{PREFIX}/sites/{SITE_ID}/vpn/site-to-site-tunnels"
-        )))
-        .respond_with(move |request: &wiremock::Request| {
-            ResponseTemplate::new(200).set_body_json(json!({
-                "offset": requested_offset(request), "limit": 200, "count": 150,
-                "totalCount": 5000, "data": rows
-            }))
-        })
-        .mount(&server)
-        .await;
-    forbid_writes(&server).await;
-
-    let output = call(
-        &server,
-        &json!({"operation": "update", "id": before["_id"], "configuration": {"name": "Branch"}}),
-    )
-    .await;
-
-    assert!(
-        output["origin"]["unknownReason"]
-            .as_str()
-            .is_some_and(|reason| reason.contains("the scan stopped there")),
-        "{output}"
-    );
-    for request in server.received_requests().await.expect("requests") {
-        if !request.url.path().ends_with("/site-to-site-tunnels") {
-            continue;
-        }
-        let number = |name: &str| -> u64 {
-            request
-                .url
-                .query_pairs()
-                .find(|(key, _)| key == name)
-                .and_then(|(_, value)| value.parse().ok())
-                .unwrap_or_else(|| panic!("{name} missing from {}", request.url))
-        };
-        assert!(
-            number("offset") + number("limit") <= 1000,
-            "request reaches past the ceiling: {}",
-            request.url
-        );
-    }
-}
-
-#[tokio::test]
-async fn rows_returned_beyond_the_request_are_not_searched() {
-    let server = MockServer::start().await;
-    logged_in(&server).await;
-    let before = fixture("ipsec_without_profile");
-    mount_record(&server, &before, &before).await;
-    // The controller ignores the requested page size and returns 1100 rows
-    // every time; the only match sits past the 1000-row ceiling.
-    let mut rows: Vec<Value> = (0..1100)
-        .map(|index| {
-            tunnel(
-                &format!("00000000-0000-4000-8000-{index:012}"),
-                "USER_DEFINED",
-            )
-        })
-        .collect();
-    rows[1050] = tunnel(
-        before["external_id"].as_str().expect("external id"),
-        "DERIVED",
-    );
-    Mock::given(method("GET"))
-        .and(path(format!("{PREFIX}/sites")))
-        .respond_with(ResponseTemplate::new(200).set_body_json(json!({
-            "offset": 0, "limit": 100, "count": 1, "totalCount": 1,
-            "data": [{"id": SITE_ID, "name": "Default", "internalReference": "default"}]
-        })))
-        .mount(&server)
-        .await;
-    Mock::given(method("GET"))
-        .and(path(format!(
-            "{PREFIX}/sites/{SITE_ID}/vpn/site-to-site-tunnels"
-        )))
-        .respond_with(move |request: &wiremock::Request| {
-            ResponseTemplate::new(200).set_body_json(json!({
-                "offset": requested_offset(request), "limit": 200, "count": 1100,
-                "totalCount": 5000, "data": rows
-            }))
-        })
-        .mount(&server)
-        .await;
-    forbid_writes(&server).await;
-
-    let output = call(
-        &server,
-        &json!({"operation": "update", "id": before["_id"], "configuration": {"name": "Branch"}}),
-    )
-    .await;
-
-    assert!(output["origin"].get("value").is_none(), "{output}");
-    assert!(
-        output["origin"]["unknownReason"]
-            .as_str()
-            .is_some_and(|reason| reason.contains("the scan stopped there")),
-        "{output}"
-    );
-}
-
-#[tokio::test]
 async fn a_failed_readback_shows_no_pre_write_values_as_read_back() {
     let server = MockServer::start().await;
     logged_in(&server).await;
@@ -1155,7 +1018,7 @@ async fn naming_ipsec_profile_on_an_older_record_shows_its_generic_values() {
 }
 
 #[tokio::test]
-async fn a_non_text_external_id_leaves_the_origin_unknown_and_allows_the_update() {
+async fn a_non_text_external_id_is_looked_up_and_allows_the_update() {
     let server = MockServer::start().await;
     logged_in(&server).await;
     let before = with(
@@ -1171,10 +1034,8 @@ async fn a_non_text_external_id_leaves_the_origin_unknown_and_allows_the_update(
     )
     .await;
 
-    assert_eq!(
-        output["origin"]["unknownReason"], "the record has no external_id to match",
-        "{output}"
-    );
+    let reason = output["origin"]["unknownReason"].as_str().expect("reason");
+    assert!(reason.contains("HTTP 404"), "{output}");
     assert_eq!(field(&output, "changes", "name")["to"], "Branch");
 }
 
@@ -1609,6 +1470,41 @@ async fn a_delete_preview_marks_searches_it_could_not_finish_incomplete() {
     );
     assert_eq!(dependents["trafficRoutes"]["complete"], false, "{output}");
     assert!(dependents.get("wireguardPeers").is_none());
+}
+
+#[tokio::test]
+async fn a_failed_later_policy_page_keeps_the_references_already_found() {
+    let server = MockServer::start().await;
+    logged_in(&server).await;
+    let record = fixture("wireguard_server");
+    let id = record["_id"].as_str().expect("id");
+    let official_id = record["external_id"].as_str().expect("external id");
+    mount_record(&server, &record, &record).await;
+    mount_official(&server, "servers", &json!([])).await;
+    let policies = format!("{PREFIX}/sites/{SITE_ID}/firewall/policies");
+    Mock::given(method("GET"))
+        .and(path(&policies))
+        .and(wiremock::matchers::query_param("offset", "0"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(json!({
+            "offset": 0, "limit": 200, "count": 1, "totalCount": 2,
+            "data": [{"id": "p-allow", "name": "VPN to NAS", "source": {"id": official_id}}]
+        })))
+        .mount(&server)
+        .await;
+    Mock::given(method("GET"))
+        .and(path(&policies))
+        .and(wiremock::matchers::query_param("offset", "1"))
+        .respond_with(ResponseTemplate::new(500).set_body_string("second page broke"))
+        .mount(&server)
+        .await;
+
+    let output = call(&server, &json!({"operation": "delete", "id": id})).await;
+
+    let scan = &output["dependents"]["firewallPolicies"];
+    assert_eq!(scan["matches"][0]["id"], "p-allow", "{output}");
+    assert_eq!(scan["complete"], false);
+    let reason = scan["incompleteReason"].as_str().expect("reason");
+    assert!(reason.contains("second page broke"), "{reason}");
 }
 
 async fn forbid_deletes(server: &MockServer) {

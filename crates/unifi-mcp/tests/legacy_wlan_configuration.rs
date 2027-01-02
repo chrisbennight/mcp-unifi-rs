@@ -385,7 +385,7 @@ async fn oversized_reads_remain_complete_in_content() {
 }
 
 #[tokio::test]
-async fn invalid_shapes_and_request_bounds_fail_before_http() {
+async fn invalid_shapes_fail_before_http() {
     let server = MockServer::start().await;
     let handler = handler(&server);
     for input in [
@@ -394,7 +394,6 @@ async fn invalid_shapes_and_request_bounds_fail_before_http() {
         json!({"operation":"update","configuration":{"name":"test"}}),
         json!({"operation":"delete","id":"wlan-1","configuration":{"name":"test"}}),
         json!({"operation":"delete","id":".."}),
-        json!({"operation":"create","configuration":{"name":"x".repeat(1_048_577)},"confirm":true}),
         json!({"operation":"create","configuration":{"enabled":"yes"},"confirm":true}),
     ] {
         handler

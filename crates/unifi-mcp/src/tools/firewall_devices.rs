@@ -4,11 +4,10 @@
 use std::collections::BTreeSet;
 
 use super::{
-    BoundedMessage, CallToolResult, Deserialize, FIREWALL_UPDATE_READBACK_BUDGET,
-    FIREWALL_UPDATE_RESPONSE_RESERVE, FirewallPoliciesUpdateInput, FirewallPoliciesUpdateOutput,
-    FirewallPolicyChanges, JsonSchema, Map, McpError, RecordFingerprint, UnifiMcp, Value,
-    api_error, bounded_policy_view, bounded_text, firewall_policy_warnings, firewall_update_result,
-    is_client_address, json, legacy_configuration, mutation, normalize_mac,
+    BoundedMessage, CallToolResult, Deserialize, FirewallPoliciesUpdateInput,
+    FirewallPoliciesUpdateOutput, FirewallPolicyChanges, JsonSchema, Map, McpError,
+    RecordFingerprint, UnifiMcp, Value, api_error, firewall_policy_warnings,
+    firewall_update_result, is_client_address, json, legacy_configuration, mutation, normalize_mac,
     policy_view_from_record, unrequested_changes,
 };
 
@@ -140,7 +139,7 @@ fn report_readback(
     if after["protocol"] == wanted["protocol"] && after["ip_version"] == wanted["ip_version"] {
         summary.ip_protocol_scope = output.policy.ip_protocol_scope.take();
     }
-    output.policy = bounded_policy_view(summary);
+    output.policy = summary;
     output.verified = Some(after == *wanted);
     if !requested.contains_key("device") {
         let flags = json!({"enabled":after["enabled"], "loggingEnabled":after["logging"]});
@@ -252,7 +251,7 @@ impl UnifiMcp {
                 let mac = normalize_mac(client.mac.as_deref()?);
                 Some((
                     mac,
-                    bounded_text(client.name.filter(|n| !n.is_empty()).or(client.hostname)?),
+                    client.name.filter(|n| !n.is_empty()).or(client.hostname)?,
                 ))
             })
             .collect();
@@ -316,7 +315,7 @@ impl UnifiMcp {
             |flag| firewall_policy_warnings(flag, record),
         );
         let mut output = FirewallPoliciesUpdateOutput {
-            policy: bounded_policy_view(policy_view_from_record(&input.policy, record)),
+            policy: policy_view_from_record(&input.policy, record),
             before_response: Some(policy.to_string()),
             before_response_in_content: None,
             response_status: None,
@@ -345,11 +344,7 @@ impl UnifiMcp {
         output.changes = None;
         output.response_status = Some(status);
         output.response_body = Some(BoundedMessage::from_controller_bytes(&body).to_string());
-        let budget = self
-            .request_timeout()
-            .saturating_sub(started.elapsed())
-            .saturating_sub(FIREWALL_UPDATE_RESPONSE_RESERVE)
-            .min(FIREWALL_UPDATE_READBACK_BUDGET);
+        let budget = self.readback_budget(started);
         match tokio::time::timeout(budget, self.legacy().firewall_policies(self.legacy_site()))
             .await
         {

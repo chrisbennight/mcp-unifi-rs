@@ -647,7 +647,7 @@ async fn snapshot_fetches_a_bounded_jpeg_with_channel_and_quality() {
 }
 
 #[tokio::test]
-async fn snapshot_refuses_non_jpeg_and_oversized_bodies() {
+async fn snapshot_refuses_non_jpeg_and_returns_large_bodies() {
     let wrong_type = MockServer::start().await;
     Mock::given(path(format!("{PREFIX}/cameras/cam-1/snapshot")))
         .respond_with(ResponseTemplate::new(200).set_body_raw("secret text", "text/plain"))
@@ -662,19 +662,18 @@ async fn snapshot_refuses_non_jpeg_and_oversized_bodies() {
     };
     assert_eq!(response.as_str(), "secret text");
 
-    let oversized = MockServer::start().await;
+    let large = MockServer::start().await;
     Mock::given(path(format!("{PREFIX}/cameras/cam-1/snapshot")))
         .respond_with(
             ResponseTemplate::new(200).set_body_raw(vec![0xff; 4 * 1024 * 1024 + 1], "image/jpeg"),
         )
-        .mount(&oversized)
+        .mount(&large)
         .await;
-    assert!(matches!(
-        client_for(&oversized)
-            .camera_snapshot("cam-1", "main", false)
-            .await,
-        Err(ApiError::ResponseTooLarge { limit: 4_194_304 })
-    ));
+    let bytes = client_for(&large)
+        .camera_snapshot("cam-1", "main", false)
+        .await
+        .expect("large JPEG");
+    assert_eq!(bytes.len(), 4 * 1024 * 1024 + 1);
 }
 
 #[tokio::test]
@@ -813,21 +812,27 @@ async fn invalid_json_and_schema_mismatch_retain_bounded_controller_responses() 
 }
 
 #[tokio::test]
-async fn an_oversized_response_has_its_own_error_category() {
-    let server = MockServer::start().await;
-    Mock::given(method("GET"))
-        .and(path(format!("{PREFIX}/cameras")))
-        .respond_with(
-            ResponseTemplate::new(200)
-                .set_body_raw(vec![b' '; 4 * 1024 * 1024 + 1], "application/json"),
-        )
-        .mount(&server)
-        .await;
-
-    assert!(matches!(
-        client_for(&server).cameras().await.expect_err("oversized"),
-        ApiError::ResponseTooLarge { limit: 4_194_304 }
-    ));
+async fn a_transport_failure_names_the_underlying_cause() {
+    let listener = std::net::TcpListener::bind("127.0.0.1:0").expect("free port");
+    let address = listener.local_addr().expect("address");
+    drop(listener);
+    let unreachable = ProtectClient::new(&ControllerConfig {
+        name: "unreachable".to_owned(),
+        base_url: Url::parse(&format!("http://{address}")).expect("URL"),
+        api_key: Zeroizing::new("test-key".to_owned()),
+        tls: TlsMode::SystemRoots,
+        timeout: Duration::from_secs(5),
+    })
+    .expect("client");
+    let error = unreachable.cameras().await.expect_err("nothing listens");
+    assert!(error.to_string().contains(&address.to_string()), "{error}");
+    assert!(
+        error
+            .to_string()
+            .to_lowercase()
+            .contains("connection refused"),
+        "{error}"
+    );
 }
 
 #[tokio::test]

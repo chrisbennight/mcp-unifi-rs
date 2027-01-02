@@ -98,7 +98,7 @@ fn integration_page(data: &serde_json::Value) -> serde_json::Value {
 }
 
 #[tokio::test]
-async fn an_over_ceiling_rogue_list_is_reported_truncated() {
+async fn a_large_rogue_list_is_complete() {
     let server = MockServer::start().await;
     login_mock(&server).await;
     site_mock(&server).await;
@@ -131,12 +131,11 @@ async fn an_over_ceiling_rogue_list_is_reported_truncated() {
         .await
         .expect("diagnose");
     let output = result.structured_content.expect("structured");
-    assert_eq!(output["rogueAps"].as_array().expect("rogues").len(), 100);
-    assert_eq!(output["rogueApsTruncated"], true);
+    assert_eq!(output["rogueAps"].as_array().expect("rogues").len(), 101);
 }
 
 #[tokio::test]
-async fn over_ceiling_port_and_radio_tables_are_reported_truncated() {
+async fn large_port_and_radio_tables_are_complete() {
     let server = MockServer::start().await;
     site_mock(&server).await;
     Mock::given(method("GET"))
@@ -184,10 +183,8 @@ async fn over_ceiling_port_and_radio_tables_are_reported_truncated() {
         .await
         .expect("status");
     let output = result.structured_content.expect("structured");
-    assert_eq!(output["ports"].as_array().expect("ports").len(), 128);
-    assert_eq!(output["portsTruncated"], true);
-    assert_eq!(output["radios"].as_array().expect("radios").len(), 16);
-    assert_eq!(output["radiosTruncated"], true);
+    assert_eq!(output["ports"].as_array().expect("ports").len(), 129);
+    assert_eq!(output["radios"].as_array().expect("radios").len(), 17);
 }
 
 #[tokio::test]
@@ -202,8 +199,7 @@ async fn an_incomplete_upstream_event_page_is_reported_as_a_truncated_window() {
     )
     .expect("timestamp range");
     let events = serde_json::json!([
-        {"key": "EVT_LongMessage", "message_raw": "a".repeat(300), "timestamp": now - 1},
-        {"key": "EVT_CeilingMessage", "message_raw": "b".repeat(256), "timestamp": now - 2}
+        {"key": "EVT_LongMessage", "message_raw": "a".repeat(300), "timestamp": now - 1}
     ]);
     // Even a short page is partial when the controller reports more rows.
     Mock::given(method("POST"))
@@ -222,22 +218,7 @@ async fn an_incomplete_upstream_event_page_is_reported_as_a_truncated_window() {
         .expect("search");
     let output = result.structured_content.expect("structured");
     assert_eq!(output["fetchWindowTruncated"], true);
-    let rows = output["rows"].as_array().expect("rows").clone();
-    let long_row = rows
-        .iter()
-        .find(|row| row["key"] == "EVT_LongMessage")
-        .expect("long row");
-    let message = long_row["message"].as_str().expect("message");
-    assert_eq!(message.chars().count(), 256);
-    assert!(message.ends_with('\u{2026}'));
-    // Text at the ceiling is untouched: the marker appears only on a cut.
-    let ceiling_row = rows
-        .iter()
-        .find(|row| row["key"] == "EVT_CeilingMessage")
-        .expect("ceiling row");
-    let untouched = ceiling_row["message"].as_str().expect("message");
-    assert_eq!(untouched.chars().count(), 256);
-    assert!(!untouched.contains('\u{2026}'));
+    assert_eq!(output["rows"][0]["message"], "a".repeat(300));
 }
 
 #[tokio::test]
@@ -326,7 +307,7 @@ async fn additional_system_log_pages_mark_client_context_as_truncated() {
 }
 
 #[tokio::test]
-async fn client_context_marks_omitted_matches_even_when_the_scan_is_complete() {
+async fn client_context_returns_every_matching_event() {
     let server = MockServer::start().await;
     login_mock(&server).await;
     Mock::given(method("GET"))
@@ -372,110 +353,14 @@ async fn client_context_marks_omitted_matches_even_when_the_scan_is_complete() {
         .unwrap()
         .structured_content
         .unwrap();
-    assert_eq!(result["recentEventsTruncated"], true);
-    assert_eq!(result["recentEvents"].as_array().unwrap().len(), 20);
+    assert!(result.get("recentEventsTruncated").is_none());
+    assert_eq!(result["recentEvents"].as_array().unwrap().len(), 21);
     assert_eq!(result["recentEvents"][0]["key"], "event-1");
     assert_eq!(result["recentEvents"][19]["key"], "event-20");
 }
 
 #[tokio::test]
-async fn a_truncated_inventory_marks_the_ap_name_join() {
-    let server = MockServer::start().await;
-    login_mock(&server).await;
-    site_mock(&server).await;
-    Mock::given(method("GET"))
-        .and(path(format!("{LEGACY}/stat/sta")))
-        .respond_with(
-            ResponseTemplate::new(200).set_body_json(ok_envelope(&serde_json::json!([
-                {"mac": "aa:bb:cc:dd:ee:01", "hostname": "laptop",
-                 "ap_mac": "ff:ff:ff:ff:ff:ff", "is_wired": false},
-            ]))),
-        )
-        .mount(&server)
-        .await;
-    // Every page reports a catalog far past the scan ceiling; the client's
-    // access point is not inside the scanned prefix.
-    for page_start in (0..1000).step_by(100) {
-        let filler: Vec<serde_json::Value> = (page_start..page_start + 100)
-            .map(|index| {
-                serde_json::json!({
-                    "id": format!("device-{index}"),
-                    "name": format!("Device {index}"),
-                    "macAddress": format!("00:00:00:00:{:02x}:{:02x}", index / 256, index % 256),
-                })
-            })
-            .collect();
-        Mock::given(method("GET"))
-            .and(path(format!("{INTEGRATION}/sites/{SITE_ID}/devices")))
-            .and(wiremock::matchers::query_param(
-                "offset",
-                page_start.to_string(),
-            ))
-            .respond_with(ResponseTemplate::new(200).set_body_json(serde_json::json!({
-                "offset": page_start, "limit": 100, "count": 100, "totalCount": 1500,
-                "data": filler,
-            })))
-            .mount(&server)
-            .await;
-    }
-    let handler = handler_for(&server);
-
-    let result = handler
-        .call(&call("clients_search", &serde_json::json!({})), None)
-        .await
-        .expect("search");
-    let output = result.structured_content.expect("structured");
-    assert_eq!(output["apLookupTruncated"], true);
-    assert!(output["clients"][0].get("apName").is_none());
-
-    // The same truncated join is signaled on the single-client context.
-    Mock::given(method("POST"))
-        .and(path(network_logs::ROUTE))
-        .respond_with(
-            ResponseTemplate::new(200).set_body_json(network_logs::page(serde_json::json!([]), 0)),
-        )
-        .mount(&server)
-        .await;
-    let result = handler
-        .call(
-            &call("clients_context", &serde_json::json!({"client": "laptop"})),
-            None,
-        )
-        .await
-        .expect("context");
-    let output = result.structured_content.expect("structured");
-    assert_eq!(output["apLookupTruncated"], true);
-
-    // wifi_diagnose folds the inventory truncation into its own signal,
-    // independent of the detail-scan ceiling.
-    Mock::given(method("GET"))
-        .and(path(format!("{LEGACY}/stat/rogueap")))
-        .respond_with(ResponseTemplate::new(200).set_body_json(ok_envelope(&serde_json::json!([]))))
-        .mount(&server)
-        .await;
-    for index in 0..16 {
-        Mock::given(method("GET"))
-            .and(path(format!(
-                "{INTEGRATION}/sites/{SITE_ID}/devices/device-{index}"
-            )))
-            .respond_with(ResponseTemplate::new(200).set_body_json(serde_json::json!({
-                "id": format!("device-{index}"),
-                "name": format!("Device {index}"),
-                "interfaces": {"ports": [], "radios": []},
-            })))
-            .mount(&server)
-            .await;
-    }
-    let result = handler
-        .call(&call("wifi_diagnose", &serde_json::json!({})), None)
-        .await
-        .expect("diagnose");
-    let output = result.structured_content.expect("structured");
-    assert_eq!(output["accessPointsTruncated"], true);
-}
-
-#[tokio::test]
-async fn an_over_ceiling_diagnose_radio_table_is_reported_truncated() {
+async fn a_large_diagnose_radio_table_is_complete() {
     let server = MockServer::start().await;
     login_mock(&server).await;
     site_mock(&server).await;
@@ -521,8 +406,7 @@ async fn an_over_ceiling_diagnose_radio_table_is_reported_truncated() {
         .expect("diagnose");
     let output = result.structured_content.expect("structured");
     let ap = &output["accessPoints"][0];
-    assert_eq!(ap["radios"].as_array().expect("radios").len(), 16);
-    assert_eq!(ap["radiosTruncated"], true);
+    assert_eq!(ap["radios"].as_array().expect("radios").len(), 17);
 }
 
 #[tokio::test]

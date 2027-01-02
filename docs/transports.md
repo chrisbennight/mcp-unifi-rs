@@ -20,9 +20,9 @@ token; gateway policy classifies tools and controls caller access. Tool response
 
 | Setting | Default | Effect in stdio and direct HTTP |
 |---|---|---|
-| `UNIFI_MCP_MAX_BODY_BYTES` | `1048576` | Request limit, from 1024 to 4194304 bytes; includes the newline in stdio |
-| `UNIFI_MCP_MAX_CONCURRENT_REQUESTS` | `32` | Concurrent work limit, from 1 to 256 |
-| `UNIFI_MCP_REQUEST_TIMEOUT_SECONDS` | `30` | Tool deadline, from 1 to 120 seconds |
+| `UNIFI_MCP_MAX_BODY_BYTES` | `1048576` | Request limit in bytes; includes the newline in stdio |
+| `UNIFI_MCP_MAX_CONCURRENT_REQUESTS` | `32` | Concurrent work limit |
+| `UNIFI_MCP_REQUEST_TIMEOUT_SECONDS` | `30` | Tool deadline in seconds |
 | `UNIFI_MCP_LOG_LEVEL` | `info` | Log filter; logs go to stderr |
 
 Mutations preview until a call explicitly confirms. A timed-out confirmed
@@ -142,7 +142,7 @@ actions and sensitive results so gateway policy can make those decisions.
 |---|---|
 | Missing controller configuration | Select Network or Protect and supply that surface's environment variables |
 | TLS failure on the first read | Configure a trusted CA or verify and pin the console certificate; see configuration |
-| HTTP 401 | Supply the dedicated direct bearer; in gateway mode, supply the gateway bearer, or a valid Authentik token when that path is enabled |
+| HTTP 401 | Supply the dedicated direct bearer; in gateway mode, supply the gateway bearer, or a valid Authentik token when that path is enabled. The body and the log give the reason |
 | HTTP 403 | Check Host and Origin against the explicit allowlists |
 | HTTP 400 HeaderMismatch | Use a current client and matching method, name, and version headers/body metadata |
 | HTTP 405 on GET or DELETE | Use current Streamable HTTP POST requests, without legacy session setup |

@@ -6,7 +6,7 @@ use anyhow::{Context, Result, bail, ensure};
 use axum::{
     Router,
     extract::{Request, State},
-    http::{StatusCode, header},
+    http::{HeaderMap, HeaderValue, StatusCode, header},
     middleware::{self, Next},
     response::{IntoResponse, Response},
 };
@@ -31,12 +31,14 @@ use unifi_mcp::UnifiMcp;
 
 use crate::auth::GatewayBearers;
 
-/// Bounds shared by stdio and independent HTTP.
+/// Settings shared by stdio and independent HTTP.
 #[derive(Debug)]
 pub struct PortableSettings {
     pub max_body_bytes: usize,
     pub max_concurrent_requests: usize,
     pub request_timeout: Duration,
+    pub event_scan_rows: usize,
+    pub max_response_bytes: usize,
     pub log_level: String,
 }
 
@@ -44,32 +46,43 @@ impl PortableSettings {
     /// Read independent transport settings without any gateway credentials.
     ///
     /// # Errors
-    /// Rejects malformed values and out-of-range limits.
+    /// Rejects malformed values and limits below one.
     pub fn from_env() -> Result<Self> {
         Ok(Self {
-            max_body_bytes: number(
-                "UNIFI_MCP_MAX_BODY_BYTES",
-                1024 * 1024,
-                1024,
-                4 * 1024 * 1024,
-            )?,
-            max_concurrent_requests: number("UNIFI_MCP_MAX_CONCURRENT_REQUESTS", 32, 1, 256)?,
-            request_timeout: Duration::from_secs(number(
+            max_body_bytes: number("UNIFI_MCP_MAX_BODY_BYTES", 1024 * 1024)?,
+            max_concurrent_requests: number("UNIFI_MCP_MAX_CONCURRENT_REQUESTS", 32_u32)? as usize,
+            request_timeout: Duration::from_secs(u64::from(number(
                 "UNIFI_MCP_REQUEST_TIMEOUT_SECONDS",
-                30,
-                1,
-                120,
-            )? as u64),
+                30_u32,
+            )?)),
+            event_scan_rows: number(
+                "UNIFI_MCP_EVENT_SCAN_ROWS",
+                unifi_mcp::DEFAULT_EVENT_SCAN_ROWS,
+            )?,
+            max_response_bytes: max_response_bytes_from_env()?,
             log_level: value("UNIFI_MCP_LOG_LEVEL", "info")?,
         })
     }
 
     #[must_use]
     pub fn apply(&self, handler: UnifiMcp) -> UnifiMcp {
+        unifi_api::set_max_response_bytes(self.max_response_bytes);
         handler
             .with_local_transport()
             .with_request_limits(self.max_concurrent_requests, self.request_timeout)
+            .with_event_scan_rows(self.event_scan_rows)
     }
+}
+
+/// Read the largest controller answer this process may hold in memory.
+///
+/// # Errors
+/// Rejects a malformed value and a limit below one.
+pub fn max_response_bytes_from_env() -> Result<usize> {
+    number(
+        "UNIFI_MCP_MAX_RESPONSE_BYTES",
+        unifi_api::DEFAULT_MAX_RESPONSE_BYTES,
+    )
 }
 
 fn value(name: &'static str, default: &str) -> Result<String> {
@@ -80,14 +93,16 @@ fn value(name: &'static str, default: &str) -> Result<String> {
     }
 }
 
-fn number(name: &'static str, default: usize, min: usize, max: usize) -> Result<usize> {
+/// A positive number.
+fn number<T>(name: &'static str, default: T) -> Result<T>
+where
+    T: Copy + std::fmt::Display + std::str::FromStr + PartialOrd + From<u8>,
+    T::Err: std::error::Error + Send + Sync + 'static,
+{
     let parsed = value(name, &default.to_string())?
-        .parse::<usize>()
+        .parse::<T>()
         .with_context(|| format!("{name} must be an unsigned integer"))?;
-    ensure!(
-        (min..=max).contains(&parsed),
-        "{name} must be in {min}..={max}"
-    );
+    ensure!(parsed >= T::from(1), "{name} must be at least 1");
     Ok(parsed)
 }
 
@@ -111,7 +126,7 @@ impl DirectHttpSettings {
             .context("UNIFI_MCP_HTTP_BEARER_CURRENT is required for HTTP")?;
         let previous = secret("UNIFI_MCP_HTTP_BEARER_PREVIOUS")?;
         let host = value("UNIFI_MCP_HOST", "127.0.0.1")?;
-        let port = u16::try_from(number("UNIFI_MCP_PORT", 8000, 1, u16::MAX.into())?)?;
+        let port = number("UNIFI_MCP_PORT", 8000_u16)?;
         let default_hosts =
             format!("localhost,localhost:{port},127.0.0.1,127.0.0.1:{port},[::1],[::1]:{port}");
         Ok(Self {
@@ -126,16 +141,9 @@ impl DirectHttpSettings {
 
 fn secret(name: &'static str) -> Result<Option<zeroize::Zeroizing<String>>> {
     match env::var(name) {
-        Ok(value) => {
-            let value = zeroize::Zeroizing::new(value);
-            ensure!(
-                value.len() <= 16 * 1024,
-                "{name} exceeds the secret size limit"
-            );
-            Ok(Some(value))
-        }
+        Ok(value) => Ok(Some(zeroize::Zeroizing::new(value))),
         Err(env::VarError::NotPresent) => Ok(None),
-        Err(env::VarError::NotUnicode(_)) => bail!("{name} is invalid"),
+        Err(env::VarError::NotUnicode(_)) => bail!("{name} must be valid Unicode"),
     }
 }
 
@@ -192,44 +200,59 @@ async fn require_direct_client(
     request: Request,
     next: Next,
 ) -> Response {
-    let headers = request.headers();
-    let host = headers
-        .get(header::HOST)
-        .and_then(|value| value.to_str().ok());
-    if !host.is_some_and(|host| {
-        auth.allowed_hosts
-            .iter()
-            .any(|allowed| allowed.eq_ignore_ascii_case(host))
-    }) {
-        return StatusCode::FORBIDDEN.into_response();
-    }
-    if headers.contains_key(header::ORIGIN)
-        && !headers
-            .get(header::ORIGIN)
-            .and_then(|value| value.to_str().ok())
-            .is_some_and(|origin| auth.allowed_origins.iter().any(|allowed| allowed == origin))
-    {
-        return StatusCode::FORBIDDEN.into_response();
-    }
-    let bearer = headers
-        .get(header::AUTHORIZATION)
-        .and_then(|value| value.to_str().ok())
-        .and_then(|value| value.strip_prefix("Bearer "));
-    if headers.get_all(header::AUTHORIZATION).iter().count() != 1
-        || !bearer.is_some_and(|bearer| auth.bearers.accepts(bearer.as_bytes()))
-    {
-        return (
-            StatusCode::UNAUTHORIZED,
-            [(header::WWW_AUTHENTICATE, "Bearer")],
-        )
-            .into_response();
+    if let Err((status, reason)) = check_direct_client(&auth, request.headers()) {
+        tracing::warn!(reason, "direct client refused");
+        let mut response = (status, reason).into_response();
+        if status == StatusCode::UNAUTHORIZED {
+            response
+                .headers_mut()
+                .insert(header::WWW_AUTHENTICATE, HeaderValue::from_static("Bearer"));
+        }
+        return response;
     }
     next.run(request).await
 }
 
+fn check_direct_client(
+    auth: &DirectHttpSettings,
+    headers: &HeaderMap,
+) -> Result<(), (StatusCode, String)> {
+    let text = |name| headers.get(name).and_then(|value| value.to_str().ok());
+    let host = text(header::HOST).unwrap_or_default();
+    if !auth
+        .allowed_hosts
+        .iter()
+        .any(|allowed| allowed.eq_ignore_ascii_case(host))
+    {
+        return Err((
+            StatusCode::FORBIDDEN,
+            format!("host {host:?} is not in UNIFI_MCP_ALLOWED_HOSTS"),
+        ));
+    }
+    if headers.contains_key(header::ORIGIN) {
+        let origin = text(header::ORIGIN).unwrap_or_default();
+        if !auth.allowed_origins.iter().any(|allowed| allowed == origin) {
+            return Err((
+                StatusCode::FORBIDDEN,
+                format!("origin {origin:?} is not in UNIFI_MCP_ALLOWED_ORIGINS"),
+            ));
+        }
+    }
+    let unauthorized = |reason: &str| Err((StatusCode::UNAUTHORIZED, reason.to_owned()));
+    if headers.get_all(header::AUTHORIZATION).iter().count() != 1 {
+        return unauthorized("the request needs exactly one Authorization header");
+    }
+    match text(header::AUTHORIZATION).and_then(|value| value.strip_prefix("Bearer ")) {
+        None => unauthorized("the Authorization header is not a bearer credential"),
+        Some(bearer) if !auth.bearers.accepts(bearer.as_bytes()) => {
+            unauthorized("the bearer is not an accepted key")
+        }
+        Some(_) => Ok(()),
+    }
+}
+
 /// Newline JSON transport that closes on malformed or oversized input.
-/// Partial input survives cancellation of `receive`; neither payloads nor
-/// parser errors are logged because they can contain tool secrets.
+/// Partial input survives cancellation of `receive`.
 struct BoundedStdio<R: AsyncRead, W> {
     reader: BufReader<R>,
     pending: Vec<u8>,
@@ -250,8 +273,7 @@ where
     ) -> impl Future<Output = std::io::Result<()>> + Send + 'static {
         let writer = Arc::clone(&self.writer);
         async move {
-            let mut bytes = serde_json::to_vec(&item)
-                .map_err(|_| std::io::Error::other("MCP response serialization failed"))?;
+            let mut bytes = serde_json::to_vec(&item)?;
             bytes.push(b'\n');
             let mut writer = writer.lock().await;
             writer.write_all(&bytes).await?;
@@ -263,23 +285,31 @@ where
         loop {
             let available = match self.reader.fill_buf().await {
                 Ok(bytes) if !bytes.is_empty() => bytes,
-                _ => return None,
+                Ok(_) => return None,
+                Err(error) => {
+                    tracing::warn!(%error, "stdio read failed; closing transport");
+                    return None;
+                }
             };
             let newline = available.iter().position(|byte| *byte == b'\n');
             let count = newline.map_or(available.len(), |index| index + 1);
             if self.pending.len() + count > self.limit {
-                tracing::warn!("stdio message size limit exceeded; closing transport");
+                tracing::warn!(
+                    limit = self.limit,
+                    "stdio message is larger than UNIFI_MCP_MAX_BODY_BYTES; closing transport"
+                );
                 return None;
             }
             self.pending.extend_from_slice(&available[..count]);
             self.reader.consume(count);
             if newline.is_some() {
-                let message = serde_json::from_slice(&self.pending).ok();
+                let message = serde_json::from_slice(&self.pending);
                 self.pending.clear();
-                if message.is_none() {
-                    tracing::warn!("invalid stdio message; closing transport");
-                }
-                return message;
+                return message
+                    .inspect_err(|error| {
+                        tracing::warn!(%error, "invalid stdio message; closing transport");
+                    })
+                    .ok();
             }
         }
     }
@@ -292,7 +322,7 @@ where
 /// Serve newline-delimited MCP on a bounded byte stream (stdin/stdout in the binary).
 ///
 /// # Errors
-/// Reports startup or service failures without serializing incoming payloads.
+/// Reports startup or service failures.
 pub async fn serve_stdio<R, W>(
     settings: &PortableSettings,
     handler: UnifiMcp,
@@ -314,7 +344,7 @@ where
         .apply(handler)
         .serve_with_ct(transport, cancellation)
         .await
-        .map_err(|_| anyhow::anyhow!("stdio MCP startup failed"))?;
+        .context("stdio MCP startup failed")?;
     running.waiting().await.context("stdio MCP task failed")?;
     Ok(())
 }

@@ -1,4 +1,4 @@
-use anyhow::{Context, Result, ensure};
+use anyhow::{Context, Result, bail};
 use base64::{Engine, engine::general_purpose::STANDARD};
 use sha2::{Digest, Sha256};
 use std::fmt::Write as _;
@@ -28,14 +28,10 @@ fn string(value: &str) -> String {
 impl Publication {
     #[expect(
         clippy::too_many_lines,
-        reason = "one bounded publication assembles archive and query projections before writes"
+        reason = "one publication assembles archive and query projections before writes"
     )]
     pub fn build(snapshot: &TrafficSnapshot, identity: &str) -> Result<Self> {
         let bytes = serde_json::to_vec(snapshot)?;
-        ensure!(
-            bytes.len() <= super::MAX_ARCHIVE_BYTES,
-            "collection archive exceeds bound"
-        );
         let revision = digest(&bytes);
         let tags = format!("collector={identity},revision={revision}");
         let timestamp = snapshot.start_ms;
@@ -72,7 +68,10 @@ impl Publication {
                     .context("collected source has no data")?
                     .get(),
             )?;
-            if let Ok((clients, total, applications)) = activity_totals(&report) {
+            let totals = activity_totals(&report).inspect_err(|error| {
+                tracing::warn!(error = %error, "activity totals could not be calculated");
+            });
+            if let Ok((clients, total, applications)) = totals {
                 write!(
                     summary,
                     ",client_rx_bytes={}u,client_tx_bytes={}u,application_rx_bytes={}u,application_tx_bytes={}u",
@@ -146,7 +145,6 @@ impl Publication {
         let mut batches = Vec::new();
         let mut batch = String::new();
         for line in lines {
-            ensure!(line.len() <= 64 * 1024, "collection line exceeds bound");
             if batch.len() + line.len() > 256 * 1024 {
                 batches.push(std::mem::take(&mut batch));
             }
@@ -155,10 +153,6 @@ impl Publication {
         if !batch.is_empty() {
             batches.push(batch);
         }
-        ensure!(
-            batches.len() <= 256,
-            "collection publication exceeds request bound"
-        );
         Ok(Self {
             batches,
             marker: format!(
@@ -178,7 +172,7 @@ pub(super) struct InfluxSink {
 impl InfluxSink {
     pub fn new(settings: &CollectionSettings) -> Result<Self> {
         let client = reqwest::Client::builder()
-            .timeout(std::time::Duration::from_secs(30))
+            .timeout(settings.sink_timeout)
             .redirect(reqwest::redirect::Policy::none())
             .no_proxy()
             .build()?;
@@ -203,13 +197,16 @@ impl InfluxSink {
             .body(body.to_owned())
             .send()
             .await
-            .map_err(|_| anyhow::anyhow!("sink_transport"))?;
-        // OSS 2.x acknowledges synchronous writes with 204. Do not consume or
-        // log its response body: it can echo rejected traffic or credentials.
-        ensure!(
-            response.status() == reqwest::StatusCode::NO_CONTENT,
-            "sink_rejected"
-        );
+            .context("InfluxDB write failed")?;
+        // OSS 2.x acknowledges synchronous writes with 204.
+        let status = response.status();
+        if status != reqwest::StatusCode::NO_CONTENT {
+            let body = response
+                .text()
+                .await
+                .unwrap_or_else(|error| format!("unreadable response body: {error}"));
+            bail!("InfluxDB answered the write with {status}: {body}");
+        }
         Ok(())
     }
 

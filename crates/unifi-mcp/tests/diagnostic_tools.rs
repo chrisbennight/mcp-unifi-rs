@@ -273,7 +273,6 @@ async fn wifi_diagnose_summarizes_access_points_weak_clients_and_rogues() {
     assert_eq!(aps[0]["radios"][0]["channel"], 44);
     assert_eq!(aps[1]["name"], "Bedroom AP");
     assert_eq!(aps[1]["clients"], 0);
-    assert!(output.get("accessPointsTruncated").is_none());
     // The weakest clients rank worst first, including the below-threshold
     // client that reports no access point at all.
     let weak = output["weakClients"].as_array().expect("weak");
@@ -284,19 +283,6 @@ async fn wifi_diagnose_summarizes_access_points_weak_clients_and_rogues() {
     assert_eq!(weak[1]["name"], "laptop");
     assert_eq!(weak[1]["apName"], "Living Room AP");
     assert_eq!(output["rogueAps"][0]["ssid"], "NeighborNet");
-
-    // An out-of-range threshold is a caller error.
-    let error = handler
-        .call(
-            &call(
-                "wifi_diagnose",
-                &serde_json::json!({"weakSignalThresholdDbm": -10}),
-            ),
-            None,
-        )
-        .await
-        .expect_err("threshold bound");
-    assert!(error.message.contains("between -100 and -30"));
 }
 
 #[tokio::test]
@@ -816,6 +802,16 @@ async fn dpi_coverage_distinguishes_wrapped_missing_empty_and_zero_data() {
             .expect("structured");
         assert_eq!(output["coverage"]["status"], status, "{data}");
         assert_eq!(output["coverage"]["unrecognizedRecords"], unrecognized);
+        let originals = output["coverage"]["unrecognized"]
+            .as_array()
+            .map_or(&[][..], Vec::as_slice);
+        assert_eq!(originals.len(), unrecognized);
+        for original in originals {
+            assert!(
+                data.to_string().contains(&original.to_string()),
+                "{original}"
+            );
+        }
         assert_eq!(output["totalApplications"], count);
         assert_eq!(
             output["topApplications"].as_array().expect("rows").len(),

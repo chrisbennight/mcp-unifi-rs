@@ -43,9 +43,9 @@ fn binary() -> tokio::process::Command {
 #[tokio::test]
 async fn binary_validates_limits_without_printing_secret_configuration() {
     for (variable, value) in [
-        ("UNIFI_MCP_MAX_BODY_BYTES", "99999999"),
+        ("UNIFI_MCP_MAX_BODY_BYTES", "0"),
         ("UNIFI_MCP_MAX_CONCURRENT_REQUESTS", "0"),
-        ("UNIFI_MCP_REQUEST_TIMEOUT_SECONDS", "121"),
+        ("UNIFI_MCP_REQUEST_TIMEOUT_SECONDS", "soon"),
     ] {
         let output = binary().env(variable, value).output().await.unwrap();
         assert!(!output.status.success(), "{variable}");
@@ -57,10 +57,10 @@ async fn binary_validates_limits_without_printing_secret_configuration() {
 }
 
 #[tokio::test]
-async fn binary_keeps_stdout_json_only_and_blocks_sdk_payload_logging_even_at_trace() {
+async fn binary_keeps_stdout_json_only_and_logs_the_cause_of_malformed_input() {
     use std::process::Stdio;
     let mut child = binary()
-        .env("UNIFI_MCP_LOG_LEVEL", "trace,rmcp::service=trace")
+        .env("UNIFI_MCP_LOG_LEVEL", "info")
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
         .stderr(Stdio::piped())
@@ -68,8 +68,7 @@ async fn binary_keeps_stdout_json_only_and_blocks_sdk_payload_logging_even_at_tr
         .unwrap();
     let mut stdin = child.stdin.take().unwrap();
     let mut stdout = BufReader::new(child.stdout.take().unwrap());
-    let mut body = message("tools/list", json!({}));
-    body["params"]["_meta"]["private-test-canary"] = json!("do-not-log-this-payload");
+    let body = message("tools/list", json!({}));
     stdin
         .write_all(format!("{body}\n").as_bytes())
         .await
@@ -81,11 +80,7 @@ async fn binary_keeps_stdout_json_only_and_blocks_sdk_payload_logging_even_at_tr
         .unwrap();
     let response: Value = serde_json::from_str(&line).unwrap();
     assert!(response["result"]["tools"].is_array(), "{response}");
-    // Malformed input produces an application warning on stderr, without its payload.
-    stdin
-        .write_all(b"do-not-log-this-malformed-payload\n")
-        .await
-        .unwrap();
+    stdin.write_all(b"malformed\n").await.unwrap();
     drop(stdin);
     let output = tokio::time::timeout(Duration::from_secs(10), child.wait_with_output())
         .await
@@ -93,7 +88,8 @@ async fn binary_keeps_stdout_json_only_and_blocks_sdk_payload_logging_even_at_tr
         .unwrap();
     let stderr = String::from_utf8(output.stderr).unwrap();
     assert!(stderr.contains("invalid stdio message"), "{stderr}");
-    assert!(!stderr.contains("do-not-log-this"), "{stderr}");
+    assert!(stderr.contains("expected value"), "{stderr}");
+    assert!(stderr.contains("rmcp"), "{stderr}");
     let mut extra = String::new();
     assert_eq!(stdout.read_line(&mut extra).await.unwrap(), 0);
 }
@@ -124,7 +120,7 @@ async fn stdio_closes_on_oversized_input_without_dispatching() {
     assert!(
         String::from_utf8(output.stderr)
             .unwrap()
-            .contains("size limit exceeded")
+            .contains("larger than UNIFI_MCP_MAX_BODY_BYTES")
     );
 }
 
@@ -165,6 +161,8 @@ async fn stdio_exits_on_sigint_with_stdin_still_open() {
 
 fn settings() -> PortableSettings {
     PortableSettings {
+        event_scan_rows: 1000,
+        max_response_bytes: unifi_api::DEFAULT_MAX_RESPONSE_BYTES,
         max_body_bytes: 65536,
         max_concurrent_requests: 4,
         request_timeout: Duration::from_secs(5),

@@ -16,14 +16,7 @@ use crate::{
     },
 };
 
-/// Longest `Retry-After` the client will sleep for before retrying an
-/// idempotent read once. Anything longer is surfaced to the caller.
-///
-/// Shared with the Protect client so both consoles answer a rate limit the
-/// same way; a second copy of this policy would drift from this one.
-pub(crate) const MAXIMUM_RETRY_AFTER: Duration = Duration::from_secs(10);
-
-/// Identifier budget for one optional DPI display-name request.
+/// Identifiers in one DPI display-name request, which asks for one page.
 pub const MAXIMUM_DPI_NAME_IDS: usize = 50;
 
 /// Documented site inventory families in the Network Integration API.
@@ -84,6 +77,8 @@ pub struct IntegrationClient {
     http: reqwest::Client,
     base: Url,
     api_key: Zeroizing<String>,
+    /// Longest `Retry-After` waited out before retrying a read once.
+    timeout: Duration,
 }
 
 impl IntegrationClient {
@@ -122,6 +117,7 @@ impl IntegrationClient {
             http,
             base: config.base_url.clone(),
             api_key: config.api_key.clone(),
+            timeout: config.timeout,
         })
     }
 
@@ -197,12 +193,7 @@ impl IntegrationClient {
             .await?;
         // The controller's filtered totalCount is the unfiltered catalog size.
         // Validate the actual selected rows instead of paging that total.
-        if page.data.len() > ids.len()
-            || page
-                .data
-                .iter()
-                .any(|row| !ids.contains(&row.id) || row.name.len() > 4096)
-        {
+        if page.data.len() > ids.len() || page.data.iter().any(|row| !ids.contains(&row.id)) {
             return Err(ApiError::DecodeResponse {
                 response: BoundedMessage::from_controller_bytes(&bytes),
                 diagnostic: BoundedMessage::new("unexpected DPI name selection"),
@@ -413,7 +404,7 @@ impl IntegrationClient {
             .send(self.request(Method::DELETE, &["sites", site_id, "devices", device_id])?)
             .await?;
         let status = response.status().as_u16();
-        let body = http::read_bounded_body(response).await?;
+        let body = http::read_body(response).await?;
         Ok((status, body))
     }
 
@@ -470,7 +461,7 @@ impl IntegrationClient {
             )
             .await?;
         let status = response.status().as_u16();
-        Ok((status, http::read_bounded_body(response).await?))
+        Ok((status, http::read_body(response).await?))
     }
 
     /// Replace a network and retain the complete accepted status and body.
@@ -490,7 +481,7 @@ impl IntegrationClient {
             )
             .await?;
         let status = response.status().as_u16();
-        Ok((status, http::read_bounded_body(response).await?))
+        Ok((status, http::read_body(response).await?))
     }
 
     /// Delete a network with the documented force option and retain its complete response.
@@ -511,7 +502,7 @@ impl IntegrationClient {
             )?)
             .await?;
         let status = response.status().as_u16();
-        Ok((status, http::read_bounded_body(response).await?))
+        Ok((status, http::read_body(response).await?))
     }
 
     /// Read one page of ACL rules, firewall zones, firewall policies, DNS policies, or traffic matching lists, retaining
@@ -623,7 +614,7 @@ impl IntegrationClient {
         let segments = policy_segments(site_id, collection, Some(id));
         let response = self.send(self.request(Method::DELETE, &segments)?).await?;
         let status = response.status().as_u16();
-        let body = http::read_bounded_body(response).await?;
+        let body = http::read_body(response).await?;
         Ok((status, body))
     }
 
@@ -656,7 +647,7 @@ impl IntegrationClient {
             )
             .await?;
         let status = response.status().as_u16();
-        let bytes = http::read_bounded_body(response).await?;
+        let bytes = http::read_body(response).await?;
         let record = serde_json::from_slice(&bytes)
             .map_err(|error| crate::error::decode_failure(&error, &bytes))?;
         Ok((status, record))
@@ -698,7 +689,7 @@ impl IntegrationClient {
             )
             .await?;
         let status = response.status().as_u16();
-        let bytes = http::read_bounded_body(response).await?;
+        let bytes = http::read_body(response).await?;
         let record = serde_json::from_slice(&bytes)
             .map_err(|error| crate::error::decode_failure(&error, &bytes))?;
         Ok((status, record))
@@ -717,7 +708,7 @@ impl IntegrationClient {
             .send(self.request(method, &segments)?.json(body))
             .await?;
         let status = response.status().as_u16();
-        let bytes = http::read_bounded_body(response).await?;
+        let bytes = http::read_body(response).await?;
         let record = serde_json::from_slice(&bytes)
             .map_err(|error| crate::error::decode_failure(&error, &bytes))?;
         Ok((status, record))
@@ -838,7 +829,7 @@ impl IntegrationClient {
             )
             .await?;
         let status = response.status().as_u16();
-        Ok((status, http::read_bounded_body(response).await?))
+        Ok((status, http::read_body(response).await?))
     }
 
     /// Replace a Wi-Fi broadcast and retain its complete accepted response.
@@ -858,7 +849,7 @@ impl IntegrationClient {
             )
             .await?;
         let status = response.status().as_u16();
-        Ok((status, http::read_bounded_body(response).await?))
+        Ok((status, http::read_body(response).await?))
     }
 
     /// Delete a Wi-Fi broadcast with the documented force option and retain its complete response.
@@ -879,7 +870,7 @@ impl IntegrationClient {
             )?)
             .await?;
         let status = response.status().as_u16();
-        Ok((status, http::read_bounded_body(response).await?))
+        Ok((status, http::read_body(response).await?))
     }
 
     /// Complete fields for one Wi-Fi broadcast from the official Network API.
@@ -1162,7 +1153,7 @@ impl IntegrationClient {
             )?)
             .await?;
         let status = response.status().as_u16();
-        let body = http::read_bounded_body(response).await?;
+        let body = http::read_body(response).await?;
         Ok((status, body))
     }
 
@@ -1250,7 +1241,7 @@ impl IntegrationClient {
             )?)
             .await?;
         let status = response.status().as_u16();
-        let body = http::read_bounded_body(response).await?;
+        let body = http::read_body(response).await?;
         Ok((status, body))
     }
 
@@ -1309,14 +1300,14 @@ impl IntegrationClient {
             Err(ApiError::RateLimited {
                 retry_after: Some(delay),
                 ..
-            }) if delay <= MAXIMUM_RETRY_AFTER => {
+            }) if crate::http::retry_fits(delay, self.timeout) => {
                 tokio::time::sleep(delay).await;
                 self.send(self.request_with_query(Method::GET, segments, query)?)
                     .await?
             }
             Err(error) => return Err(error),
         };
-        let bytes = http::read_bounded_body(response).await?;
+        let bytes = http::read_body(response).await?;
         let value = serde_json::from_slice(&bytes)
             .map_err(|error| crate::error::decode_failure(&error, &bytes))?;
         Ok((value, bytes))
@@ -1331,7 +1322,7 @@ impl IntegrationClient {
             .send(self.request(Method::POST, segments)?.json(action))
             .await?;
         let status = response.status().as_u16();
-        let body = http::read_bounded_body(response).await?;
+        let body = http::read_body(response).await?;
         Ok((status, body))
     }
 
@@ -1344,7 +1335,7 @@ impl IntegrationClient {
             .send(self.request(Method::POST, segments)?.json(action))
             .await?;
         let status = response.status().as_u16();
-        let bytes = http::read_bounded_body(response).await?;
+        let bytes = http::read_body(response).await?;
         let result = serde_json::from_slice(&bytes)
             .map_err(|error| crate::error::decode_failure(&error, &bytes))?;
         Ok((result, status, bytes))
@@ -1402,7 +1393,7 @@ impl IntegrationClient {
                 &["sites", site_id, "firewall", "policies", policy_id],
             )?)
             .await?;
-        let bytes = http::read_bounded_body(response).await?;
+        let bytes = http::read_body(response).await?;
         let record: std::collections::BTreeMap<String, Box<serde_json::value::RawValue>> =
             serde_json::from_slice(&bytes)
                 .map_err(|error| crate::error::decode_failure(&error, &bytes))?;
@@ -1437,7 +1428,7 @@ impl IntegrationClient {
             )
             .await?;
         let status = response.status().as_u16();
-        let body = http::read_bounded_body(response).await?;
+        let body = http::read_body(response).await?;
         Ok((status, body))
     }
 
@@ -1473,7 +1464,7 @@ impl IntegrationClient {
             )
             .await?;
         let status = response.status().as_u16();
-        let body = http::read_bounded_body(response).await?;
+        let body = http::read_body(response).await?;
         Ok((status, body))
     }
 
@@ -1496,7 +1487,7 @@ impl IntegrationClient {
             )?)
             .await?;
         let status = response.status().as_u16();
-        let body = http::read_bounded_body(response).await?;
+        let body = http::read_body(response).await?;
         Ok((status, body))
     }
 
@@ -1538,7 +1529,7 @@ impl IntegrationClient {
         }
         Err(ApiError::Status {
             status: status.as_u16(),
-            message: bounded_error_message(response).await?,
+            message: BoundedMessage::from_controller_bytes(&http::read_body(response).await?),
         })
     }
 }
@@ -1590,14 +1581,4 @@ fn validate_guest_limits(limits: &GuestAuthorizationLimits) -> Result<(), ApiErr
         ));
     }
     Ok(())
-}
-
-/// Keep the controller's full error body within the transport body budget.
-pub(crate) async fn bounded_error_message(response: Response) -> Result<BoundedMessage, ApiError> {
-    let bytes = http::read_bounded_body(response).await?;
-    Ok(bounded_error_message_from_bytes(&bytes))
-}
-
-pub(crate) fn bounded_error_message_from_bytes(bytes: &[u8]) -> BoundedMessage {
-    BoundedMessage::from_controller_bytes(bytes)
 }

@@ -279,12 +279,23 @@ async fn invalid_input_is_rejected_before_connection() {
     let handler = handler(&server.uri());
     for input in [
         json!({"source":"events","durationMs":0}),
-        json!({"source":"devices","maxMessages":201}),
+        json!({"source":"devices","maxMessages":0}),
         json!({"source":"events","maxBytes":0}),
         json!({"source":"other"}),
     ] {
         assert!(handler.call(&call(input), None).await.is_err());
     }
+    let error = handler
+        .call(
+            &call(json!({
+                "source":"events",
+                "maxBytes": unifi_api::DEFAULT_MAX_RESPONSE_BYTES + 1
+            })),
+            None,
+        )
+        .await
+        .expect_err("more than the server holds in memory");
+    assert!(error.message.contains("UNIFI_MCP_MAX_RESPONSE_BYTES"));
     assert!(
         server
             .received_requests()
@@ -295,7 +306,7 @@ async fn invalid_input_is_rejected_before_connection() {
     let short = handler.with_request_limits(1, Duration::from_millis(500));
     assert!(
         short
-            .call(&call(json!({"source":"events","durationMs":200})), None)
+            .call(&call(json!({"source":"events","durationMs":500})), None)
             .await
             .is_err()
     );

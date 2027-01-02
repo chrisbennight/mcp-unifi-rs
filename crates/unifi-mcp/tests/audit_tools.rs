@@ -393,7 +393,6 @@ async fn firewall_read_labels_a_zone_based_console() {
     assert_eq!(output["policies"][0]["index"], 3);
     assert_eq!(output["portForwards"][0]["forwardPort"], "32400");
     assert_eq!(output["trafficRules"][0]["matchingTarget"], "INTERNET");
-    assert!(output.get("sectionsTruncated").is_none());
 }
 
 #[tokio::test]
@@ -432,58 +431,6 @@ async fn firewall_read_accepts_structured_action_protocol_scope_and_signed_order
     assert_eq!(result["policies"][0]["ipProtocolScope"], "IPV4_AND_IPV6");
     assert_eq!(result["policies"][0]["loggingEnabled"], true);
     assert_eq!(result["policies"][0]["index"], -10);
-}
-
-#[tokio::test]
-async fn an_over_ceiling_policy_inventory_returns_bounded_and_truncated() {
-    let server = MockServer::start().await;
-    common_mocks(&server).await;
-    Mock::given(method("GET"))
-        .and(path(format!(
-            "{INTEGRATION}/sites/{SITE_ID}/firewall/zones"
-        )))
-        .respond_with(ResponseTemplate::new(200).set_body_json(serde_json::json!({
-            "offset": 0, "limit": 200, "count": 1, "totalCount": 1,
-            "data": [{"id": "zone-internal", "name": "Internal"}],
-        })))
-        .mount(&server)
-        .await;
-    let filler: Vec<serde_json::Value> = (0..200)
-        .map(|index| serde_json::json!({"id": format!("policy-{index}")}))
-        .collect();
-    Mock::given(method("GET"))
-        .and(path(format!(
-            "{INTEGRATION}/sites/{SITE_ID}/firewall/policies"
-        )))
-        .and(wiremock::matchers::query_param("offset", "0"))
-        .respond_with(ResponseTemplate::new(200).set_body_json(serde_json::json!({
-            "offset": 0, "limit": 200, "count": 200, "totalCount": 1500,
-            "data": filler,
-        })))
-        .mount(&server)
-        .await;
-    let handler = handler_for(&server);
-
-    // The bounded page returns successfully with the truncation flag, so a
-    // large inventory is visibly partial rather than rejected wholesale.
-    let result = handler
-        .call(&call("firewall_read", &serde_json::json!({})), None)
-        .await
-        .expect("firewall read");
-    let output = result.structured_content.expect("structured");
-    assert_eq!(output["sectionsTruncated"], true);
-    assert_eq!(output["policies"].as_array().expect("policies").len(), 200);
-    // An unnarrowed read has no single section to offer an offset for, so the
-    // flag must still name what was cut and the narrowing that reaches it.
-    assert!(output.get("nextSectionOffset").is_none());
-    let note = output["truncationNote"].as_str().expect("note");
-    assert!(note.contains("policies"), "{note}");
-    assert!(
-        note.contains("section") && note.contains("sectionOffset"),
-        "{note}"
-    );
-    // Only the section that was actually cut is named.
-    assert!(!note.contains("zones"), "{note}");
 }
 
 #[tokio::test]
@@ -619,7 +566,7 @@ async fn network_values_do_not_depend_on_identity_groups() {
 }
 
 #[tokio::test]
-async fn a_truncated_policy_section_is_continuable_by_offset() {
+async fn a_policy_section_returns_every_page() {
     let server = MockServer::start().await;
     common_mocks(&server).await;
     Mock::given(method("GET"))
@@ -631,8 +578,7 @@ async fn a_truncated_policy_section_is_continuable_by_offset() {
         })))
         .mount(&server)
         .await;
-    // 300 policies upstream: the first call returns the 200-row ceiling with
-    // a continuation, and the continuation returns the remaining 100.
+    // 300 policies upstream arrive in two controller pages.
     for page_start in [0_u64, 200] {
         let remaining = 300 - page_start;
         let count = remaining.min(200);
@@ -662,49 +608,59 @@ async fn a_truncated_policy_section_is_continuable_by_offset() {
             None,
         )
         .await
-        .expect("first page");
+        .expect("firewall read");
     let output = result.structured_content.expect("structured");
     assert_eq!(output["section"], "policies");
-    assert_eq!(output["policies"].as_array().expect("policies").len(), 200);
-    assert_eq!(output["sectionsTruncated"], true);
-    assert_eq!(output["nextSectionOffset"], 200);
+    let policies = output["policies"].as_array().expect("policies");
+    assert_eq!(policies.len(), 300);
+    assert_eq!(policies[299]["id"], "policy-299");
     // Narrowing means the other sections were filtered, not empty upstream.
     assert_eq!(output["portForwards"], serde_json::json!([]));
-
-    // The continuation reaches the rows past the ceiling and ends clean.
-    let result = handler
-        .call(
-            &call(
-                "firewall_read",
-                &serde_json::json!({"section": "policies", "sectionOffset": 200}),
-            ),
-            None,
-        )
-        .await
-        .expect("continuation");
-    let output = result.structured_content.expect("structured");
-    assert_eq!(output["policies"].as_array().expect("policies").len(), 100);
-    assert_eq!(output["policies"][0]["id"], "policy-200");
-    assert!(output.get("sectionsTruncated").is_none());
-    assert!(output.get("nextSectionOffset").is_none());
 }
 
 #[tokio::test]
-async fn section_offset_is_rejected_outside_the_paginated_sections() {
+async fn a_failed_later_policy_page_keeps_the_policies_already_read() {
     let server = MockServer::start().await;
-    let handler = handler_for(&server);
+    common_mocks(&server).await;
+    let policies = format!("{INTEGRATION}/sites/{SITE_ID}/firewall/policies");
+    Mock::given(method("GET"))
+        .and(path(format!(
+            "{INTEGRATION}/sites/{SITE_ID}/firewall/zones"
+        )))
+        .respond_with(ResponseTemplate::new(200).set_body_json(serde_json::json!({
+            "offset": 0, "limit": 200, "count": 0, "totalCount": 0, "data": [],
+        })))
+        .mount(&server)
+        .await;
+    Mock::given(method("GET"))
+        .and(path(&policies))
+        .and(wiremock::matchers::query_param("offset", "0"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(serde_json::json!({
+            "offset": 0, "limit": 200, "count": 1, "totalCount": 2,
+            "data": [{"id": "policy-0", "index": 3_000_000_000_u64}],
+        })))
+        .mount(&server)
+        .await;
+    Mock::given(method("GET"))
+        .and(path(&policies))
+        .and(wiremock::matchers::query_param("offset", "1"))
+        .respond_with(ResponseTemplate::new(500).set_body_string("second page broke"))
+        .mount(&server)
+        .await;
 
-    let error = handler
+    let output = handler_for(&server)
         .call(
-            &call(
-                "firewall_read",
-                &serde_json::json!({"section": "portForwards", "sectionOffset": 10}),
-            ),
+            &call("firewall_read", &serde_json::json!({"section": "policies"})),
             None,
         )
         .await
-        .expect_err("unsupported section offset");
-    assert!(error.message.contains("zones or policies"));
+        .expect("partial read")
+        .structured_content
+        .expect("structured");
+    assert_eq!(output["policies"][0]["id"], "policy-0");
+    assert_eq!(output["policies"][0]["index"], 3_000_000_000_u64);
+    let error = output["readErrors"][0].as_str().expect("read error");
+    assert!(error.contains("second page broke"), "{error}");
 }
 
 #[tokio::test]
@@ -748,78 +704,19 @@ async fn narrowing_isolates_a_section_from_unrelated_endpoint_failures() {
     assert_eq!(output["section"], "portForwards");
     assert_eq!(output["portForwards"][0]["forwardPort"], "32400");
 
-    // The composite read still surfaces the upstream failure.
-    let error = handler
+    // The composite read returns what was read together with the failure.
+    let output = handler
         .call(&call("firewall_read", &serde_json::json!({})), None)
         .await
-        .expect_err("composite read");
-    assert!(error.message.contains("controller returned HTTP 500"));
-}
-
-#[tokio::test]
-async fn firewall_continuation_keeps_paging_large_collections() {
-    let server = MockServer::start().await;
-    common_mocks(&server).await;
-    Mock::given(method("GET"))
-        .and(path(format!(
-            "{INTEGRATION}/sites/{SITE_ID}/firewall/zones"
-        )))
-        .respond_with(ResponseTemplate::new(200).set_body_json(serde_json::json!({
-            "offset": 0, "limit": 200, "count": 0, "totalCount": 0, "data": [],
-        })))
-        .mount(&server)
-        .await;
-    for page_start in [100_000_u64, 100_200] {
-        let rows: Vec<serde_json::Value> = (page_start..page_start + 200)
-            .map(|index| serde_json::json!({"id": format!("policy-{index}")}))
-            .collect();
-        Mock::given(method("GET"))
-            .and(path(format!(
-                "{INTEGRATION}/sites/{SITE_ID}/firewall/policies"
-            )))
-            .and(wiremock::matchers::query_param(
-                "offset",
-                page_start.to_string(),
-            ))
-            .respond_with(ResponseTemplate::new(200).set_body_json(serde_json::json!({
-                "offset": page_start, "limit": 200, "count": 200, "totalCount": 500_000,
-                "data": rows,
-            })))
-            .mount(&server)
-            .await;
-    }
-    let handler = handler_for(&server);
-
-    let result = handler
-        .call(
-            &call(
-                "firewall_read",
-                &serde_json::json!({"section": "policies", "sectionOffset": 100_000}),
-            ),
-            None,
-        )
-        .await
-        .expect("large collection page");
-    let output = result.structured_content.expect("structured");
-    assert_eq!(output["sectionsTruncated"], true);
-    assert_eq!(output["nextSectionOffset"], 100_200);
-    let continued = handler
-        .call(
-            &call(
-                "firewall_read",
-                &serde_json::json!({
-                    "section":"policies", "sectionOffset":output["nextSectionOffset"]
-                }),
-            ),
-            None,
-        )
-        .await
-        .expect("continuation beyond the first page")
+        .expect("composite read")
         .structured_content
-        .expect("structured continuation");
-    assert_eq!(continued["policies"][0]["id"], "policy-100200");
-    assert_eq!(continued["nextSectionOffset"], 100_400);
-    assert_eq!(continued["sectionsTruncated"], true);
+        .expect("structured");
+    assert_eq!(output["zones"][0]["id"], "zone-internal");
+    let error = output["readErrors"][0].as_str().expect("read error");
+    assert!(
+        error.starts_with("policies: controller returned HTTP 500"),
+        "{error}"
+    );
 }
 
 #[tokio::test]

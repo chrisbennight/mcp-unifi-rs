@@ -1,5 +1,4 @@
 //! Optional deterministic collection into operator-owned `InfluxDB` OSS 2.x.
-//! Traffic stays in the runtime and destination; status contains no report data.
 
 mod config;
 mod sink;
@@ -7,13 +6,13 @@ mod sink;
 pub use config::CollectionSettings;
 
 use crate::config::RuntimeSettings;
-use anyhow::{Result, ensure};
+use anyhow::{Context, Result, ensure};
 use serde::{Deserialize, Serialize};
 use sink::{InfluxSink, Publication, digest};
 use std::{
     collections::BTreeMap,
     fs::{File, OpenOptions},
-    io::{Read, Write},
+    io::Write,
     path::Path,
     time::{Duration, SystemTime, UNIX_EPOCH},
 };
@@ -21,9 +20,8 @@ use tokio_util::sync::CancellationToken;
 use unifi_api::{LegacyClient, LegacyConfig, collection::TrafficSnapshot, traffic::ActivityWindow};
 
 const HOUR: u64 = 3_600_000;
-const MAX_ARCHIVE_BYTES: usize = 32 * 1024 * 1024;
 
-/// Only operational facts are persisted here; no controller responses or names.
+/// Collection progress kept across restarts.
 #[derive(Default, Serialize, Deserialize)]
 struct Status {
     binding: String,
@@ -51,18 +49,12 @@ struct Worker {
     _lock: File,
 }
 
-fn read_bounded(path: &Path, maximum: usize) -> Result<Option<Vec<u8>>> {
-    let file = match File::open(path) {
-        Ok(file) => file,
-        Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(None),
-        Err(_) => anyhow::bail!("collection_state_read"),
-    };
-    let mut bytes = Vec::new();
-    file.take(u64::try_from(maximum)? + 1)
-        .read_to_end(&mut bytes)
-        .map_err(|_| anyhow::anyhow!("collection_state_read"))?;
-    ensure!(bytes.len() <= maximum, "collection_state_bound");
-    Ok(Some(bytes))
+fn read_state(path: &Path) -> Result<Option<Vec<u8>>> {
+    match std::fs::read(path) {
+        Ok(bytes) => Ok(Some(bytes)),
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(None),
+        Err(error) => Err(error).with_context(|| format!("read {}", path.display())),
+    }
 }
 
 fn atomic_write(directory: &Path, name: &str, bytes: &[u8]) -> Result<()> {
@@ -101,7 +93,7 @@ impl Worker {
             .write(true)
             .open(settings.directory.join("collector.lock"))?;
         lock.try_lock()
-            .map_err(|_| anyhow::anyhow!("collection state directory already locked"))?;
+            .context("lock the collection state directory")?;
         let binding = digest(
             serde_json::to_string(&(
                 settings.identity.as_str(),
@@ -113,18 +105,12 @@ impl Worker {
             ))?
             .as_bytes(),
         );
-        let status = if let Some(bytes) =
-            read_bounded(&settings.directory.join("status.json"), 128 * 1024)?
-        {
-            let status: Status = serde_json::from_slice(&bytes)
-                .map_err(|_| anyhow::anyhow!("invalid collection state"))?;
+        let status = if let Some(bytes) = read_state(&settings.directory.join("status.json"))? {
+            let status: Status =
+                serde_json::from_slice(&bytes).context("invalid collection state")?;
             ensure!(
                 status.binding == binding,
                 "collection state belongs to a different source or destination"
-            );
-            ensure!(
-                status.intervals.len() <= 168,
-                "collection state exceeds interval bound"
             );
             status
         } else {
@@ -201,11 +187,11 @@ impl Worker {
 
     async fn publish_pending(&mut self) -> Result<()> {
         let path = self.settings.directory.join("pending.json");
-        let Some(bytes) = read_bounded(&path, MAX_ARCHIVE_BYTES)? else {
+        let Some(bytes) = read_state(&path)? else {
             return Ok(());
         };
-        let snapshot: TrafficSnapshot = serde_json::from_slice(&bytes)
-            .map_err(|_| anyhow::anyhow!("invalid pending collection"))?;
+        let snapshot: TrafficSnapshot =
+            serde_json::from_slice(&bytes).context("invalid pending collection")?;
         ensure!(
             snapshot.start_ms.checked_add(HOUR) == Some(snapshot.end_ms)
                 && snapshot.start_ms.is_multiple_of(HOUR),
@@ -215,9 +201,9 @@ impl Worker {
         // Replaying identical content and selector is idempotent, including when
         // the previous response was lost. Do not fetch a new revision until this
         // durable pending revision has a successful acknowledgement.
-        if self.sink.publish(&publication).await.is_err() {
+        if let Err(error) = self.sink.publish(&publication).await {
             self.status.sink_available = Some(false);
-            anyhow::bail!("publication_failed");
+            return Err(error);
         }
         self.status.sink_available = Some(true);
         self.status.last_published_interval = Some(
@@ -237,11 +223,6 @@ impl Worker {
                     .unwrap_or(0)
                     .max(snapshot.start_ms),
             );
-        }
-        while self.status.intervals.len() > 168 {
-            if let Some((_, false)) = self.status.intervals.pop_first() {
-                self.status.expired_gaps += 1;
-            }
         }
         self.status.cursor = Some(snapshot.start_ms);
         self.status.error = if snapshot.collected() {
@@ -288,31 +269,24 @@ impl Worker {
         loop {
             let cycle = tokio::select! {
                 () = cancellation.cancelled() => return,
-                result = tokio::time::timeout(Duration::from_mins(30), self.cycle()) => result,
+                result = self.cycle() => result,
             };
-            match cycle {
-                Ok(Ok(())) => (),
-                Ok(Err(_)) => {
-                    self.status.error = Some("collection_or_publication_failed".to_owned());
-                }
-                Err(_) => self.status.error = Some("cycle_timeout".to_owned()),
+            if let Err(error) = cycle {
+                self.status.error = Some(format!("{error:#}"));
             }
             self.status.updated_ms = now_ms().unwrap_or(self.status.updated_ms);
             self.status.lag_ms = self
                 .status
                 .last_published_interval
                 .map(|time| self.status.updated_ms.saturating_sub(time + HOUR));
-            if self.save().is_err() {
+            if let Err(error) = self.save() {
                 tracing::error!(
-                    error_kind = "collection_state_write",
+                    error = format!("{error:#}"),
                     "Collection status could not be saved"
                 );
             }
-            if let Some(category) = &self.status.error {
-                tracing::warn!(
-                    error_kind = category.as_str(),
-                    "Traffic collection requires attention"
-                );
+            if let Some(error) = &self.status.error {
+                tracing::warn!(error, "Traffic collection requires attention");
             }
             tokio::select! {
                 () = cancellation.cancelled() => return,
@@ -322,7 +296,7 @@ impl Worker {
     }
 }
 
-/// Start a bounded worker for a long-running service. Disabled means no client,
+/// Start a worker for a long-running service. Disabled means no client,
 /// destination request, state directory, or background task is created.
 /// # Errors
 /// Rejects invalid configuration, state binding, and concurrent state ownership.

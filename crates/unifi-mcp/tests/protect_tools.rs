@@ -1565,17 +1565,15 @@ async fn local_bootstrap_restores_camera_filters_and_operational_state() {
             .as_array()
             .expect("video labels")
             .len(),
-        32
+        33
     );
-    assert_eq!(camera["features"]["smartDetectTypesTruncated"], true);
     assert_eq!(
         camera["features"]["smartDetectAudioTypes"]
             .as_array()
             .expect("audio labels")
             .len(),
-        32
+        33
     );
-    assert_eq!(camera["features"]["smartDetectAudioTypesTruncated"], true);
     assert_eq!(camera["connection"]["kind"], "wifi");
     assert_eq!(camera["connection"]["signalQuality"], 92);
     assert_eq!(camera["firmwareVersion"], "4.72.44");
@@ -2196,11 +2194,7 @@ async fn protect_overview_reports_enriched_recorder_storage_and_recording_state(
             .as_array()
             .expect("bounded distribution")
             .len(),
-        32
-    );
-    assert_eq!(
-        recorder["storage"]["recordingTypeDistributionTruncated"],
-        true
+        33
     );
     assert!(recorder["storage"].get("resolutionDistribution").is_none());
     assert_eq!(recorder["enriched"], true);

@@ -27,12 +27,10 @@ const CATALOG_TTL_MILLISECONDS: u64 = 300_000;
 
 /// Page size for the site catalog scan.
 const SITES_PAGE_LIMIT: u32 = 100;
-/// Ceiling on scanned site rows. The controller-reported total is not an
-/// in-server bound, so the scan refuses loudly past this point rather than
-/// letting a console that promises an endless catalog spend unbounded
-/// upstream requests. Refusing is distinct from the silent truncation this
-/// bound replaces: a subset is never reported as a completed scan.
-const SITES_SCAN_CEILING: u64 = 10_000;
+/// Time kept back from the request deadline to write the answer.
+const RESPONSE_RESERVE: std::time::Duration = std::time::Duration::from_millis(500);
+/// Default system-log rows read by one event search.
+pub const DEFAULT_EVENT_SCAN_ROWS: usize = 1000;
 
 /// The server-wide MCP handler. Clones share the upstream clients and the
 /// resolved site identity; no clone ever observes another caller's data.
@@ -42,6 +40,7 @@ pub struct UnifiMcp {
     local_transport: bool,
     requests: Arc<Semaphore>,
     request_timeout: std::time::Duration,
+    event_scan_rows: usize,
     approval: Option<Arc<ApprovalService>>,
 }
 
@@ -72,6 +71,7 @@ impl UnifiMcp {
             local_transport: false,
             requests: Arc::new(Semaphore::new(32)),
             request_timeout: std::time::Duration::from_secs(30),
+            event_scan_rows: DEFAULT_EVENT_SCAN_ROWS,
             approval: None,
             runtime: Arc::new(Runtime::Network {
                 integration,
@@ -94,6 +94,7 @@ impl UnifiMcp {
             local_transport: false,
             requests: Arc::new(Semaphore::new(32)),
             request_timeout: std::time::Duration::from_secs(30),
+            event_scan_rows: DEFAULT_EVENT_SCAN_ROWS,
             approval: None,
             runtime: Arc::new(Runtime::Protect {
                 protect,
@@ -124,6 +125,25 @@ impl UnifiMcp {
 
     pub(crate) fn request_timeout(&self) -> std::time::Duration {
         self.request_timeout
+    }
+
+    /// Time left in the request for a check after a write, or zero when the
+    /// deadline is near.
+    pub(crate) fn readback_budget(&self, started: tokio::time::Instant) -> std::time::Duration {
+        self.request_timeout
+            .saturating_sub(started.elapsed())
+            .saturating_sub(RESPONSE_RESERVE)
+    }
+
+    /// Set how many of the newest system-log rows one event search reads.
+    #[must_use]
+    pub fn with_event_scan_rows(mut self, rows: usize) -> Self {
+        self.event_scan_rows = rows;
+        self
+    }
+
+    pub(crate) fn event_scan_rows(&self) -> usize {
+        self.event_scan_rows
     }
 
     /// Bound concurrent tool execution and total time, including stdio calls.
@@ -213,8 +233,7 @@ impl UnifiMcp {
 
     /// Resolve and cache the Integration API site id: the site whose internal
     /// reference matches the configured legacy site name, scanning the
-    /// paginated catalog up to [`SITES_SCAN_CEILING`] rows and refusing
-    /// loudly beyond it, or the sole site when exactly one exists.
+    /// paginated catalog to its end, or the sole site when exactly one exists.
     /// Only success is cached, so a controller outage is retried per call.
     pub(crate) async fn site_id(&self) -> Result<String, McpError> {
         let Runtime::Network {
@@ -228,46 +247,27 @@ impl UnifiMcp {
         };
         let resolved = site_id
             .get_or_try_init(|| async {
-                let mut offset = 0_u64;
-                let mut sole: Option<String> = None;
-                loop {
-                    let page = integration
-                        .sites(PageRequest {
-                            offset,
-                            limit: SITES_PAGE_LIMIT,
-                        })
-                        .await
-                        .map_err(crate::tools::api_error)?;
-                    if let Some(site) = page.data.iter().find(|site| {
-                        site.internal_reference.as_deref() == Some(legacy_site.as_ref())
-                    }) {
-                        return Ok(site.id.clone());
-                    }
-                    if offset == 0
-                        && page.total_count == 1
-                        && let [only] = page.data.as_slice()
-                    {
-                        sole = Some(only.id.clone());
-                    }
-                    offset += page.data.len() as u64;
-                    if page.data.is_empty() || offset >= page.total_count {
-                        break;
-                    }
-                    if offset >= SITES_SCAN_CEILING {
-                        return Err(McpError::internal_error(
-                            "the configured site was not found within the \
-                             site-scan ceiling; refusing to page further \
-                             through the catalog the controller reports",
-                            None,
-                        ));
-                    }
+                let (sites, error) = crate::tools::paged_gather(|offset| {
+                    integration.sites(PageRequest {
+                        offset,
+                        limit: SITES_PAGE_LIMIT,
+                    })
+                })
+                .await;
+                let configured = sites
+                    .iter()
+                    .find(|site| site.internal_reference.as_deref() == Some(legacy_site.as_ref()));
+                if let (Some(_), Some(error)) = (configured, &error) {
+                    tracing::warn!(error = %error.message, "the site list ended early after the configured site was found");
                 }
-                sole.ok_or_else(|| {
-                    McpError::internal_error(
+                match (configured, error, sites.as_slice()) {
+                    (Some(site), ..) | (None, None, [site]) => Ok(site.id.clone()),
+                    (None, Some(error), _) => Err(error),
+                    (None, None, _) => Err(McpError::internal_error(
                         "configured site was not found on the controller",
                         None,
-                    )
-                })
+                    )),
+                }
             })
             .await?;
         Ok(resolved.clone())
@@ -338,10 +338,30 @@ impl ServerHandler for UnifiMcp {
             ));
         }
         let _permit = self.requests.try_acquire().map_err(|_| {
-            McpError::internal_error("server is busy; no tool action was started", None)
-        })?;
-        tokio::time::timeout(self.request_timeout, self.call(&request, principal.as_ref()))
-            .await.map_err(|_| McpError::internal_error("request timed out; a confirmed mutation may have taken effect; inspect controller state before another action", None))?
+            McpError::internal_error("all UNIFI_MCP_MAX_CONCURRENT_REQUESTS request slots are in use; no tool action was started", None)
+        }).inspect_err(|error| tracing::warn!(tool = %request.name, error = %error.message, "tool call failed"))?;
+        let deadline = tokio::time::Instant::now() + self.request_timeout;
+        let call = unifi_api::with_deadline(
+            deadline - RESPONSE_RESERVE,
+            Box::pin(self.call(&request, principal.as_ref())),
+        );
+        tokio::time::timeout_at(deadline, call)
+            .await.unwrap_or_else(|_| Err(McpError::internal_error("request exceeded UNIFI_MCP_REQUEST_TIMEOUT_SECONDS; a confirmed mutation may have taken effect; inspect controller state before another action", None)))
+            .inspect_err(|error| tracing::warn!(tool = %request.name, error = %error.message, "tool call failed"))
+            .inspect(|result| {
+                // A readback error too large for the structured result is text.
+                for text in result.content.iter().filter_map(|block| block.as_text()) {
+                    if let Some(error) = text.text.strip_prefix("readbackError: ") {
+                        tracing::warn!(tool = %request.name, error, "part of the tool call failed");
+                    }
+                }
+                let Some(output) = &result.structured_content else { return };
+                for field in ["readbackError", "readbackErrors", "readbackStopReason", "readError", "readErrors"] {
+                    if let Some(error) = output.get(field) {
+                        tracing::warn!(tool = %request.name, error = %error, "part of the tool call failed");
+                    }
+                }
+            })
             .map(CallToolResponse::from)
     }
 }

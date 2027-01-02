@@ -127,11 +127,14 @@ pub fn build_router(
                 pending_ttl: approval.pending_ttl,
                 once_ttl: approval.once_ttl,
                 max_duration: approval.max_duration,
+                max_held_bytes: approval.max_held_bytes,
             },
         ))
     });
+    unifi_api::set_max_response_bytes(settings.max_response_bytes);
     let handler = handler
         .with_request_limits(settings.max_concurrent_requests, settings.request_timeout)
+        .with_event_scan_rows(settings.event_scan_rows)
         .with_approval(approval.clone());
     let authentik = settings
         .authentik
@@ -152,6 +155,7 @@ pub fn build_router(
             .with_allowed_hosts(settings.allowed_hosts.clone())
             .with_allowed_origins(settings.allowed_origins.clone())
             .with_legacy_session_mode(false)
+            .with_max_request_body_bytes(settings.max_body_bytes)
             .with_json_response(true),
     );
 
@@ -170,8 +174,13 @@ pub fn build_router(
 
     let mut router = Router::new().route("/healthz", get(healthz)).merge(mcp);
     if let (Some(service), Some(approval)) = (approval, settings.approval.as_ref()) {
-        let site = ApprovalSite::new(service, approval)
-            .map_err(|_| crate::auth::AuthConfigError::ApprovalEntropy)?;
+        let site = ApprovalSite::new(
+            service,
+            approval,
+            settings.max_concurrent_requests,
+            settings.request_timeout,
+        )
+        .map_err(crate::auth::AuthConfigError::ApprovalEntropy)?;
         router = router.merge(site.router());
     }
     Ok(router.layer(TraceLayer::new_for_http()))
@@ -179,8 +188,17 @@ pub fn build_router(
 
 async fn enforce_body_limit(State(limit): State<usize>, request: Request, next: Next) -> Response {
     let (parts, body) = request.into_parts();
-    let Ok(bytes) = to_bytes(body, limit).await else {
-        return StatusCode::PAYLOAD_TOO_LARGE.into_response();
+    let bytes = match to_bytes(body, limit).await {
+        Ok(bytes) => bytes,
+        Err(error) => {
+            return (
+                StatusCode::PAYLOAD_TOO_LARGE,
+                format!(
+                    "the request body was not read within UNIFI_MCP_MAX_BODY_BYTES ({limit} bytes): {error}"
+                ),
+            )
+                .into_response();
+        }
     };
     next.run(Request::from_parts(parts, Body::from(bytes)))
         .await
@@ -254,6 +272,9 @@ mod tests {
             .await
             .expect("MCP response");
         assert_eq!(mcp.status(), StatusCode::UNAUTHORIZED);
+        let bytes = to_bytes(mcp.into_body(), 1024).await.expect("body");
+        let payload: serde_json::Value = serde_json::from_slice(&bytes).expect("json");
+        assert_eq!(payload["reason"], "the Authorization header is missing");
     }
 
     #[tokio::test]

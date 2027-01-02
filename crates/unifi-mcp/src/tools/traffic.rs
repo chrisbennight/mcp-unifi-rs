@@ -22,6 +22,10 @@ pub(super) struct TrafficCoverage {
     pub reason: &'static str,
     /// Records excluded because their shape or required counters were unknown.
     pub unrecognized_records: usize,
+    /// Those records as the controller sent them.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    #[schemars(default)]
+    pub unrecognized: Vec<serde_json::Value>,
 }
 
 #[derive(Debug, Clone, Serialize, JsonSchema, PartialEq, Eq)]

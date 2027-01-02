@@ -8,7 +8,6 @@ use std::{
     borrow::Cow,
     collections::{BTreeMap, HashSet},
     sync::Arc,
-    time::Duration,
 };
 
 use base64::{Engine as _, engine::general_purpose::STANDARD};
@@ -89,8 +88,6 @@ const TRUST_ANNOTATIONS_KEY: &str = "io.modelcontextprotocol/trust-annotations";
 /// Formatting target for moving complete large fields to labeled MCP content.
 /// Results remain available when their structured values exceed this target.
 pub(crate) const STRUCTURED_CONTENT_TARGET_BYTES: usize = 48 * 1024;
-const MAXIMUM_POLICY_REQUEST_BYTES: usize = 1024 * 1024;
-const MAXIMUM_ANIMATION_ASSET_BYTES: usize = 3 * 1024 * 1024;
 
 /// Documented controller limits for Integration collection requests.
 const MAXIMUM_INTEGRATION_LIMIT: u32 = 200;
@@ -119,44 +116,12 @@ struct PageCounts {
     effective_limit: u64,
     returned: usize,
 }
-/// Ceiling on client rows scanned to resolve one hardware address to the
-/// controller's own client id.
-const CLIENT_SCAN_CEILING: u64 = 1000;
-/// Longest accepted filter string.
-const MAXIMUM_QUERY_LENGTH: usize = 128;
-/// Camera names are returned at this character ceiling and must remain usable
-/// as selectors. Four bytes per scalar keeps the UTF-8 representation bounded.
-const MAXIMUM_CAMERA_SELECTOR_CHARACTERS: usize = EVENT_MESSAGE_CEILING;
-const MAXIMUM_CAMERA_SELECTOR_BYTES: usize = MAXIMUM_CAMERA_SELECTOR_CHARACTERS * 4;
-/// Detection labels returned for each camera and label family.
-const CAMERA_FEATURE_LABEL_CEILING: usize = 32;
-/// Storage distribution rows returned for each dimension of the recorder.
-const STORAGE_DISTRIBUTION_CEILING: usize = 32;
-/// Camera references included in the recorder's active-recording summary.
-const IDLE_CAMERA_LIST_CEILING: usize = 100;
-/// Ceiling on device inventory rows scanned per call.
-const DEVICE_INVENTORY_CEILING: u64 = 1000;
-/// System-log rows scanned when building one client's recent events.
-const EVENT_SCAN_LIMIT: usize = 200;
-/// Recent events returned for one client.
-const CONTEXT_EVENT_LIMIT: usize = 20;
-/// Ceiling on one event message's characters in output.
-const EVENT_MESSAGE_CEILING: usize = 256;
-/// Ceilings on summarized interface tables.
-const PORT_TABLE_CEILING: usize = 128;
-const RADIO_TABLE_CEILING: usize = 16;
 
-/// Wireless diagnosis bounds.
 const DEFAULT_WEAK_SIGNAL_DBM: i32 = -75;
-const WEAK_CLIENT_CEILING: usize = 50;
-const ROGUE_AP_CEILING: usize = 100;
-const AP_DETAIL_CEILING: usize = 16;
 
-/// Event search bounds.
 const DEFAULT_EVENT_WINDOW_HOURS: u32 = 24;
-const EVENT_FETCH_LIMIT: usize = 1000;
 
-/// Statistics bounds.
+/// Statistics defaults.
 const DEFAULT_WAN_REPORT_HOURS: u32 = 24;
 const DEFAULT_TOP_APPLICATIONS: usize = 10;
 
@@ -412,6 +377,9 @@ struct ClientRow {
 #[derive(Debug, Clone, Serialize, JsonSchema, PartialEq)]
 #[serde(rename_all = "camelCase")]
 struct ClientsSearchOutput {
+    /// Why access point names may be missing.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    read_error: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     counter_semantics: Option<CounterSemantics>,
     clients: Vec<ClientRow>,
@@ -420,10 +388,6 @@ struct ClientsSearchOutput {
     /// Offset of the next page when more rows remain.
     #[serde(skip_serializing_if = "Option::is_none")]
     next_offset: Option<usize>,
-    /// Present when the access-point name join was built from a truncated
-    /// device scan: an absent `apName` may exist beyond the scan.
-    #[serde(skip_serializing_if = "Option::is_none")]
-    ap_lookup_truncated: Option<bool>,
 }
 
 #[derive(Debug, Clone, Serialize, JsonSchema, PartialEq)]
@@ -439,6 +403,9 @@ struct ClientEvent {
 #[derive(Debug, Clone, Serialize, JsonSchema, PartialEq)]
 #[serde(rename_all = "camelCase")]
 struct ClientContextOutput {
+    /// Why the access point name may be missing.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    read_error: Option<String>,
     counter_coverage: ClientCounterCoverage,
     counter_semantics: CounterSemantics,
     name: Option<String>,
@@ -471,10 +438,6 @@ struct ClientContextOutput {
     /// more than 20 events matched this client.
     #[serde(skip_serializing_if = "Option::is_none")]
     recent_events_truncated: Option<bool>,
-    /// Present when the access-point name join was built from a truncated
-    /// device scan.
-    #[serde(skip_serializing_if = "Option::is_none")]
-    ap_lookup_truncated: Option<bool>,
 }
 
 #[derive(Debug, Clone, Serialize, JsonSchema, PartialEq, Eq)]
@@ -492,17 +455,16 @@ struct DeviceRow {
 #[derive(Debug, Clone, Serialize, JsonSchema, PartialEq, Eq)]
 #[serde(rename_all = "camelCase")]
 struct DevicesSearchOutput {
+    /// Why devices may be missing: a later inventory page failed.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    read_error: Option<String>,
     devices: Vec<DeviceRow>,
     /// Total rows matching the filters before pagination. Scoped to the
-    /// scanned prefix when `inventoryTruncated` is set.
+    /// complete inventory.
     total_matches: u64,
     /// Offset of the next page when more rows remain.
     #[serde(skip_serializing_if = "Option::is_none")]
     next_offset: Option<usize>,
-    /// Present when the bounded inventory scan cut the catalog short; the
-    /// result covers only the scanned prefix.
-    #[serde(skip_serializing_if = "Option::is_none")]
-    inventory_truncated: Option<bool>,
 }
 
 #[derive(Debug, Clone, Serialize, JsonSchema, PartialEq)]
@@ -552,14 +514,8 @@ struct DeviceStatusOutput {
     statistics_error: Option<String>,
     /// Summarized port table, bounded.
     ports: Vec<DevicePortRow>,
-    /// Present when the port table was cut at its ceiling.
-    #[serde(skip_serializing_if = "Option::is_none")]
-    ports_truncated: Option<bool>,
     /// Summarized radio table, bounded.
     radios: Vec<DeviceRadioRow>,
-    /// Present when the radio table was cut at its ceiling.
-    #[serde(skip_serializing_if = "Option::is_none")]
-    radios_truncated: Option<bool>,
 }
 
 #[derive(Debug, Deserialize, JsonSchema)]
@@ -1724,7 +1680,7 @@ impl From<ProtectCamera> for CameraSettingsState {
     fn from(camera: ProtectCamera) -> Self {
         Self {
             camera_id: camera.id,
-            name: camera.name.map(bounded_text),
+            name: camera.name,
             mic_volume: camera.mic_volume,
             video_mode: camera.video_mode,
             hdr_type: camera.hdr_type,
@@ -2160,12 +2116,8 @@ struct CameraFeaturesView {
     ai_paired: Option<bool>,
     #[serde(skip_serializing_if = "Vec::is_empty")]
     smart_detect_types: Vec<String>,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    smart_detect_types_truncated: Option<bool>,
     #[serde(skip_serializing_if = "Vec::is_empty")]
     smart_detect_audio_types: Vec<String>,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    smart_detect_audio_types_truncated: Option<bool>,
 }
 
 #[derive(Debug, Clone, Serialize, JsonSchema, PartialEq)]
@@ -2270,11 +2222,7 @@ struct RecorderStorageView {
     #[serde(skip_serializing_if = "Option::is_none")]
     recording_type_distribution: Option<Vec<RecorderDistributionView>>,
     #[serde(skip_serializing_if = "Option::is_none")]
-    recording_type_distribution_truncated: Option<bool>,
-    #[serde(skip_serializing_if = "Option::is_none")]
     resolution_distribution: Option<Vec<RecorderDistributionView>>,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    resolution_distribution_truncated: Option<bool>,
 }
 
 #[derive(Debug, Clone, Serialize, JsonSchema, PartialEq, Eq)]
@@ -2347,10 +2295,6 @@ struct ProtectOverviewOutput {
     /// a complete list.
     #[serde(skip_serializing_if = "Option::is_none")]
     not_recording: Option<Vec<CameraReferenceView>>,
-    /// Present when more cameras are idle than are named above. The count
-    /// stays exact, so a cut list never reads as the whole of it.
-    #[serde(skip_serializing_if = "Option::is_none")]
-    not_recording_truncated: Option<bool>,
     /// How many cameras are idle, whether or not all of them are named.
     #[serde(skip_serializing_if = "Option::is_none")]
     not_recording_count: Option<usize>,
@@ -2504,12 +2448,8 @@ enum FirewallSection {
 #[derive(Debug, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields, rename_all = "camelCase")]
 struct FirewallReadInput {
-    /// Restrict the response to one section. Required to use
-    /// `sectionOffset`, to continue a truncated section scan.
+    /// Restrict the response to one section.
     section: Option<FirewallSection>,
-    /// Continuation offset into a paginated section scan (`zones` or
-    /// `policies` only), taken from `nextSectionOffset`.
-    section_offset: Option<u64>,
 }
 
 #[derive(Debug, Deserialize, JsonSchema)]
@@ -3125,22 +3065,11 @@ fn policy_write_plan(
             None,
         ));
     }
-    if id.as_ref().is_some_and(|id| {
-        id.trim().is_empty() || id.len() > 256 || matches!(id.as_str(), "." | "..")
-    }) {
-        return Err(McpError::invalid_params(
-            "id must be a nonempty id of at most 256 bytes",
-            None,
-        ));
-    }
-    if requested
+    if id
         .as_ref()
-        .is_some_and(|body| body.to_string().len() > MAXIMUM_POLICY_REQUEST_BYTES)
+        .is_some_and(|id| id.trim().is_empty() || matches!(id.as_str(), "." | ".."))
     {
-        return Err(McpError::invalid_params(
-            "policy request exceeds the 1 MiB request bound",
-            None,
-        ));
+        return Err(McpError::invalid_params("id must be a nonempty id", None));
     }
     Ok(NetworkPolicyWritePlan {
         started: tokio::time::Instant::now(),
@@ -3419,7 +3348,7 @@ struct PolicyView {
     action: Option<String>,
     /// Evaluation order.
     #[serde(skip_serializing_if = "Option::is_none")]
-    index: Option<i32>,
+    index: Option<i64>,
     /// Which IP protocols the policy matches.
     #[serde(skip_serializing_if = "Option::is_none")]
     ip_protocol_scope: Option<String>,
@@ -3476,6 +3405,10 @@ struct TrafficRouteView {
 #[derive(Debug, Clone, Serialize, JsonSchema, PartialEq, Eq)]
 #[serde(rename_all = "camelCase")]
 struct FirewallReadOutput {
+    /// Why zones or policies may be missing: a page of them failed.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    #[schemars(default)]
+    read_errors: Vec<String>,
     /// `zoneBased`, from live capability detection. Only that generation is
     /// readable here; an unsupported zone API returns its original rejection.
     /// Absent when a narrowing selected only sections that
@@ -3487,20 +3420,6 @@ struct FirewallReadOutput {
     /// because they were filtered, not because they are empty upstream.
     #[serde(skip_serializing_if = "Option::is_none")]
     section: Option<&'static str>,
-    /// Present when a bounded scan cut a zone or policy section short; the
-    /// audit view is then visibly partial. Continue with `section` plus
-    /// `sectionOffset` when `nextSectionOffset` is present.
-    #[serde(skip_serializing_if = "Option::is_none")]
-    sections_truncated: Option<bool>,
-    /// Continuation offset for the narrowed paginated section when its scan
-    /// was cut short and the continuation is within the accepted offset
-    /// bound.
-    #[serde(skip_serializing_if = "Option::is_none")]
-    next_section_offset: Option<u64>,
-    /// Present when a truncated section has no usable continuation, naming
-    /// why and what to do instead.
-    #[serde(skip_serializing_if = "Option::is_none")]
-    truncation_note: Option<String>,
     /// Explains which sections apply on this console, so an empty section
     /// is never a bare empty list. Absent with `generation`.
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -3912,8 +3831,7 @@ struct FirewallPoliciesDeleteInput {
 #[serde(rename_all = "camelCase")]
 struct FirewallPoliciesDeleteOutput {
     policy: PolicyView,
-    preview: PolicyPreviewCoverage,
-    /// Exact policy detail response used to build the compact preview.
+    /// Complete controller record of the policy.
     #[serde(skip_serializing_if = "Option::is_none")]
     before_response: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -3934,17 +3852,6 @@ struct FirewallPoliciesDeleteOutput {
     readback_error_in_content: Option<bool>,
     #[serde(skip_serializing_if = "Vec::is_empty")]
     warnings: Vec<String>,
-}
-
-#[derive(Debug, Clone, Serialize, JsonSchema)]
-#[serde(rename_all = "camelCase")]
-struct PolicyPreviewCoverage {
-    /// Full values for the official policy fields that the compact summary omits.
-    details: Map<String, Value>,
-    /// False if the controller record has fields the preview omits.
-    complete: bool,
-    omitted_fields: Vec<String>,
-    omitted_fields_truncated: bool,
 }
 
 #[derive(Debug, Deserialize, JsonSchema)]
@@ -4398,7 +4305,7 @@ struct NetworksReadOutput {
 #[serde(deny_unknown_fields, rename_all = "camelCase")]
 struct WifiDiagnoseInput {
     /// Signal floor in dBm below which a client counts as weak. Defaults to
-    /// -75; accepted between -100 and -30.
+    /// -75.
     weak_signal_threshold_dbm: Option<i32>,
 }
 
@@ -4409,9 +4316,6 @@ struct AccessPointHealth {
     mac: Option<String>,
     state: Option<String>,
     radios: Vec<DeviceRadioRow>,
-    /// Present when the radio table was cut at its ceiling.
-    #[serde(skip_serializing_if = "Option::is_none")]
-    radios_truncated: Option<bool>,
     /// Connected wireless clients associated to this access point.
     clients: u32,
     /// Of those, clients below the weak-signal threshold.
@@ -4441,21 +4345,16 @@ struct RogueApRow {
 #[derive(Debug, Clone, Serialize, JsonSchema, PartialEq)]
 #[serde(rename_all = "camelCase")]
 struct WifiDiagnoseOutput {
+    /// Why access points may be missing: a device inventory page failed.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    read_error: Option<String>,
     /// The threshold the weak-client sections were computed against.
     weak_signal_threshold_dbm: i32,
-    /// Present when the bounded device-detail scan cut the inventory short;
-    /// the access-point list is then visibly partial.
-    #[serde(skip_serializing_if = "Option::is_none")]
-    access_points_truncated: Option<bool>,
     access_points: Vec<AccessPointHealth>,
     /// The weakest-signal clients, worst first, bounded.
     weak_clients: Vec<WeakClientRow>,
     /// Neighboring access points reported by the controller, bounded.
     rogue_aps: Vec<RogueApRow>,
-    /// Present when the rogue list was cut at its ceiling; more neighbors
-    /// exist than are shown.
-    #[serde(skip_serializing_if = "Option::is_none")]
-    rogue_aps_truncated: Option<bool>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize, JsonSchema)]
@@ -4500,6 +4399,8 @@ struct EventRow {
     category: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     severity: Option<String>,
+    /// The client id as the controller reports it: a MAC address, or another
+    /// id for a client such as a VPN user.
     #[serde(skip_serializing_if = "Option::is_none")]
     client_mac: Option<String>,
 }
@@ -5306,35 +5207,31 @@ impl UnifiMcp {
 
         // Resolve access point names only when a returned row actually
         // carries an access point to resolve.
-        let (ap_names, ap_lookup_truncated) = if page.iter().any(|client| client.ap_mac.is_some()) {
-            self.device_names_by_mac().await?
+        let (ap_names, read_error) = if page.iter().any(|client| client.ap_mac.is_some()) {
+            self.device_names_by_mac().await
         } else {
-            (std::collections::HashMap::new(), false)
+            (std::collections::HashMap::new(), None)
         };
         let rows = page
             .into_iter()
             .map(|client| client_row(client, &ap_names, input.detail))
             .collect();
         structured(ClientsSearchOutput {
+            read_error,
             counter_semantics: (input.detail == DetailLevel::Full).then(CounterSemantics::client),
             clients: rows,
             total_matches: total as u64,
             next_offset,
-            ap_lookup_truncated: ap_lookup_truncated.then_some(true),
         })
     }
 
-    #[expect(
-        clippy::too_many_lines,
-        reason = "bounded client joins and their complete output projection"
-    )]
     async fn clients_context(
         &self,
         params: &CallToolRequestParams,
     ) -> Result<CallToolResult, McpError> {
         let input = parse::<ClientSelectorInput>(params)?;
         let selector = input.client.trim();
-        if selector.is_empty() || selector.len() > MAXIMUM_QUERY_LENGTH {
+        if selector.is_empty() {
             return Err(McpError::invalid_params(
                 "client selector must be a MAC, name, or hostname",
                 None,
@@ -5363,21 +5260,21 @@ impl UnifiMcp {
             }
         };
 
-        let (ap_names, ap_lookup_truncated) = if client.ap_mac.is_some() {
-            self.device_names_by_mac().await?
+        let (ap_names, read_error) = if client.ap_mac.is_some() {
+            self.device_names_by_mac().await
         } else {
-            (std::collections::HashMap::new(), false)
+            (std::collections::HashMap::new(), None)
         };
         let client_mac = client.mac.as_deref().map(normalize_mac);
         let (window_start, window_end) = log_window(DEFAULT_EVENT_WINDOW_HOURS)?;
-        let query =
-            SystemLogQuery::new(window_start, window_end, EVENT_SCAN_LIMIT).map_err(api_error)?;
+        let query = SystemLogQuery::new(window_start, window_end, self.event_scan_rows())
+            .map_err(api_error)?;
         let scanned_events = self
             .legacy()
             .system_log(self.legacy_site(), &query)
             .await
             .map_err(system_log::read_error)?;
-        let mut recent_events_truncated = scanned_events.has_more();
+        let recent_events_truncated = scanned_events.has_more();
         let mut matching_events: Vec<_> = scanned_events
             .data
             .into_iter()
@@ -5389,10 +5286,8 @@ impl UnifiMcp {
             })
             .collect();
         matching_events.sort_by_key(|event| std::cmp::Reverse(event.time));
-        recent_events_truncated |= matching_events.len() > CONTEXT_EVENT_LIMIT;
         let recent_events = matching_events
             .into_iter()
-            .take(CONTEXT_EVENT_LIMIT)
             .map(|event| ClientEvent {
                 time: Some(event.time),
                 key: event.key,
@@ -5406,6 +5301,7 @@ impl UnifiMcp {
             .and_then(|mac| ap_names.get(&normalize_mac(mac)).cloned());
         let (tx_bytes, rx_bytes, counter_coverage) = client_counters(&client);
         structured(ClientContextOutput {
+            read_error,
             counter_coverage,
             counter_semantics: CounterSemantics::client(),
             name: client.name.clone().or_else(|| client.hostname.clone()),
@@ -5431,7 +5327,6 @@ impl UnifiMcp {
             rx_bytes,
             recent_events,
             recent_events_truncated: recent_events_truncated.then_some(true),
-            ap_lookup_truncated: ap_lookup_truncated.then_some(true),
         })
     }
 
@@ -5444,7 +5339,13 @@ impl UnifiMcp {
         let query = validate_filter(input.query.as_deref())?;
         let state = validate_filter(input.state.as_deref())?;
 
-        let (mut devices, inventory_truncated) = self.device_inventory().await?;
+        let (mut devices, error) = self.device_inventory().await;
+        if devices.is_empty()
+            && let Some(error) = error
+        {
+            return Err(error);
+        }
+        let read_error = error.map(|error| error.message.into_owned());
         devices.retain(|device| device_matches(device, query.as_deref(), state.as_deref()));
         devices.sort_by(|left, right| {
             sort_key(left.name.as_deref())
@@ -5462,10 +5363,10 @@ impl UnifiMcp {
             .collect();
         let next_offset = next_offset(offset, rows.len(), total);
         structured(DevicesSearchOutput {
+            read_error,
             devices: rows,
             total_matches: total as u64,
             next_offset,
-            inventory_truncated: inventory_truncated.then_some(true),
         })
     }
 
@@ -5476,16 +5377,6 @@ impl UnifiMcp {
         let input = parse::<PendingDevicesListInput>(params)?;
         if input.limit == 0 {
             return Err(McpError::invalid_params("limit must be positive", None));
-        }
-        if input
-            .filter
-            .as_ref()
-            .is_some_and(|filter| filter.len() > 2048)
-        {
-            return Err(McpError::invalid_params(
-                "filter must be at most 2048 bytes",
-                None,
-            ));
         }
         let (page, response) = self
             .integration()
@@ -5552,12 +5443,9 @@ impl UnifiMcp {
     ) -> Result<CallToolResult, McpError> {
         let started = tokio::time::Instant::now();
         let input = parse::<DevicesAdoptInput>(params)?;
-        if input.mac_address.trim().is_empty()
-            || input.mac_address.len() > 64
-            || input.mac_address.chars().any(char::is_control)
-        {
+        if input.mac_address.trim().is_empty() || input.mac_address.chars().any(char::is_control) {
             return Err(McpError::invalid_params(
-                "macAddress must be a nonempty address of at most 64 bytes",
+                "macAddress must be a nonempty address",
                 None,
             ));
         }
@@ -5589,11 +5477,7 @@ impl UnifiMcp {
         output.submitted = true;
         output.accepted = Some(accepted);
         if let Some(id) = accepted_id {
-            let budget = self
-                .request_timeout()
-                .saturating_sub(started.elapsed())
-                .saturating_sub(DEVICE_LIFECYCLE_RESPONSE_RESERVE)
-                .min(DEVICE_LIFECYCLE_READBACK_BUDGET);
+            let budget = self.readback_budget(started);
             if budget.is_zero() {
                 output.readback_error =
                     Some("device readback skipped near request deadline".to_owned());
@@ -5626,12 +5510,9 @@ impl UnifiMcp {
     ) -> Result<CallToolResult, McpError> {
         let started = tokio::time::Instant::now();
         let input = parse::<DevicesRemoveInput>(params)?;
-        if input.device_id.trim().is_empty()
-            || input.device_id.len() > 256
-            || matches!(input.device_id.as_str(), "." | "..")
-        {
+        if input.device_id.trim().is_empty() || matches!(input.device_id.as_str(), "." | "..") {
             return Err(McpError::invalid_params(
-                "deviceId must be a nonempty id of at most 256 bytes",
+                "deviceId must be a nonempty id",
                 None,
             ));
         }
@@ -5660,11 +5541,7 @@ impl UnifiMcp {
         output.submitted = true;
         output.response_status = Some(status);
         output.response_body = Some(BoundedMessage::from_controller_bytes(&body).to_string());
-        let budget = self
-            .request_timeout()
-            .saturating_sub(started.elapsed())
-            .saturating_sub(DEVICE_LIFECYCLE_RESPONSE_RESERVE)
-            .min(DEVICE_LIFECYCLE_READBACK_BUDGET);
+        let budget = self.readback_budget(started);
         if budget.is_zero() {
             output.readback_error =
                 Some("device readback skipped near request deadline".to_owned());
@@ -5691,28 +5568,26 @@ impl UnifiMcp {
         devices_remove_result(output)
     }
 
-    /// Resolve an id, MAC, or exact name to exactly one adopted device,
-    /// refusing a name that a truncated inventory cannot prove unique.
+    /// Resolve an id, MAC, or exact name to exactly one adopted device.
     pub(super) async fn resolve_device(&self, selector: &str) -> Result<DeviceSummary, McpError> {
         let selector = selector.trim();
-        if selector.is_empty() || selector.len() > MAXIMUM_QUERY_LENGTH {
+        if selector.is_empty() {
             return Err(McpError::invalid_params(
                 "device selector must be an id, MAC, or name",
                 None,
             ));
         }
-        let (inventory, inventory_truncated) = self.device_inventory().await?;
-        let (mut matches, identifier_tier) = select_devices(&inventory, selector);
+        let (inventory, error) = self.device_inventory().await;
+        // A name can be judged unique only against the complete list.
+        if let Some(error) = error {
+            return Err(error);
+        }
+        let mut matches = select_devices(&inventory, selector);
         let device = match matches.len() {
             0 => {
                 return Err(McpError::invalid_params(
-                    if inventory_truncated {
-                        "no adopted device matches the selector within the scanned \
-                         inventory ceiling; use devices_search and select by id or MAC"
-                    } else {
-                        "no adopted device matches the selector; use devices_search \
-                         and select by id or MAC"
-                    },
+                    "no adopted device matches the selector; use devices_search \
+                     and select by id or MAC",
                     None,
                 ));
             }
@@ -5724,14 +5599,6 @@ impl UnifiMcp {
                 ));
             }
         };
-        // Ids and MACs are globally unique; a name matched only within a
-        // truncated prefix cannot be proven unique across the catalog.
-        if inventory_truncated && !identifier_tier {
-            return Err(McpError::invalid_params(
-                "a name selector cannot be proven unique on a truncated inventory;                  select by id or MAC",
-                None,
-            ));
-        }
         Ok(device.clone())
     }
 
@@ -5760,8 +5627,6 @@ impl UnifiMcp {
         };
 
         let interfaces = detail.interfaces.unwrap_or_default();
-        let ports_truncated = interfaces.ports.len() > PORT_TABLE_CEILING;
-        let radios_truncated = interfaces.radios.len() > RADIO_TABLE_CEILING;
         structured(DeviceStatusOutput {
             id: detail.id,
             name: detail.name,
@@ -5775,7 +5640,6 @@ impl UnifiMcp {
             ports: interfaces
                 .ports
                 .into_iter()
-                .take(PORT_TABLE_CEILING)
                 .map(|port| DevicePortRow {
                     idx: port.idx,
                     state: port.state,
@@ -5783,11 +5647,9 @@ impl UnifiMcp {
                     speed_mbps: port.speed_mbps,
                 })
                 .collect(),
-            ports_truncated: ports_truncated.then_some(true),
             radios: interfaces
                 .radios
                 .into_iter()
-                .take(RADIO_TABLE_CEILING)
                 .map(|radio| DeviceRadioRow {
                     wlan_standard: radio.wlan_standard,
                     frequency_ghz: radio.frequency_g_hz,
@@ -5795,7 +5657,6 @@ impl UnifiMcp {
                     channel_width_mhz: radio.channel_width_m_hz,
                 })
                 .collect(),
-            radios_truncated: radios_truncated.then_some(true),
         })
     }
 
@@ -5924,7 +5785,7 @@ impl UnifiMcp {
             .collect();
         cameras.sort_by(|left, right| left.display_name.cmp(&right.display_name));
         Ok(CameraInventory {
-            application_version: bounded_text(application_version),
+            application_version,
             cameras,
             public_nvr,
             local_bootstrap,
@@ -6042,11 +5903,8 @@ impl UnifiMcp {
         params: &CallToolRequestParams,
     ) -> Result<CallToolResult, McpError> {
         let input = parse::<ProtectDevicesStatusInput>(params)?;
-        if input.device_id.is_empty() || input.device_id.len() > 256 {
-            return Err(McpError::invalid_params(
-                "deviceId must be 1-256 bytes",
-                None,
-            ));
+        if input.device_id.is_empty() {
+            return Err(McpError::invalid_params("deviceId must be nonempty", None));
         }
         let device = self
             .protect()
@@ -6140,11 +5998,7 @@ impl UnifiMcp {
             output.response_body =
                 Some(BoundedMessage::from_controller_bytes(&response.body).to_string());
         }
-        let budget = self
-            .request_timeout()
-            .saturating_sub(started.elapsed())
-            .saturating_sub(CAMERA_SETTINGS_RESPONSE_RESERVE)
-            .min(CAMERA_SETTINGS_READBACK_BUDGET);
+        let budget = self.readback_budget(started);
         if budget.is_zero() {
             output.readback_error =
                 Some("device readback skipped because the request deadline was near".to_owned());
@@ -6321,11 +6175,7 @@ impl UnifiMcp {
             ProtectArmConfigureOperation::Select => None,
         };
         if let Some(id) = readback_id {
-            let budget = self
-                .request_timeout()
-                .saturating_sub(started.elapsed())
-                .saturating_sub(CAMERA_SETTINGS_RESPONSE_RESERVE)
-                .min(CAMERA_SETTINGS_READBACK_BUDGET);
+            let budget = self.readback_budget(started);
             if budget.is_zero() {
                 output.readback_error = Some(
                     "arm-profile readback skipped because the request deadline was near".to_owned(),
@@ -6457,8 +6307,8 @@ impl UnifiMcp {
         params: &CallToolRequestParams,
     ) -> Result<CallToolResult, McpError> {
         let input = parse::<ProtectUsersStatusInput>(params)?;
-        if input.user_id.is_empty() || input.user_id.len() > 256 {
-            return Err(McpError::invalid_params("userId must be 1-256 bytes", None));
+        if input.user_id.is_empty() {
+            return Err(McpError::invalid_params("userId must be nonempty", None));
         }
         let user = self
             .protect()
@@ -6476,18 +6326,19 @@ impl UnifiMcp {
         params: &CallToolRequestParams,
     ) -> Result<CallToolResult, McpError> {
         let input = parse::<CameraPosTransactionInput>(params)?;
-        if input.camera_id.is_empty()
-            || input.camera_id.len() > 256
-            || matches!(input.camera_id.as_str(), "." | "..")
-        {
+        if input.camera_id.is_empty() || matches!(input.camera_id.as_str(), "." | "..") {
             return Err(McpError::invalid_params(
-                "cameraId must be a nonempty, non-dot id of at most 256 bytes",
+                "cameraId must be a nonempty, non-dot id",
                 None,
             ));
         }
         validate_pos_transaction(&input.transaction)?;
-        let request = serde_json::to_value(&input.transaction)
-            .map_err(|_| McpError::internal_error("POS transaction could not be encoded", None))?;
+        let request = serde_json::to_value(&input.transaction).map_err(|error| {
+            McpError::internal_error(
+                format!("POS transaction could not be encoded: {error}"),
+                None,
+            )
+        })?;
         let mut output = CameraPosTransactionOutput {
             camera_id: input.camera_id.clone(),
             effect: "Record a transaction as a camera event; video for its window is not confirmed",
@@ -6567,11 +6418,8 @@ impl UnifiMcp {
         params: &CallToolRequestParams,
     ) -> Result<CallToolResult, McpError> {
         let input = parse::<ProtectViewerStatusInput>(params)?;
-        if input.viewer_id.is_empty() || input.viewer_id.len() > 256 {
-            return Err(McpError::invalid_params(
-                "viewerId must be 1-256 bytes",
-                None,
-            ));
+        if input.viewer_id.is_empty() {
+            return Err(McpError::invalid_params("viewerId must be nonempty", None));
         }
         let viewer = self
             .protect()
@@ -6587,11 +6435,8 @@ impl UnifiMcp {
     ) -> Result<CallToolResult, McpError> {
         let started = tokio::time::Instant::now();
         let input = parse::<ProtectViewerSettingsUpdateInput>(params)?;
-        if input.viewer_id.is_empty() || input.viewer_id.len() > 256 {
-            return Err(McpError::invalid_params(
-                "viewerId must be 1-256 bytes",
-                None,
-            ));
+        if input.viewer_id.is_empty() {
+            return Err(McpError::invalid_params("viewerId must be nonempty", None));
         }
         if input.changes.name.is_none() && input.changes.liveview.is_none() {
             return Err(McpError::invalid_params(
@@ -6599,24 +6444,20 @@ impl UnifiMcp {
                 None,
             ));
         }
-        if input
-            .changes
-            .name
-            .as_ref()
-            .is_some_and(|name| name.len() > 4096)
-            || input
-                .changes
-                .liveview
-                .as_ref()
-                .is_some_and(|assignment| matches!(assignment, LiveviewAssignment::Id(id) if id.is_empty() || id.len() > 256))
-        {
+        if input.changes.liveview.as_ref().is_some_and(
+            |assignment| matches!(assignment, LiveviewAssignment::Id(id) if id.is_empty()),
+        ) {
             return Err(McpError::invalid_params(
-                "name must be at most 4096 bytes and a liveview id must be 1-256 bytes",
+                "a liveview id must be nonempty",
                 None,
             ));
         }
-        let patch = serde_json::to_value(&input.changes)
-            .map_err(|_| McpError::internal_error("viewer settings could not be encoded", None))?;
+        let patch = serde_json::to_value(&input.changes).map_err(|error| {
+            McpError::internal_error(
+                format!("viewer settings could not be encoded: {error}"),
+                None,
+            )
+        })?;
         let before = self
             .protect()
             .viewer(&input.viewer_id)
@@ -6646,11 +6487,7 @@ impl UnifiMcp {
             .map_err(api_error)?;
         output.applied = true;
         output.response = Some(response);
-        let budget = self
-            .request_timeout()
-            .saturating_sub(started.elapsed())
-            .saturating_sub(CAMERA_SETTINGS_RESPONSE_RESERVE)
-            .min(CAMERA_SETTINGS_READBACK_BUDGET);
+        let budget = self.readback_budget(started);
         if budget.is_zero() {
             output.readback_error =
                 Some("viewer readback skipped because the request deadline was near".to_owned());
@@ -6695,9 +6532,9 @@ impl UnifiMcp {
         params: &CallToolRequestParams,
     ) -> Result<CallToolResult, McpError> {
         let input = parse::<ProtectLiveviewStatusInput>(params)?;
-        if input.liveview_id.is_empty() || input.liveview_id.len() > 256 {
+        if input.liveview_id.is_empty() {
             return Err(McpError::invalid_params(
-                "liveviewId must be 1-256 bytes",
+                "liveviewId must be nonempty",
                 None,
             ));
         }
@@ -6728,9 +6565,9 @@ impl UnifiMcp {
                     .liveview_id
                     .as_deref()
                     .ok_or_else(|| McpError::invalid_params("update requires liveviewId", None))?;
-                if id.is_empty() || id.len() > 256 {
+                if id.is_empty() {
                     return Err(McpError::invalid_params(
-                        "liveviewId must be 1-256 bytes",
+                        "liveviewId must be nonempty",
                         None,
                     ));
                 }
@@ -6787,11 +6624,7 @@ impl UnifiMcp {
                 Some("accepted create response supplied no live-view id for read-back".to_owned());
             return liveview_configure_result(output);
         };
-        let budget = self
-            .request_timeout()
-            .saturating_sub(started.elapsed())
-            .saturating_sub(CAMERA_SETTINGS_RESPONSE_RESERVE)
-            .min(CAMERA_SETTINGS_READBACK_BUDGET);
+        let budget = self.readback_budget(started);
         if budget.is_zero() {
             output.readback_error = Some(
                 "live-view read-back skipped because the request deadline was near".to_owned(),
@@ -6915,11 +6748,7 @@ impl UnifiMcp {
             .map_err(api_error)?;
         output.applied = true;
         output.response = Some(response_raw);
-        let budget = self
-            .request_timeout()
-            .saturating_sub(started.elapsed())
-            .saturating_sub(CAMERA_SETTINGS_RESPONSE_RESERVE)
-            .min(CAMERA_SETTINGS_READBACK_BUDGET);
+        let budget = self.readback_budget(started);
         let readback = if budget.is_zero() {
             None
         } else {
@@ -6938,7 +6767,10 @@ impl UnifiMcp {
                 output.readback_error = Some(error.to_string());
                 upstream_error = Some(error);
             }
-            Some(Err(_)) => output.warnings.push("camera readback timed out".to_owned()),
+            Some(Err(_)) => {
+                tracing::warn!("camera readback timed out");
+                output.warnings.push("camera readback timed out".to_owned());
+            }
             None => output
                 .warnings
                 .push("camera readback skipped because the request deadline was near".to_owned()),
@@ -7047,11 +6879,7 @@ impl UnifiMcp {
             );
             return structured_with_accepted_response(output);
         }
-        let budget = self
-            .request_timeout()
-            .saturating_sub(started.elapsed())
-            .saturating_sub(PTZ_RESPONSE_RESERVE)
-            .min(PTZ_READBACK_BUDGET);
+        let budget = self.readback_budget(started);
         if budget.is_zero() {
             output.readback_error =
                 Some("camera readback skipped near request deadline".to_owned());
@@ -7139,11 +6967,7 @@ impl UnifiMcp {
         output.accepted_status = Some(response.status);
         output.response_body =
             Some(BoundedMessage::from_controller_bytes(&response.body).to_string());
-        let budget = self
-            .request_timeout()
-            .saturating_sub(started.elapsed())
-            .saturating_sub(CAMERA_SETTINGS_RESPONSE_RESERVE)
-            .min(CAMERA_SETTINGS_READBACK_BUDGET);
+        let budget = self.readback_budget(started);
         if budget.is_zero() {
             output.readback_error =
                 Some("camera readback skipped because the request deadline was near".to_owned());
@@ -7193,29 +7017,20 @@ impl UnifiMcp {
     ) -> Result<CallToolResult, McpError> {
         let started = tokio::time::Instant::now();
         let input = parse::<ProtectAssetUploadInput>(params)?;
-        if input.file_name.is_empty()
-            || input.file_name.len() > 255
-            || input.file_name.chars().any(char::is_control)
-        {
+        if input.file_name.is_empty() || input.file_name.chars().any(char::is_control) {
             return Err(McpError::invalid_params(
-                "fileName must contain 1-255 bytes without control characters",
+                "fileName must be nonempty without control characters",
                 None,
             ));
         }
-        if input.content_base64.len() > MAXIMUM_ANIMATION_ASSET_BYTES.div_ceil(3) * 4 {
-            return Err(McpError::invalid_params(
-                "animation asset exceeds the 3 MiB upload bound",
+        let bytes = STANDARD.decode(&input.content_base64).map_err(|error| {
+            McpError::invalid_params(
+                format!("contentBase64 must be standard padded base64: {error}"),
                 None,
-            ));
-        }
-        let bytes = STANDARD.decode(&input.content_base64).map_err(|_| {
-            McpError::invalid_params("contentBase64 must be standard padded base64", None)
+            )
         })?;
-        if bytes.is_empty() || bytes.len() > MAXIMUM_ANIMATION_ASSET_BYTES {
-            return Err(McpError::invalid_params(
-                "animation asset must contain 1 byte to 3 MiB",
-                None,
-            ));
+        if bytes.is_empty() {
+            return Err(McpError::invalid_params("animation asset is empty", None));
         }
         let mut output = ProtectAssetUploadOutput {
             file_type: "animations",
@@ -7246,11 +7061,7 @@ impl UnifiMcp {
         output.submitted = true;
         output.accepted = Some(accepted);
         if let Some(asset_name) = asset_name {
-            let budget = self
-                .request_timeout()
-                .saturating_sub(started.elapsed())
-                .saturating_sub(CAMERA_SETTINGS_RESPONSE_RESERVE)
-                .min(CAMERA_SETTINGS_READBACK_BUDGET);
+            let budget = self.readback_budget(started);
             if budget.is_zero() {
                 output.readback_error =
                     Some("asset readback skipped because the request deadline was near".to_owned());
@@ -7371,11 +7182,7 @@ impl UnifiMcp {
             }
         }
         // Verification must leave time to return newly created stream handles.
-        let budget = self
-            .request_timeout()
-            .saturating_sub(started.elapsed())
-            .saturating_sub(STREAM_RESPONSE_RESERVE)
-            .min(STREAM_READBACK_BUDGET);
+        let budget = self.readback_budget(started);
         let readback = if budget.is_zero() {
             None
         } else {
@@ -7400,7 +7207,10 @@ impl UnifiMcp {
             Some(Ok(Err(error))) => {
                 output.readback_error = Some(error.to_string());
             }
-            Some(Err(_)) => output.warnings.push("stream readback timed out".to_owned()),
+            Some(Err(_)) => {
+                tracing::warn!("stream readback timed out");
+                output.warnings.push("stream readback timed out".to_owned());
+            }
             None => output
                 .warnings
                 .push("stream readback skipped because the request deadline was near".to_owned()),
@@ -7500,9 +7310,6 @@ impl UnifiMcp {
         let recorders = vec![recorder_view(public_nvr, local_nvr)];
 
         let idle_count = idle.len();
-        let idle_truncated = idle_count > IDLE_CAMERA_LIST_CEILING;
-        let idle: Vec<CameraReferenceView> =
-            idle.into_iter().take(IDLE_CAMERA_LIST_CEILING).collect();
 
         let bootstrap_details = match input.detail_fields.as_deref() {
             Some(fields) => {
@@ -7530,8 +7337,6 @@ impl UnifiMcp {
                     .collect(),
                 camera_count: cameras.len(),
                 not_recording: recording_summary_complete.then_some(idle),
-                not_recording_truncated: (recording_summary_complete && idle_truncated)
-                    .then_some(true),
                 not_recording_count: recording_summary_complete.then_some(idle_count),
                 recorders,
                 bootstrap_details,
@@ -7541,10 +7346,6 @@ impl UnifiMcp {
     }
 
     /// Historical detections through the Protect application route.
-    #[expect(
-        clippy::too_many_lines,
-        reason = "one event page binds camera selection, filters, continuation and count metadata"
-    )]
     async fn protect_events_search(
         &self,
         params: &CallToolRequestParams,
@@ -7614,17 +7415,13 @@ impl UnifiMcp {
                     .cloned();
                 ProtectEventView {
                     id: event.id,
-                    kind: bounded_text(event.kind),
+                    kind: event.kind,
                     start: event.start,
                     end: event.end,
                     score: event.score,
-                    camera_id: event.camera.map(bounded_text),
+                    camera_id: event.camera,
                     camera_name,
-                    detection_types: event
-                        .smart_detect_types
-                        .into_iter()
-                        .map(bounded_text)
-                        .collect(),
+                    detection_types: event.smart_detect_types.into_iter().collect(),
                     details: select_event_details(
                         event.details,
                         include_details,
@@ -7661,7 +7458,6 @@ impl UnifiMcp {
         params: &CallToolRequestParams,
     ) -> Result<CallToolResult, McpError> {
         let input = parse::<FirewallReadInput>(params)?;
-        let start = validate_section_offset(&input)?;
         let wanted =
             |section: FirewallSection| input.section.is_none() || input.section == Some(section);
 
@@ -7691,13 +7487,31 @@ impl UnifiMcp {
             (None, None)
         };
 
-        let scan = if zone_based {
+        let (mut zones, mut policies) = (Vec::new(), Vec::new());
+        let mut read_errors = Vec::new();
+        if zone_based {
             let site_id = self.site_id().await?;
-            self.zone_based_sections(&site_id, input.section, start)
-                .await?
-        } else {
-            ZoneScan::default()
-        };
+            if wanted(FirewallSection::Zones) {
+                let error;
+                (zones, error) = self.zones_section(&site_id).await;
+                if let Some(error) = error {
+                    if zones.is_empty() {
+                        return Err(error);
+                    }
+                    read_errors.push(format!("zones: {}", error.message));
+                }
+            }
+            if wanted(FirewallSection::Policies) {
+                let error;
+                (policies, error) = self.policies_section(&site_id).await;
+                if let Some(error) = error {
+                    if policies.is_empty() && zones.is_empty() {
+                        return Err(error);
+                    }
+                    read_errors.push(format!("policies: {}", error.message));
+                }
+            }
+        }
         // Each section is fetched only when the narrowing selects it, so a
         // narrowed read never fails on an endpoint it did not ask for.
         let port_forwards = if wanted(FirewallSection::PortForwards) {
@@ -7717,143 +7531,73 @@ impl UnifiMcp {
         };
 
         structured(FirewallReadOutput {
+            read_errors,
             generation,
             section: input.section.map(section_word),
-            sections_truncated: scan.truncated.then_some(true),
-            next_section_offset: scan.next_offset,
-            truncation_note: scan.note,
             generation_note,
-            zones: scan.zones,
-            policies: scan.policies,
+            zones,
+            policies,
             port_forwards,
             traffic_rules,
             traffic_routes,
         })
     }
 
-    /// Gather the zone-based sections a narrowing selected, continuing a
-    /// paginated section from `start` when that section is the narrowed one.
-    async fn zone_based_sections(
-        &self,
-        site_id: &str,
-        section: Option<FirewallSection>,
-        start: u64,
-    ) -> Result<ZoneScan, McpError> {
-        let mut scan = ZoneScan::default();
-        // Sections cut while unnarrowed. A continuation offset addresses one
-        // section, so an unnarrowed read has none to offer; naming what was
-        // cut and how to reach it keeps the flag from being a dead end.
-        let mut cut: Vec<&'static str> = Vec::new();
-        let mut record = |truncated: bool, this: FirewallSection, returned: usize| {
-            if !truncated {
-                return;
-            }
-            scan.truncated = true;
-            if section != Some(this) {
-                cut.push(section_word(this));
-                return;
-            }
-            scan.next_offset = Some(start.saturating_add(returned as u64));
-        };
-        let scan_start = |this: FirewallSection| if section == Some(this) { start } else { 0 };
-
-        if section.is_none() || section == Some(FirewallSection::Zones) {
-            let (rows, truncated) = self
-                .zones_section(site_id, scan_start(FirewallSection::Zones))
-                .await?;
-            record(truncated, FirewallSection::Zones, rows.len());
-            scan.zones = rows;
-        }
-        if section.is_none() || section == Some(FirewallSection::Policies) {
-            let (rows, truncated) = self
-                .policies_section(site_id, scan_start(FirewallSection::Policies))
-                .await?;
-            record(truncated, FirewallSection::Policies, rows.len());
-            scan.policies = rows;
-        }
-        if !cut.is_empty() {
-            scan.note = Some(format!(
-                "{} reached the response bound for this read; narrow with \
-                 section and continue with sectionOffset to read the rest",
-                cut.join(" and ")
-            ));
-        }
-        Ok(scan)
+    async fn zones_section(&self, site_id: &str) -> (Vec<ZoneView>, Option<McpError>) {
+        let (zones, error) = paged_gather(|offset| async move {
+            self.integration()
+                .firewall_zones(site_id, page_at(offset))
+                .await
+        })
+        .await;
+        let zones = zones
+            .into_iter()
+            .map(|zone| ZoneView {
+                id: zone.id,
+                name: zone.name,
+            })
+            .collect();
+        (zones, error)
     }
 
-    async fn zones_section(
-        &self,
-        site_id: &str,
-        start: u64,
-    ) -> Result<(Vec<ZoneView>, bool), McpError> {
-        let (zones, truncated) = paged_gather(start, ZONE_SCAN_CEILING, |offset| {
-            let site_id = site_id.to_owned();
-            async move {
-                self.integration()
-                    .firewall_zones(&site_id, page_at(offset))
-                    .await
-            }
+    async fn policies_section(&self, site_id: &str) -> (Vec<PolicyView>, Option<McpError>) {
+        let (policies, error) = paged_gather(|offset| async move {
+            self.integration()
+                .firewall_policies(site_id, page_at(offset))
+                .await
         })
-        .await?;
-        Ok((
-            zones
-                .into_iter()
-                .map(|zone| ZoneView {
-                    id: zone.id,
-                    name: zone.name,
-                })
-                .collect(),
-            truncated,
-        ))
-    }
-
-    async fn policies_section(
-        &self,
-        site_id: &str,
-        start: u64,
-    ) -> Result<(Vec<PolicyView>, bool), McpError> {
-        let (policies, truncated) = paged_gather(start, POLICY_SCAN_CEILING, |offset| {
-            let site_id = site_id.to_owned();
-            async move {
-                self.integration()
-                    .firewall_policies(&site_id, page_at(offset))
-                    .await
-            }
-        })
-        .await?;
-        Ok((
-            policies
-                .into_iter()
-                .map(|policy| PolicyView {
-                    id: policy.id,
-                    name: policy.name,
-                    enabled: policy.enabled,
-                    logging_enabled: policy.logging_enabled,
-                    action: policy
-                        .action
-                        .as_ref()
-                        .and_then(|value| firewall_attribute_name(value, "type"))
-                        .map(str::to_owned),
-                    index: policy.index,
-                    ip_protocol_scope: policy
-                        .ip_protocol_scope
-                        .as_ref()
-                        .and_then(|value| firewall_attribute_name(value, "ipVersion"))
-                        .map(str::to_owned),
-                    source_zone_id: policy.source.as_ref().and_then(|side| side.zone_id.clone()),
-                    source_port: policy.source.as_ref().and_then(|side| side.port.clone()),
-                    destination_zone_id: policy
-                        .destination
-                        .as_ref()
-                        .and_then(|side| side.zone_id.clone()),
-                    destination_port: policy
-                        .destination
-                        .as_ref()
-                        .and_then(|side| side.port.clone()),
-                })
-                .collect(),
-            truncated,
-        ))
+        .await;
+        let policies = policies
+            .into_iter()
+            .map(|policy| PolicyView {
+                id: policy.id,
+                name: policy.name,
+                enabled: policy.enabled,
+                logging_enabled: policy.logging_enabled,
+                action: policy
+                    .action
+                    .as_ref()
+                    .and_then(|value| firewall_attribute_name(value, "type"))
+                    .map(str::to_owned),
+                index: policy.index,
+                ip_protocol_scope: policy
+                    .ip_protocol_scope
+                    .as_ref()
+                    .and_then(|value| firewall_attribute_name(value, "ipVersion"))
+                    .map(str::to_owned),
+                source_zone_id: policy.source.as_ref().and_then(|side| side.zone_id.clone()),
+                source_port: policy.source.as_ref().and_then(|side| side.port.clone()),
+                destination_zone_id: policy
+                    .destination
+                    .as_ref()
+                    .and_then(|side| side.zone_id.clone()),
+                destination_port: policy
+                    .destination
+                    .as_ref()
+                    .and_then(|side| side.port.clone()),
+            })
+            .collect();
+        (policies, error)
     }
 
     async fn port_forwards_section(&self) -> Result<Vec<PortForwardView>, McpError> {
@@ -7983,16 +7727,6 @@ impl UnifiMcp {
         if input.limit == 0 {
             return Err(McpError::invalid_params("limit must be positive", None));
         }
-        if input
-            .filter
-            .as_ref()
-            .is_some_and(|filter| filter.len() > 2048)
-        {
-            return Err(McpError::invalid_params(
-                "filter must be at most 2048 bytes",
-                None,
-            ));
-        }
         if matches!(input.kind, NetworkInventoryKind::WanInterfaces) && input.filter.is_some() {
             return Err(McpError::invalid_params(
                 "the WAN inventory endpoint has no filter parameter",
@@ -8103,14 +7837,8 @@ impl UnifiMcp {
         params: &CallToolRequestParams,
     ) -> Result<CallToolResult, McpError> {
         let input = parse::<NetworkSwitchingDetailInput>(params)?;
-        if input.id.trim().is_empty()
-            || input.id.len() > 256
-            || matches!(input.id.as_str(), "." | "..")
-        {
-            return Err(McpError::invalid_params(
-                "id must be a nonempty id of at most 256 bytes",
-                None,
-            ));
+        if input.id.trim().is_empty() || matches!(input.id.as_str(), "." | "..") {
+            return Err(McpError::invalid_params("id must be a nonempty id", None));
         }
         let kind = match input.kind {
             NetworkSwitchingDetailKind::Lag => SwitchingDetailKind::Lag,
@@ -8160,11 +7888,8 @@ impl UnifiMcp {
                 None,
             )
         })?;
-        if id.is_empty() || id.len() > 256 || matches!(id.as_str(), "." | "..") {
-            return Err(McpError::invalid_params(
-                "id must be a nonempty id of at most 256 bytes",
-                None,
-            ));
+        if id.is_empty() || matches!(id.as_str(), "." | "..") {
+            return Err(McpError::invalid_params("id must be a nonempty id", None));
         }
         let site_id = self.site_id().await?;
         let record = self
@@ -8185,16 +7910,6 @@ impl UnifiMcp {
         let input = parse::<NetworkPolicyListInput>(params)?;
         if input.limit == 0 {
             return Err(McpError::invalid_params("limit must be positive", None));
-        }
-        if input
-            .filter
-            .as_ref()
-            .is_some_and(|filter| filter.len() > 2048)
-        {
-            return Err(McpError::invalid_params(
-                "filter must be at most 2048 bytes",
-                None,
-            ));
         }
         let site_id = self.site_id().await?;
         let (page, response) = self
@@ -8272,14 +7987,8 @@ impl UnifiMcp {
                 None,
             ));
         }
-        if input.id.trim().is_empty()
-            || input.id.len() > 256
-            || matches!(input.id.as_str(), "." | "..")
-        {
-            return Err(McpError::invalid_params(
-                "id must be a nonempty id of at most 256 bytes",
-                None,
-            ));
+        if input.id.trim().is_empty() || matches!(input.id.as_str(), "." | "..") {
+            return Err(McpError::invalid_params("id must be a nonempty id", None));
         }
         let site_id = self.site_id().await?;
         let record = self
@@ -8435,12 +8144,6 @@ impl UnifiMcp {
             "beforeSystemDefined": input.ordered_firewall_policy_ids.before_system_defined,
             "afterSystemDefined": input.ordered_firewall_policy_ids.after_system_defined,
         }});
-        if requested.to_string().len() > MAXIMUM_POLICY_REQUEST_BYTES {
-            return Err(McpError::invalid_params(
-                "firewall policy ordering request exceeds the 1 MiB request bound",
-                None,
-            ));
-        }
         let mut output = NetworkPolicyWriteOutput {
             kind: "firewallPolicies",
             before: None,
@@ -8479,11 +8182,7 @@ impl UnifiMcp {
         output.submitted = true;
         output.response_status = Some(status);
         output.accepted = Some(accepted);
-        let budget = self
-            .request_timeout()
-            .saturating_sub(started.elapsed())
-            .saturating_sub(NETWORK_POLICY_RESPONSE_RESERVE)
-            .min(NETWORK_POLICY_READBACK_BUDGET);
+        let budget = self.readback_budget(started);
         if budget.is_zero() {
             output.readback_error =
                 Some("firewall policy ordering readback skipped near request deadline".to_owned());
@@ -8544,12 +8243,6 @@ impl UnifiMcp {
         let started = tokio::time::Instant::now();
         let input = parse::<AclRulesOrderingConfigureInput>(params)?;
         let requested = serde_json::json!({"orderedAclRuleIds": input.ordered_acl_rule_ids});
-        if requested.to_string().len() > MAXIMUM_POLICY_REQUEST_BYTES {
-            return Err(McpError::invalid_params(
-                "ACL ordering request exceeds the 1 MiB request bound",
-                None,
-            ));
-        }
         let mut output = NetworkPolicyWriteOutput {
             kind: NetworkPolicyKind::AclRules,
             before: None,
@@ -8584,11 +8277,7 @@ impl UnifiMcp {
         output.submitted = true;
         output.response_status = Some(status);
         output.accepted = Some(accepted);
-        let budget = self
-            .request_timeout()
-            .saturating_sub(started.elapsed())
-            .saturating_sub(NETWORK_POLICY_RESPONSE_RESERVE)
-            .min(NETWORK_POLICY_READBACK_BUDGET);
+        let budget = self.readback_budget(started);
         if budget.is_zero() {
             output.readback_error =
                 Some("ACL ordering readback skipped near request deadline".to_owned());
@@ -8735,11 +8424,7 @@ impl UnifiMcp {
                 output.id = id.clone();
                 if let Some(id) = id {
                     let readback_started = tokio::time::Instant::now();
-                    let budget = self
-                        .request_timeout()
-                        .saturating_sub(started.elapsed())
-                        .saturating_sub(NETWORK_POLICY_RESPONSE_RESERVE)
-                        .min(NETWORK_POLICY_READBACK_BUDGET);
+                    let budget = self.readback_budget(started);
                     if budget.is_zero() {
                         output.readback_error =
                             Some("policy readback skipped near request deadline".to_owned());
@@ -8849,11 +8534,7 @@ impl UnifiMcp {
                 output.response_status = Some(status);
                 output.response_body =
                     Some(BoundedMessage::from_controller_bytes(&body).to_string());
-                let budget = self
-                    .request_timeout()
-                    .saturating_sub(started.elapsed())
-                    .saturating_sub(NETWORK_POLICY_RESPONSE_RESERVE)
-                    .min(NETWORK_POLICY_READBACK_BUDGET);
+                let budget = self.readback_budget(started);
                 if budget.is_zero() {
                     output.readback_error =
                         Some("policy readback skipped near request deadline".to_owned());
@@ -8894,16 +8575,6 @@ impl UnifiMcp {
         let input = parse::<RadiusProfilesListInput>(params)?;
         if input.limit == 0 {
             return Err(McpError::invalid_params("limit must be positive", None));
-        }
-        if input
-            .filter
-            .as_ref()
-            .is_some_and(|filter| filter.len() > 2048)
-        {
-            return Err(McpError::invalid_params(
-                "filter must be at most 2048 bytes",
-                None,
-            ));
         }
         let site_id = self.site_id().await?;
         let (page, response) = self
@@ -8974,16 +8645,6 @@ impl UnifiMcp {
         if input.offset > i32::MAX as u64 || input.limit == 0 {
             return Err(McpError::invalid_params(
                 "offset must be 0-2147483647 and limit must be positive",
-                None,
-            ));
-        }
-        if input
-            .filter
-            .as_ref()
-            .is_some_and(|filter| filter.len() > 2048)
-        {
-            return Err(McpError::invalid_params(
-                "filter must be at most 2048 bytes",
                 None,
             ));
         }
@@ -9072,12 +8733,10 @@ impl UnifiMcp {
         params: &CallToolRequestParams,
     ) -> Result<CallToolResult, McpError> {
         let input = parse::<WifiBroadcastsStatusInput>(params)?;
-        if input.broadcast_id.trim().is_empty()
-            || input.broadcast_id.len() > 256
-            || matches!(input.broadcast_id.as_str(), "." | "..")
+        if input.broadcast_id.trim().is_empty() || matches!(input.broadcast_id.as_str(), "." | "..")
         {
             return Err(McpError::invalid_params(
-                "broadcastId must be a nonempty id of at most 256 bytes",
+                "broadcastId must be a nonempty id",
                 None,
             ));
         }
@@ -9281,11 +8940,7 @@ impl UnifiMcp {
         output: &mut GuestsAuthorizeOutput,
         grant: Option<&GuestAuthorization>,
     ) -> Option<ApiError> {
-        let budget = self
-            .request_timeout()
-            .saturating_sub(started.elapsed())
-            .saturating_sub(GUEST_RESPONSE_RESERVE)
-            .min(GUEST_READBACK_BUDGET);
+        let budget = self.readback_budget(started);
         let readback = if budget.is_zero() {
             None
         } else {
@@ -9353,7 +9008,10 @@ impl UnifiMcp {
                 output.readback_error = Some(error.to_string());
                 upstream_error = Some(error);
             }
-            Some(Err(_)) => output.warnings.push("guest readback timed out".to_owned()),
+            Some(Err(_)) => {
+                tracing::warn!("guest readback timed out");
+                output.warnings.push("guest readback timed out".to_owned());
+            }
             None => output
                 .warnings
                 .push("guest readback skipped because the request deadline was near".to_owned()),
@@ -9369,26 +9027,22 @@ impl UnifiMcp {
 
     /// The controller's id for the client at one hardware address.
     async fn integration_client_id(&self, site_id: &str, mac: &str) -> Result<String, McpError> {
-        let (clients, truncated) = paged_gather(0, CLIENT_SCAN_CEILING, |offset| async move {
+        let (clients, error) = paged_gather(|offset| async move {
             self.integration().clients(site_id, page_at(offset)).await
         })
-        .await?;
+        .await;
         clients
             .into_iter()
             .find(|client| client.mac_address.as_deref().map(normalize_mac).as_deref() == Some(mac))
             .map(|client| client.id)
             .ok_or_else(|| {
-                McpError::invalid_params(
-                    if truncated {
-                        "no client with that address was found, and the client \
-                         scan stopped at its ceiling, so the address may exist \
-                         beyond it; nothing was authorized"
-                    } else {
+                error.unwrap_or_else(|| {
+                    McpError::invalid_params(
                         "no client with that address is known to the \
-                         controller; clients_search lists them"
-                    },
-                    None,
-                )
+                         controller; clients_search lists them",
+                        None,
+                    )
+                })
             })
     }
 
@@ -9472,11 +9126,7 @@ impl UnifiMcp {
         output.applied = true;
         output.response_status = status;
         output.response_body = Some(BoundedMessage::from_controller_bytes(&body).to_string());
-        let budget = self
-            .request_timeout()
-            .saturating_sub(started.elapsed())
-            .saturating_sub(NETWORK_ACTION_RESPONSE_RESERVE)
-            .min(NETWORK_ACTION_READBACK_BUDGET);
+        let budget = self.readback_budget(started);
         if budget.is_zero() {
             output.readback_error =
                 Some("device readback skipped near request deadline".to_owned());
@@ -9546,11 +9196,7 @@ impl UnifiMcp {
         output.applied = true;
         output.response_status = Some(status);
         output.response_body = Some(BoundedMessage::from_controller_bytes(&body).to_string());
-        let budget = self
-            .request_timeout()
-            .saturating_sub(started.elapsed())
-            .saturating_sub(NETWORK_ACTION_RESPONSE_RESERVE)
-            .min(NETWORK_ACTION_READBACK_BUDGET);
+        let budget = self.readback_budget(started);
         if budget.is_zero() {
             output.readback_error =
                 Some("client readback skipped near request deadline".to_owned());
@@ -9639,11 +9285,7 @@ impl UnifiMcp {
             readback_error_in_content: None,
             warnings,
         };
-        let budget = self
-            .request_timeout()
-            .saturating_sub(started.elapsed())
-            .saturating_sub(NETWORK_ACTION_RESPONSE_RESERVE)
-            .min(NETWORK_ACTION_READBACK_BUDGET);
+        let budget = self.readback_budget(started);
         if budget.is_zero() {
             output.readback_error =
                 Some("wireless readback skipped near request deadline".to_owned());
@@ -9740,11 +9382,7 @@ impl UnifiMcp {
             readback_error_in_content: None,
             warnings,
         };
-        let budget = self
-            .request_timeout()
-            .saturating_sub(started.elapsed())
-            .saturating_sub(NETWORK_ACTION_RESPONSE_RESERVE)
-            .min(NETWORK_ACTION_READBACK_BUDGET);
+        let budget = self.readback_budget(started);
         if budget.is_zero() {
             output.readback_error =
                 Some("port-forward readback skipped near request deadline".to_owned());
@@ -9878,7 +9516,7 @@ impl UnifiMcp {
             .map_or_else(Vec::new, |wanted| firewall_policy_warnings(wanted, &record));
         if !input.confirm.unwrap_or(false) {
             return firewall_update_result(FirewallPoliciesUpdateOutput {
-                policy: bounded_policy_view(policy_view_from_record(&input.policy, &record)),
+                policy: policy_view_from_record(&input.policy, &record),
                 before_response: Some(before_response_text),
                 before_response_in_content: None,
                 response_status: None,
@@ -9905,7 +9543,7 @@ impl UnifiMcp {
             .all(|(field, value)| record.get(field) == Some(value))
         {
             return firewall_update_result(FirewallPoliciesUpdateOutput {
-                policy: bounded_policy_view(policy_view_from_record(&input.policy, &record)),
+                policy: policy_view_from_record(&input.policy, &record),
                 before_response: Some(before_response_text),
                 before_response_in_content: None,
                 response_status: None,
@@ -9955,11 +9593,7 @@ impl UnifiMcp {
         }
         .map_err(api_error)?;
 
-        let budget = self
-            .request_timeout()
-            .saturating_sub(started.elapsed())
-            .saturating_sub(FIREWALL_UPDATE_RESPONSE_RESERVE)
-            .min(FIREWALL_UPDATE_READBACK_BUDGET);
+        let budget = self.readback_budget(started);
         let readback = if budget.is_zero() {
             Err("policy readback skipped near request deadline".to_owned())
         } else {
@@ -9979,7 +9613,7 @@ impl UnifiMcp {
             Ok(readback) => readback,
             Err(error) => {
                 return firewall_update_result(FirewallPoliciesUpdateOutput {
-                    policy: bounded_policy_view(policy_view_from_record(&input.policy, &record)),
+                    policy: policy_view_from_record(&input.policy, &record),
                     before_response: Some(before_response_text),
                     before_response_in_content: None,
                     response_status: Some(response_status),
@@ -10010,7 +9644,7 @@ impl UnifiMcp {
                 ),
             };
             return firewall_update_result(FirewallPoliciesUpdateOutput {
-                policy: bounded_policy_view(policy_view_from_record(&input.policy, &record)),
+                policy: policy_view_from_record(&input.policy, &record),
                 before_response: Some(before_response_text),
                 before_response_in_content: None,
                 response_status: Some(response_status),
@@ -10039,7 +9673,7 @@ impl UnifiMcp {
                 .iter()
                 .all(|outcome| outcome.status == mutation::FieldStatus::Persisted);
         firewall_update_result(FirewallPoliciesUpdateOutput {
-            policy: bounded_policy_view(policy_view_from_record(&input.policy, &after_record)),
+            policy: policy_view_from_record(&input.policy, &after_record),
             before_response: Some(before_response_text),
             before_response_in_content: None,
             response_status: Some(response_status),
@@ -10068,12 +9702,9 @@ impl UnifiMcp {
     ) -> Result<CallToolResult, McpError> {
         let started = tokio::time::Instant::now();
         let input = parse::<FirewallPoliciesDeleteInput>(params)?;
-        if input.policy.trim().is_empty()
-            || input.policy.len() > 256
-            || matches!(input.policy.as_str(), "." | "..")
-        {
+        if input.policy.trim().is_empty() || matches!(input.policy.as_str(), "." | "..") {
             return Err(McpError::invalid_params(
-                "policy must be a nonempty, non-dot id of at most 256 bytes",
+                "policy must be a nonempty, non-dot id",
                 None,
             ));
         }
@@ -10092,8 +9723,7 @@ impl UnifiMcp {
             }));
         }
         let mut output = FirewallPoliciesDeleteOutput {
-            policy: bounded_policy_view(policy_view_from_record(&input.policy, &record)),
-            preview: policy_preview_coverage(&record),
+            policy: policy_view_from_record(&input.policy, &record),
             before_response: Some(response.to_string()),
             before_response_in_content: None,
             response_status: None,
@@ -10108,12 +9738,6 @@ impl UnifiMcp {
                     .to_owned(),
             ],
         };
-        if !output.preview.complete {
-            output.warnings.push(
-                "the compact match description omits fields; inspect beforeResponse for the complete controller record"
-                    .to_owned(),
-            );
-        }
         if !input.confirm {
             return firewall_delete_result(output);
         }
@@ -10125,11 +9749,7 @@ impl UnifiMcp {
         output.applied = true;
         output.response_status = Some(status);
         output.response_body = Some(BoundedMessage::from_controller_bytes(&body).to_string());
-        let budget = self
-            .request_timeout()
-            .saturating_sub(started.elapsed())
-            .saturating_sub(FIREWALL_DELETE_RESPONSE_RESERVE)
-            .min(FIREWALL_DELETE_READBACK_BUDGET);
+        let budget = self.readback_budget(started);
         let readback = if budget.is_zero() {
             None
         } else {
@@ -10171,6 +9791,7 @@ impl UnifiMcp {
                 None
             }
             Some(Err(_)) => {
+                tracing::warn!("policy readback timed out");
                 output.warnings.push("policy readback timed out".to_owned());
                 None
             }
@@ -10280,12 +9901,11 @@ impl UnifiMcp {
         let started = tokio::time::Instant::now();
         let input = parse::<VouchersRevokeMatchingInput>(params)?;
         if input.filter.trim().is_empty()
-            || input.filter.len() > 2048
             || input.preview_offset > i32::MAX as u32
             || input.preview_limit == 0
         {
             return Err(McpError::invalid_params(
-                "filter must be nonempty and at most 2048 bytes; previewOffset must fit a nonnegative 32-bit integer; previewLimit must be positive",
+                "filter must be nonempty; previewOffset must fit a nonnegative 32-bit integer; previewLimit must be positive",
                 None,
             ));
         }
@@ -10345,11 +9965,7 @@ impl UnifiMcp {
             .ok()
             .and_then(|record| record.get("vouchersDeleted").and_then(Value::as_u64));
         output.response_body = Some(BoundedMessage::from_controller_bytes(&body).to_string());
-        let budget = self
-            .request_timeout()
-            .saturating_sub(started.elapsed())
-            .saturating_sub(VOUCHER_RESPONSE_RESERVE)
-            .min(VOUCHER_READBACK_BUDGET);
+        let budget = self.readback_budget(started);
         if budget.is_zero() {
             output.readback_error =
                 Some("voucher filter readback skipped near request deadline".to_owned());
@@ -10430,11 +10046,7 @@ impl UnifiMcp {
         result.applied = true;
         result.response_status = Some(status);
         result.response_body = Some(BoundedMessage::from_controller_bytes(&body).to_string());
-        let budget = self
-            .request_timeout()
-            .saturating_sub(started.elapsed())
-            .saturating_sub(VOUCHER_RESPONSE_RESERVE)
-            .min(VOUCHER_READBACK_BUDGET);
+        let budget = self.readback_budget(started);
         if budget.is_zero() {
             result.readback_error =
                 Some("voucher readback skipped near request deadline".to_owned());
@@ -10497,11 +10109,7 @@ impl UnifiMcp {
     ) -> VoucherVerification {
         // A slow detail endpoint must not consume the outer tool deadline
         // after minting. Reserve time to shape and return the creation result.
-        let budget = self
-            .request_timeout()
-            .saturating_sub(started.elapsed())
-            .saturating_sub(VOUCHER_RESPONSE_RESERVE)
-            .min(VOUCHER_READBACK_BUDGET);
+        let budget = self.readback_budget(started);
         let deadline = tokio::time::Instant::now() + budget;
         let mut result = VoucherVerification {
             verified: usize::try_from(requested).is_ok_and(|want| want == vouchers.len()),
@@ -10583,14 +10191,6 @@ impl UnifiMcp {
             rx_rate_limit_kbps: input.download_rate_limit_kbps,
             tx_rate_limit_kbps: input.upload_rate_limit_kbps,
         };
-        let request_bytes = serde_json::to_vec(&request)
-            .map_err(|error| McpError::internal_error(error.to_string(), None))?;
-        if request_bytes.len() > MAXIMUM_VOUCHER_REQUEST_BYTES {
-            return Err(McpError::invalid_params(
-                "serialized voucher request exceeds the 1 MiB transport bound",
-                None,
-            ));
-        }
         let mut warnings = vec![
             "each voucher code is a guest network credential; codes can also be read through vouchers_search and vouchers_status"
                 .to_owned(),
@@ -10683,19 +10283,14 @@ impl UnifiMcp {
         let threshold = input
             .weak_signal_threshold_dbm
             .unwrap_or(DEFAULT_WEAK_SIGNAL_DBM);
-        if !(-100..=-30).contains(&threshold) {
-            return Err(McpError::invalid_params(
-                "weakSignalThresholdDbm must be between -100 and -30",
-                None,
-            ));
-        }
 
         let clients = self
             .legacy()
             .active_clients(self.legacy_site())
             .await
             .map_err(api_error)?;
-        let (inventory, inventory_truncated) = self.device_inventory().await?;
+        let (inventory, error) = self.device_inventory().await;
+        let read_error = error.map(|error| error.message.into_owned());
         let ap_names: std::collections::HashMap<String, String> = inventory
             .iter()
             .filter_map(|device| {
@@ -10709,31 +10304,18 @@ impl UnifiMcp {
         let (clients_by_ap, weak_clients) = wireless_load(&clients, threshold, &ap_names);
 
         // An access point is identified by its radios, so idle access points
-        // appear with zero load. Detail reads are bounded; devices carrying
-        // clients are scanned first so they are never the ones cut off.
+        // appear with zero load.
         let site_id = self.site_id().await?;
-        let mut ordered: Vec<&DeviceSummary> = inventory.iter().collect();
-        ordered.sort_by_key(|device| {
-            let carries_clients = device
-                .mac_address
-                .as_deref()
-                .map(normalize_mac)
-                .is_some_and(|mac| clients_by_ap.contains_key(&mac));
-            !carries_clients
-        });
-        let access_points_truncated = inventory_truncated || ordered.len() > AP_DETAIL_CEILING;
         let mut access_points = Vec::new();
-        for device in ordered.into_iter().take(AP_DETAIL_CEILING) {
+        for device in &inventory {
             let detail = self
                 .integration()
                 .device_detail(&site_id, &device.id)
                 .await
                 .map_err(api_error)?;
             let all_radios = detail.interfaces.unwrap_or_default().radios;
-            let radios_truncated = all_radios.len() > RADIO_TABLE_CEILING;
             let radios: Vec<DeviceRadioRow> = all_radios
                 .into_iter()
-                .take(RADIO_TABLE_CEILING)
                 .map(|radio| DeviceRadioRow {
                     wlan_standard: radio.wlan_standard,
                     frequency_ghz: radio.frequency_g_hz,
@@ -10756,43 +10338,36 @@ impl UnifiMcp {
                 mac: detail.mac_address,
                 state: detail.state,
                 radios,
-                radios_truncated: radios_truncated.then_some(true),
                 clients: client_count,
                 weak_clients: weak_count,
             });
         }
 
-        let (rogue_aps, rogue_aps_truncated) = self.rogue_section().await?;
+        let rogue_aps = self.rogue_section().await?;
 
         structured(WifiDiagnoseOutput {
+            read_error,
             weak_signal_threshold_dbm: threshold,
-            access_points_truncated: access_points_truncated.then_some(true),
             access_points,
             weak_clients,
             rogue_aps,
-            rogue_aps_truncated: rogue_aps_truncated.then_some(true),
         })
     }
 
-    /// The bounded neighboring-access-point list with its truncation signal.
-    async fn rogue_section(&self) -> Result<(Vec<RogueApRow>, bool), McpError> {
-        let all_rogues = self
+    async fn rogue_section(&self) -> Result<Vec<RogueApRow>, McpError> {
+        Ok(self
             .legacy()
             .rogue_aps(self.legacy_site())
             .await
-            .map_err(api_error)?;
-        let truncated = all_rogues.len() > ROGUE_AP_CEILING;
-        let rows = all_rogues
+            .map_err(api_error)?
             .into_iter()
-            .take(ROGUE_AP_CEILING)
             .map(|rogue| RogueApRow {
                 ssid: rogue.essid,
                 bssid: rogue.bssid,
                 channel: rogue.channel,
                 rssi: rogue.rssi,
             })
-            .collect();
-        Ok((rows, truncated))
+            .collect())
     }
 
     async fn events_search(
@@ -10808,8 +10383,8 @@ impl UnifiMcp {
             return Err(McpError::invalid_params("lastHours must be positive", None));
         }
         let (window_start_ms, now_ms) = log_window(window_hours)?;
-        let mut query =
-            SystemLogQuery::new(window_start_ms, now_ms, EVENT_FETCH_LIMIT).map_err(api_error)?;
+        let mut query = SystemLogQuery::new(window_start_ms, now_ms, self.event_scan_rows())
+            .map_err(api_error)?;
         if let Some(severity) = input.severity {
             query = query.severity(match severity {
                 EventSeverity::Low => SystemLogSeverity::Low,
@@ -10902,6 +10477,7 @@ impl UnifiMcp {
                 },
                 reason: "Coverage describes returned buckets only; absent buckets or counters are unknown, not zero.",
                 unrecognized_records: 0,
+                unrecognized: Vec::new(),
             },
             counter_semantics: CounterSemantics::wan(window.start, window.end),
             total_applications: None,
@@ -11015,6 +10591,7 @@ impl UnifiMcp {
                     status,
                     reason,
                     unrecognized_records: 0,
+                    unrecognized: Vec::new(),
                 },
                 counter_semantics: CounterSemantics::dpi(),
                 total_applications: None,
@@ -11028,7 +10605,7 @@ impl UnifiMcp {
         }
         let status = match (
             report.applications.is_empty(),
-            report.unrecognized_records > 0,
+            !report.unrecognized_records.is_empty(),
         ) {
             (true, true) => CoverageStatus::Unrecognized,
             (true, false) => CoverageStatus::Empty,
@@ -11057,7 +10634,8 @@ impl UnifiMcp {
             coverage: TrafficCoverage {
                 status,
                 reason: "Ranking includes only records with application/category IDs and both byte counters. Empty or incomplete data does not establish zero traffic or whether DPI is enabled; classification coverage is unknown.",
-                unrecognized_records: report.unrecognized_records,
+                unrecognized_records: report.unrecognized_records.len(),
+                unrecognized: report.unrecognized_records,
             },
             counter_semantics: CounterSemantics::dpi(),
             total_applications: Some(total_applications),
@@ -11070,57 +10648,37 @@ impl UnifiMcp {
         })
     }
 
-    /// The bounded adopted-device inventory, followed across pages. The
-    /// boolean reports whether the scan ceiling cut the catalog short, so
-    /// callers can surface the truncation instead of presenting a prefix
-    /// as complete.
-    async fn device_inventory(&self) -> Result<(Vec<DeviceSummary>, bool), McpError> {
-        let site_id = self.site_id().await?;
-        let mut devices: Vec<DeviceSummary> = Vec::new();
-        let mut offset = 0_u64;
-        let mut truncated = false;
-        loop {
-            let page = self
-                .integration()
-                .devices(&site_id, PageRequest { offset, limit: 100 })
-                .await
-                .map_err(api_error)?;
-            let fetched = page.data.len() as u64;
-            devices.extend(page.data);
-            offset = offset.saturating_add(fetched);
-            if fetched == 0 || offset >= page.total_count {
-                break;
-            }
-            if offset >= DEVICE_INVENTORY_CEILING {
-                truncated = true;
-                break;
-            }
-        }
-        Ok((devices, truncated))
+    /// The adopted devices read, and the error that ended the read early.
+    async fn device_inventory(&self) -> (Vec<DeviceSummary>, Option<McpError>) {
+        let site_id = match self.site_id().await {
+            Ok(site_id) => site_id,
+            Err(error) => return (Vec::new(), Some(error)),
+        };
+        let site_id = site_id.as_str();
+        paged_gather(
+            |offset| async move { self.integration().devices(site_id, page_at(offset)).await },
+        )
+        .await
     }
 
-    /// Access point and switch names keyed by normalized MAC, plus whether
-    /// the backing scan was truncated. A device beyond the scan ceiling
-    /// stays unresolved — absent, never wrong — and the boolean lets
-    /// callers say so.
+    /// Access point and switch names keyed by normalized MAC, and why some may
+    /// be missing.
     async fn device_names_by_mac(
         &self,
-    ) -> Result<(std::collections::HashMap<String, String>, bool), McpError> {
-        let (devices, truncated) = self.device_inventory().await?;
-        Ok((
-            devices
-                .into_iter()
-                .filter_map(|device| {
-                    Some((normalize_mac(device.mac_address.as_deref()?), device.name?))
-                })
-                .collect(),
-            truncated,
-        ))
+    ) -> (std::collections::HashMap<String, String>, Option<String>) {
+        let (devices, error) = self.device_inventory().await;
+        let names = devices
+            .into_iter()
+            .filter_map(|device| {
+                Some((normalize_mac(device.mac_address.as_deref()?), device.name?))
+            })
+            .collect();
+        (names, error.map(|error| error.message.into_owned()))
     }
 }
 
 /// Group wireless clients by access point and collect the weakest, worst
-/// first and bounded. The per-access-point counts are (clients, weak).
+/// first. The per-access-point counts are (clients, weak).
 fn wireless_load(
     clients: &[ActiveClient],
     threshold: i32,
@@ -11159,7 +10717,6 @@ fn wireless_load(
         }
     }
     weak_clients.sort_by_key(|client| client.signal_dbm);
-    weak_clients.truncate(WEAK_CLIENT_CEILING);
     (clients_by_ap, weak_clients)
 }
 
@@ -11174,14 +10731,12 @@ fn event_detail_selection(
     input: &ProtectEventsInput,
 ) -> Result<(bool, Option<Vec<String>>), McpError> {
     let fields = input.detail_fields.clone();
-    if fields.as_ref().is_some_and(|fields| {
-        fields.len() > 64
-            || fields
-                .iter()
-                .any(|field| field.is_empty() || field.len() > 256)
-    }) {
+    if fields
+        .as_ref()
+        .is_some_and(|fields| fields.iter().any(String::is_empty))
+    {
         return Err(McpError::invalid_params(
-            "detailFields accepts at most 64 nonempty field names of at most 256 bytes",
+            "detailFields accepts nonempty field names",
             None,
         ));
     }
@@ -11224,10 +10779,7 @@ fn resolve_protect_event_query(
         validate_protect_window(cursor.window_start, cursor.window_end)?;
         if cursor.next_end < cursor.window_start
             || cursor.next_end > cursor.window_end
-            || cursor
-                .camera_id
-                .as_ref()
-                .is_some_and(|camera| camera.is_empty() || camera.len() > EVENT_MESSAGE_CEILING)
+            || cursor.camera_id.as_ref().is_some_and(String::is_empty)
         {
             return Err(McpError::invalid_params(
                 "Protect event cursor is invalid",
@@ -11289,10 +10841,12 @@ fn current_time_ms() -> Result<u64, McpError> {
     u64::try_from(
         std::time::SystemTime::now()
             .duration_since(std::time::UNIX_EPOCH)
-            .map_err(|_| McpError::internal_error("system clock before epoch", None))?
+            .map_err(|error| {
+                McpError::internal_error(format!("system clock before epoch: {error}"), None)
+            })?
             .as_millis(),
     )
-    .map_err(|_| McpError::internal_error("system clock out of range", None))
+    .map_err(|error| McpError::internal_error(format!("system clock out of range: {error}"), None))
 }
 
 fn resolve_camera_id(
@@ -11394,18 +10948,15 @@ fn validate_bootstrap_detail_request(
         ));
     }
     if let Some(fields) = fields {
-        if fields.is_empty() || fields.len() > 64 {
+        if fields.is_empty() {
             return Err(McpError::invalid_params(
-                "detailFields must contain 1-64 field names",
+                "detailFields must name at least one field",
                 None,
             ));
         }
-        if fields
-            .iter()
-            .any(|field| field.is_empty() || field.len() > 256)
-        {
+        if fields.iter().any(String::is_empty) {
             return Err(McpError::invalid_params(
-                "detail field names must contain 1-256 bytes",
+                "detail field names must be nonempty",
                 None,
             ));
         }
@@ -11439,11 +10990,13 @@ fn select_bootstrap_details(
 fn camera_settings_patch(
     changes: &CameraSettingsChanges,
 ) -> Result<ProtectCameraSettingsPatch, McpError> {
-    if changes.name.as_ref().is_some_and(|name| {
-        name.trim().is_empty() || name.chars().count() > 128 || name.len() > 512
-    }) {
+    if changes
+        .name
+        .as_ref()
+        .is_some_and(|name| name.trim().is_empty())
+    {
         return Err(McpError::invalid_params(
-            "camera name must be 1-128 characters and at most 512 bytes",
+            "camera name must be nonempty",
             None,
         ));
     }
@@ -11503,14 +11056,12 @@ fn camera_settings_patch(
         ));
     }
     let patch = typed_camera_settings_patch(changes);
-    let value = serde_json::to_value(&patch)
-        .map_err(|_| McpError::internal_error("camera settings could not be encoded", None))?;
-    if value.to_string().len() > 1024 * 1024 {
-        return Err(McpError::invalid_params(
-            "camera settings request exceeds 1 MiB",
+    let value = serde_json::to_value(&patch).map_err(|error| {
+        McpError::internal_error(
+            format!("camera settings could not be encoded: {error}"),
             None,
-        ));
-    }
+        )
+    })?;
     if value.as_object().is_none_or(serde_json::Map::is_empty)
         || value.as_object().is_some_and(|fields| {
             fields
@@ -11559,29 +11110,27 @@ fn typed_camera_settings_patch(changes: &CameraSettingsChanges) -> ProtectCamera
 
 fn invalid_smart_detection(smart: &CameraSmartDetectChanges) -> bool {
     smart.object_types.as_ref().is_some_and(|types| {
-        types.len() > 6
-            || types.iter().any(|kind| {
-                !matches!(
-                    kind.as_str(),
-                    "person" | "vehicle" | "package" | "licensePlate" | "face" | "animal"
-                )
-            })
+        types.iter().any(|kind| {
+            !matches!(
+                kind.as_str(),
+                "person" | "vehicle" | "package" | "licensePlate" | "face" | "animal"
+            )
+        })
     }) || smart.audio_types.as_ref().is_some_and(|types| {
-        types.len() > 9
-            || types.iter().any(|kind| {
-                !matches!(
-                    kind.as_str(),
-                    "alrmSmoke"
-                        | "alrmCmonx"
-                        | "alrmSiren"
-                        | "alrmBabyCry"
-                        | "alrmSpeak"
-                        | "alrmBark"
-                        | "alrmBurglar"
-                        | "alrmCarHorn"
-                        | "alrmGlassBreak"
-                )
-            })
+        types.iter().any(|kind| {
+            !matches!(
+                kind.as_str(),
+                "alrmSmoke"
+                    | "alrmCmonx"
+                    | "alrmSiren"
+                    | "alrmBabyCry"
+                    | "alrmSpeak"
+                    | "alrmBark"
+                    | "alrmBurglar"
+                    | "alrmCarHorn"
+                    | "alrmGlassBreak"
+            )
+        })
     })
 }
 
@@ -11650,12 +11199,9 @@ fn camera_settings_values_match(requested: Option<&Value>, before: &Value, after
 
 fn camera_selector(raw: &str) -> Result<&str, McpError> {
     let selector = raw.trim();
-    if selector.is_empty()
-        || selector.len() > MAXIMUM_CAMERA_SELECTOR_BYTES
-        || selector.chars().count() > MAXIMUM_CAMERA_SELECTOR_CHARACTERS
-    {
+    if selector.is_empty() {
         return Err(McpError::invalid_params(
-            "camera selector must be an id or exact name of at most 256 characters",
+            "camera selector must be an id or exact name",
             None,
         ));
     }
@@ -11668,8 +11214,7 @@ fn ptz_command(action: CameraPtzAction, slot: Option<i32>) -> Result<ProtectPtzC
             Ok(ProtectPtzCommand::GotoPreset(value))
         }
         (CameraPtzAction::StartPatrol, Some(value @ 0..=4)) => Ok(ProtectPtzCommand::StartPatrol(
-            u8::try_from(value)
-                .map_err(|_| McpError::invalid_params("startPatrol requires slot 0-4", None))?,
+            u8::try_from(value).expect("the slot is 0-4"),
         )),
         (CameraPtzAction::StopPatrol, None) => Ok(ProtectPtzCommand::StopPatrol),
         (CameraPtzAction::GotoPreset, _) => Err(McpError::invalid_params(
@@ -11882,18 +11427,15 @@ fn talkback_session_view(session: ProtectTalkbackSession) -> CameraTalkbackSessi
     }
 }
 
-/// Trim a filter and reject empty or oversized values instead of silently
+/// Trim a filter and reject empty values instead of silently
 /// matching everything or nothing.
 fn validate_filter(value: Option<&str>) -> Result<Option<String>, McpError> {
     match value {
         None => Ok(None),
         Some(raw) => {
             let trimmed = raw.trim();
-            if trimmed.is_empty() || trimmed.len() > MAXIMUM_QUERY_LENGTH {
-                return Err(McpError::invalid_params(
-                    format!("filters must be 1-{MAXIMUM_QUERY_LENGTH} characters"),
-                    None,
-                ));
+            if trimmed.is_empty() {
+                return Err(McpError::invalid_params("filters must be nonempty", None));
             }
             Ok(Some(trimmed.to_lowercase()))
         }
@@ -11906,22 +11448,8 @@ fn next_offset(offset: usize, returned: usize, total: usize) -> Option<usize> {
     (consumed < total).then_some(consumed)
 }
 
-/// Bound one line of controller-reported text for display, appending a
-/// visible marker when the cut actually happened so a truncated excerpt is
-/// never mistaken for the whole message.
-fn bounded_text(text: String) -> String {
-    if text.chars().count() <= EVENT_MESSAGE_CEILING {
-        return text;
-    }
-    // The marker counts inside the ceiling: a cut message is exactly the
-    // documented bound long, ellipsis included.
-    let mut bounded: String = text.chars().take(EVENT_MESSAGE_CEILING - 1).collect();
-    bounded.push('\u{2026}');
-    bounded
-}
-
-fn bounded_nonblank_text(text: String) -> Option<String> {
-    (!text.trim().is_empty()).then(|| bounded_text(text))
+fn nonblank_text(text: String) -> Option<String> {
+    (!text.trim().is_empty()).then_some(text)
 }
 
 fn normalize_mac(mac: &str) -> String {
@@ -12047,13 +11575,13 @@ fn device_matches(device: &DeviceSummary, query: Option<&str>, state: Option<&st
 fn select_devices<'inventory>(
     inventory: &'inventory [DeviceSummary],
     selector: &str,
-) -> (Vec<&'inventory DeviceSummary>, bool) {
+) -> Vec<&'inventory DeviceSummary> {
     let by_id: Vec<&DeviceSummary> = inventory
         .iter()
         .filter(|device| device.id == selector)
         .collect();
     if !by_id.is_empty() {
-        return (by_id, true);
+        return by_id;
     }
     let selector_mac = normalize_mac(selector);
     let by_mac: Vec<&DeviceSummary> = inventory
@@ -12063,21 +11591,18 @@ fn select_devices<'inventory>(
         })
         .collect();
     if !by_mac.is_empty() {
-        return (by_mac, true);
+        return by_mac;
     }
     let selector_name = selector.to_lowercase();
-    (
-        inventory
-            .iter()
-            .filter(|device| {
-                device
-                    .name
-                    .as_deref()
-                    .is_some_and(|name| name.to_lowercase() == selector_name)
-            })
-            .collect(),
-        false,
-    )
+    inventory
+        .iter()
+        .filter(|device| {
+            device
+                .name
+                .as_deref()
+                .is_some_and(|name| name.to_lowercase() == selector_name)
+        })
+        .collect()
 }
 
 fn sort_clients(clients: &mut [ActiveClient]) {
@@ -12149,75 +11674,57 @@ fn statistics_view(statistics: &DeviceStatistics) -> DeviceStatisticsView {
     }
 }
 
-/// Page coordinates for a bounded section scan.
+/// One page of a complete scan, at the largest size the controller accepts.
 fn page_at(offset: u64) -> PageRequest {
-    PageRequest { offset, limit: 200 }
+    PageRequest {
+        offset,
+        limit: MAXIMUM_INTEGRATION_LIMIT,
+    }
 }
 
-/// Per-section rows gathered per call. A truncated section continues from its
-/// `nextSectionOffset`, so the ceiling bounds one response, not the
-/// reachable data.
-const ZONE_SCAN_CEILING: u64 = 400;
-const POLICY_SCAN_CEILING: u64 = 200;
-
-/// Follow one paginated Integration collection from `start` to its end or
-/// `ceiling` more rows. The boolean reports whether the ceiling cut the
-/// collection short, so callers surface the truncation and hand back a
-/// continuation offset instead of presenting a prefix as complete.
-async fn paged_gather<T, F, Fut>(
-    start: u64,
-    ceiling: u64,
-    mut fetch: F,
-) -> Result<(Vec<T>, bool), McpError>
+/// Follow one paginated Integration collection to its end. Returns the records
+/// read, and the error when a page failed before the end.
+pub(crate) async fn paged_gather<T, F, Fut>(mut fetch: F) -> (Vec<T>, Option<McpError>)
 where
     F: FnMut(u64) -> Fut,
     Fut: std::future::Future<Output = Result<unifi_api::models::Page<T>, ApiError>>,
 {
     let mut items = Vec::new();
-    let mut offset = start;
-    let mut truncated = false;
     loop {
-        let page = fetch(offset).await.map_err(api_error)?;
-        let fetched = page.data.len() as u64;
+        let page = match fetch(items.len() as u64).await {
+            Ok(page) => page,
+            Err(error) => return (items, Some(api_error(error))),
+        };
+        // Rows of another page would count toward the total while the
+        // requested rows stay missing.
+        if page.offset != items.len() as u64 {
+            let error = McpError::internal_error(
+                format!(
+                    "the controller returned the page at offset {} instead of {}",
+                    page.offset,
+                    items.len()
+                ),
+                None,
+            );
+            return (items, Some(error));
+        }
+        let fetched = page.data.len();
         items.extend(page.data);
-        offset = offset.saturating_add(fetched);
-        if fetched == 0 || offset >= page.total_count {
-            break;
+        if items.len() as u64 >= page.total_count {
+            return (items, None);
         }
-        if offset - start >= ceiling {
-            truncated = true;
-            break;
+        if fetched == 0 {
+            let error = McpError::internal_error(
+                format!(
+                    "the controller returned an empty page after {} of {} records",
+                    items.len(),
+                    page.total_count
+                ),
+                None,
+            );
+            return (items, Some(error));
         }
     }
-    Ok((items, truncated))
-}
-
-/// The zone-based sections of one firewall read, with the truncation state
-/// their bounded scans produced.
-#[derive(Default)]
-struct ZoneScan {
-    zones: Vec<ZoneView>,
-    policies: Vec<PolicyView>,
-    truncated: bool,
-    next_offset: Option<u64>,
-    note: Option<String>,
-}
-
-/// A continuation offset applies only to the paginated sections.
-fn validate_section_offset(input: &FirewallReadInput) -> Result<u64, McpError> {
-    let start = input.section_offset.unwrap_or(0);
-    if input.section_offset.is_some()
-        && !matches!(
-            input.section,
-            Some(FirewallSection::Zones | FirewallSection::Policies)
-        )
-    {
-        return Err(McpError::invalid_params(
-            "sectionOffset requires section zones or policies",
-            None,
-        ));
-    }
-    Ok(start)
 }
 
 /// Whether one section's presence or emptiness can only be read against the
@@ -12492,10 +11999,7 @@ fn policy_view_from_record(id: &str, record: &Map<String, Value>) -> PolicyView 
             .get("action")
             .and_then(|value| firewall_attribute_name(value, "type"))
             .map(str::to_owned),
-        index: record
-            .get("index")
-            .and_then(Value::as_i64)
-            .and_then(|value| i32::try_from(value).ok()),
+        index: record.get("index").and_then(Value::as_i64),
         ip_protocol_scope: record
             .get("ipProtocolScope")
             .and_then(|value| firewall_attribute_name(value, "ipVersion"))
@@ -12504,97 +12008,6 @@ fn policy_view_from_record(id: &str, record: &Map<String, Value>) -> PolicyView 
         source_port: endpoint("source", "port"),
         destination_zone_id: endpoint("destination", "zoneId"),
         destination_port: endpoint("destination", "port"),
-    }
-}
-
-/// A deletion result must remain small even when the controller supplied
-/// unusually long policy labels or endpoint identifiers.
-fn bounded_policy_view(mut policy: PolicyView) -> PolicyView {
-    for field in [
-        &mut policy.name,
-        &mut policy.action,
-        &mut policy.ip_protocol_scope,
-        &mut policy.source_zone_id,
-        &mut policy.source_port,
-        &mut policy.destination_zone_id,
-        &mut policy.destination_port,
-    ] {
-        if let Some(value) = field.take() {
-            *field = Some(bounded_text(value));
-        }
-    }
-    policy
-}
-
-/// Include the official policy fields that affect matching or explain the
-/// deletion. Unknown controller fields remain named but are not echoed.
-fn policy_preview_coverage(record: &Map<String, Value>) -> PolicyPreviewCoverage {
-    const DETAIL_FIELDS: &[&str] = &[
-        "source",
-        "destination",
-        "ipProtocolScope",
-        "connectionStateFilter",
-        "ipsecFilter",
-        "schedule",
-        "loggingEnabled",
-        "description",
-        "metadata",
-    ];
-    const SUMMARY_FIELDS: &[&str] = &["id", "name", "enabled", "action", "index"];
-    const FIELD_LIMIT: usize = 16;
-    const DETAIL_BUDGET: usize = 16 * 1024;
-    let mut details = Map::new();
-    let mut detail_bytes = 0;
-    let mut omitted_details = Vec::new();
-    for name in DETAIL_FIELDS {
-        if let Some(value) = record.get(*name) {
-            let bytes = name.len() + value.to_string().len();
-            if detail_bytes + bytes <= DETAIL_BUDGET {
-                detail_bytes += bytes;
-                details.insert((*name).to_owned(), value.clone());
-            } else {
-                omitted_details.push((*name).to_owned());
-            }
-        }
-    }
-    let mut omitted_fields = Vec::new();
-    let mut omitted_fields_truncated = false;
-    let mut add = |name: String| {
-        if omitted_fields.len() < FIELD_LIMIT {
-            omitted_fields.push(bounded_text(name));
-        } else {
-            omitted_fields_truncated = true;
-        }
-    };
-    for name in omitted_details {
-        add(name);
-    }
-    for (name, value) in record {
-        if DETAIL_FIELDS.contains(&name.as_str()) {
-            continue;
-        }
-        if (matches!(name.as_str(), "name" | "action")
-            && value
-                .as_str()
-                .is_some_and(|text| text.chars().count() > EVENT_MESSAGE_CEILING))
-            || !SUMMARY_FIELDS.contains(&name.as_str())
-            || (!value.is_null()
-                && match name.as_str() {
-                    "enabled" => !value.is_boolean(),
-                    "index" => value
-                        .as_i64()
-                        .is_none_or(|index| i32::try_from(index).is_err()),
-                    _ => !value.is_string(),
-                })
-        {
-            add(name.clone());
-        }
-    }
-    PolicyPreviewCoverage {
-        details,
-        complete: omitted_fields.is_empty() && !omitted_fields_truncated,
-        omitted_fields,
-        omitted_fields_truncated,
     }
 }
 
@@ -12646,43 +12059,14 @@ fn firewall_policy_warnings(wanted: bool, record: &Map<String, Value>) -> Vec<St
 
 /// Maximum batch size in the Integration API voucher creation contract.
 const VOUCHER_BATCH_CEILING: u32 = 1000;
-const MAXIMUM_VOUCHER_REQUEST_BYTES: usize = 1024 * 1024;
-/// Reserve most of the tool deadline for returning a successful creation
-/// response, even when the detail endpoint stalls during verification.
-const VOUCHER_READBACK_BUDGET: Duration = Duration::from_secs(5);
-/// Leave time for output shaping and transport serialization after readback.
-const VOUCHER_RESPONSE_RESERVE: Duration = Duration::from_millis(500);
-/// Bound a post-write stream check so created handles remain returnable.
-const STREAM_READBACK_BUDGET: Duration = Duration::from_secs(5);
-/// Leave time to serialize stream handles after the optional readback.
-const STREAM_RESPONSE_RESERVE: Duration = Duration::from_millis(500);
-const PTZ_READBACK_BUDGET: Duration = Duration::from_secs(5);
-const PTZ_RESPONSE_RESERVE: Duration = Duration::from_millis(500);
-/// A guest action response must remain returnable after a slow detail read.
-const GUEST_READBACK_BUDGET: Duration = Duration::from_secs(5);
-const GUEST_RESPONSE_RESERVE: Duration = Duration::from_millis(500);
-/// Bound the optional camera read so an accepted patch remains reportable.
-const CAMERA_SETTINGS_READBACK_BUDGET: Duration = Duration::from_secs(5);
-const CAMERA_SETTINGS_RESPONSE_RESERVE: Duration = Duration::from_millis(500);
-/// Leave time to return a successful firewall deletion after checking absence.
-const FIREWALL_DELETE_READBACK_BUDGET: Duration = Duration::from_secs(5);
-const FIREWALL_DELETE_RESPONSE_RESERVE: Duration = Duration::from_millis(500);
-const FIREWALL_UPDATE_READBACK_BUDGET: Duration = Duration::from_secs(5);
-const FIREWALL_UPDATE_RESPONSE_RESERVE: Duration = Duration::from_millis(500);
-const DEVICE_LIFECYCLE_READBACK_BUDGET: Duration = Duration::from_secs(5);
-const DEVICE_LIFECYCLE_RESPONSE_RESERVE: Duration = Duration::from_millis(500);
-const NETWORK_ACTION_READBACK_BUDGET: Duration = Duration::from_secs(5);
-const NETWORK_ACTION_RESPONSE_RESERVE: Duration = Duration::from_millis(500);
-const NETWORK_POLICY_READBACK_BUDGET: Duration = Duration::from_secs(5);
-const NETWORK_POLICY_RESPONSE_RESERVE: Duration = Duration::from_millis(500);
 /// Maximum validity in the Integration API voucher creation contract.
 const VOUCHER_MINUTES_CEILING: u32 = 1_000_000;
 
 fn voucher_id(raw: &str) -> Result<&str, McpError> {
     let id = raw.trim();
-    if id.is_empty() || id.len() > MAXIMUM_QUERY_LENGTH {
+    if id.is_empty() {
         return Err(McpError::invalid_params(
-            "voucherId must be a bounded voucher id from vouchers_search",
+            "voucherId must be a voucher id from vouchers_search",
             None,
         ));
     }
@@ -12803,8 +12187,7 @@ fn camera_view(
     });
     let recording_mode = local
         .and_then(|value| value.recording_settings.as_ref())
-        .and_then(|settings| settings.mode.clone())
-        .map(bounded_text);
+        .and_then(|settings| settings.mode.clone());
     let recording_globally_disabled = local_nvr.and_then(|value| value.is_recording_disabled);
     let recording_configured = recording_mode
         .as_deref()
@@ -12813,24 +12196,21 @@ fn camera_view(
         id: camera.id,
         guid: camera
             .guid
-            .or_else(|| local.and_then(|value| value.guid.clone()))
-            .map(bounded_text),
+            .or_else(|| local.and_then(|value| value.guid.clone())),
         mac: camera
             .mac
-            .or_else(|| local.and_then(|value| value.mac.clone()))
-            .map(bounded_text),
+            .or_else(|| local.and_then(|value| value.mac.clone())),
         name: public_name,
         display_name,
         display_name_source: display_name_source.to_owned(),
         product_type: camera
             .device_type
-            .or_else(|| local.and_then(|value| value.device_type.clone()))
-            .map(bounded_text),
+            .or_else(|| local.and_then(|value| value.device_type.clone())),
         hardware_model: local
             .and_then(|value| value.market_name.clone())
-            .and_then(bounded_nonblank_text),
+            .and_then(nonblank_text),
         classes: camera_classes(flags, local),
-        state: bounded_text(camera.state),
+        state: camera.state,
         active_patrol_slot: patrol_slot_view(camera.active_patrol_slot),
         recording: local.and_then(|value| value.is_recording),
         recording_configured,
@@ -12838,15 +12218,9 @@ fn camera_view(
         recording_globally_disabled,
         has_recordings: local.and_then(|value| value.has_recordings),
         poor_network: local.and_then(|value| value.is_poor_network),
-        firmware_version: local
-            .and_then(|value| value.firmware_version.clone())
-            .map(bounded_text),
-        latest_firmware_version: local
-            .and_then(|value| value.latest_firmware_version.clone())
-            .map(bounded_text),
-        hardware_revision: local
-            .and_then(|value| value.hardware_revision.clone())
-            .map(bounded_text),
+        firmware_version: local.and_then(|value| value.firmware_version.clone()),
+        latest_firmware_version: local.and_then(|value| value.latest_firmware_version.clone()),
+        hardware_revision: local.and_then(|value| value.hardware_revision.clone()),
         connected_since_ms: local.and_then(|value| value.connected_since),
         last_seen_ms: local.and_then(|value| value.last_seen),
         last_disconnect_ms: local.and_then(|value| value.last_disconnect),
@@ -12856,9 +12230,7 @@ fn camera_view(
         restoring: local.and_then(|value| value.is_restoring),
         downloading_firmware: local.and_then(|value| value.is_downloading_fw),
         attempting_to_connect: local.and_then(|value| value.is_attempting_to_connect),
-        video_mode: local
-            .and_then(|value| value.video_mode.clone())
-            .map(bounded_text),
+        video_mode: local.and_then(|value| value.video_mode.clone()),
         recording_mode,
         audio,
         features: camera_features(flags, local),
@@ -12873,18 +12245,18 @@ fn camera_names(
     camera: &ProtectCamera,
     local: Option<&ProtectLocalCamera>,
 ) -> (Option<String>, String, &'static str) {
-    let public_name = camera.name.clone().map(bounded_text);
+    let public_name = camera.name.clone();
     let local_name = local
         .and_then(|value| value.name.clone())
-        .and_then(bounded_nonblank_text)
+        .and_then(nonblank_text)
         .map(|name| (name, "localName"));
     let local_model = local
         .and_then(|value| value.market_name.clone())
-        .and_then(bounded_nonblank_text)
+        .and_then(nonblank_text)
         .map(|model| (model, "localMarketName"));
     let local_type = local
         .and_then(|value| value.device_type.clone())
-        .and_then(bounded_nonblank_text)
+        .and_then(nonblank_text)
         .map(|product_type| (product_type, "localProductType"));
     let (display_name, source) = public_name
         .as_ref()
@@ -12893,7 +12265,7 @@ fn camera_names(
         .or(local_name)
         .or(local_model)
         .or(local_type)
-        .unwrap_or_else(|| (bounded_text(camera.id.clone()), "id"));
+        .unwrap_or_else(|| (camera.id.clone(), "id"));
     (public_name, display_name, source)
 }
 
@@ -12933,10 +12305,6 @@ fn camera_features(
     flags: Option<&ProtectCameraFeatureFlags>,
     local: Option<&ProtectLocalCamera>,
 ) -> Option<CameraFeaturesView> {
-    let smart_detect_types_truncated =
-        flags.is_some_and(|value| value.smart_detect_types.len() > CAMERA_FEATURE_LABEL_CEILING);
-    let smart_detect_audio_types_truncated = flags
-        .is_some_and(|value| value.smart_detect_audio_types.len() > CAMERA_FEATURE_LABEL_CEILING);
     let view = CameraFeaturesView {
         doorbell: flags.and_then(|value| value.is_doorbell),
         speaker: flags.and_then(|value| value.has_speaker),
@@ -12953,29 +12321,11 @@ fn camera_features(
         third_party: local.and_then(|value| value.is_third_party_camera),
         ai_paired: local.and_then(|value| value.is_paired_with_ai_port),
         smart_detect_types: flags
-            .map(|value| {
-                value
-                    .smart_detect_types
-                    .iter()
-                    .take(CAMERA_FEATURE_LABEL_CEILING)
-                    .cloned()
-                    .map(bounded_text)
-                    .collect()
-            })
+            .map(|value| value.smart_detect_types.clone())
             .unwrap_or_default(),
-        smart_detect_types_truncated: smart_detect_types_truncated.then_some(true),
         smart_detect_audio_types: flags
-            .map(|value| {
-                value
-                    .smart_detect_audio_types
-                    .iter()
-                    .take(CAMERA_FEATURE_LABEL_CEILING)
-                    .cloned()
-                    .map(bounded_text)
-                    .collect()
-            })
+            .map(|value| value.smart_detect_audio_types.clone())
             .unwrap_or_default(),
-        smart_detect_audio_types_truncated: smart_detect_audio_types_truncated.then_some(true),
     };
     (view.doorbell.is_some()
         || view.speaker.is_some()
@@ -12992,9 +12342,7 @@ fn camera_features(
         || view.third_party.is_some()
         || view.ai_paired.is_some()
         || !view.smart_detect_types.is_empty()
-        || !view.smart_detect_audio_types.is_empty()
-        || view.smart_detect_types_truncated.is_some()
-        || view.smart_detect_audio_types_truncated.is_some())
+        || !view.smart_detect_audio_types.is_empty())
     .then_some(view)
 }
 
@@ -13068,8 +12416,8 @@ fn camera_connection(camera: &ProtectLocalCamera) -> Option<CameraConnectionView
             signal_strength_dbm: connection.signal_strength,
             channel: connection.channel,
             frequency_mhz: connection.frequency,
-            experience: connection.experience.clone().map(bounded_text),
-            connectivity: connection.connectivity.clone().map(bounded_text),
+            experience: connection.experience.clone(),
+            connectivity: connection.connectivity.clone(),
         })
 }
 
@@ -13125,18 +12473,18 @@ fn recorder_view(nvr: ProtectNvr, local: Option<&ProtectLocalNvr>) -> RecorderVi
     let storage = local
         .and_then(|value| value.storage_stats.as_ref())
         .map(recorder_storage_view);
-    let public_name = nvr.name.map(bounded_text);
+    let public_name = nvr.name;
     let local_name = local
         .and_then(|value| value.name.clone())
-        .and_then(bounded_nonblank_text)
+        .and_then(nonblank_text)
         .map(|name| (name, "localName"));
     let local_model = local
         .and_then(|value| value.market_name.clone())
-        .and_then(bounded_nonblank_text)
+        .and_then(nonblank_text)
         .map(|model| (model, "localMarketName"));
     let local_type = local
         .and_then(|value| value.device_type.clone())
-        .and_then(bounded_nonblank_text)
+        .and_then(nonblank_text)
         .map(|product_type| (product_type, "localProductType"));
     let (display_name, display_name_source) = public_name
         .as_ref()
@@ -13145,44 +12493,33 @@ fn recorder_view(nvr: ProtectNvr, local: Option<&ProtectLocalNvr>) -> RecorderVi
         .or(local_name)
         .or(local_model)
         .or(local_type)
-        .unwrap_or_else(|| (bounded_text(nvr.id.clone()), "id"));
+        .unwrap_or_else(|| (nvr.id.clone(), "id"));
     RecorderView {
         id: nvr.id,
         guid: nvr
             .guid
-            .or_else(|| local.and_then(|value| value.guid.clone()))
-            .map(bounded_text),
+            .or_else(|| local.and_then(|value| value.guid.clone())),
         mac: nvr
             .mac
-            .or_else(|| local.and_then(|value| value.mac.clone()))
-            .map(bounded_text),
+            .or_else(|| local.and_then(|value| value.mac.clone())),
         name: public_name,
         display_name,
         display_name_source: display_name_source.to_owned(),
         product_type: nvr
             .device_type
-            .or_else(|| local.and_then(|value| value.device_type.clone()))
-            .map(bounded_text),
+            .or_else(|| local.and_then(|value| value.device_type.clone())),
         hardware_model: local
             .and_then(|value| value.market_name.clone())
-            .and_then(bounded_nonblank_text),
-        protect_version: local
-            .and_then(|value| value.version.clone())
-            .map(bounded_text),
-        console_version: local
-            .and_then(|value| value.ucore_version.clone())
-            .map(bounded_text),
+            .and_then(nonblank_text),
+        protect_version: local.and_then(|value| value.version.clone()),
+        console_version: local.and_then(|value| value.ucore_version.clone()),
         database_available: local.and_then(|value| value.is_db_available),
         recording_disabled: local.and_then(|value| value.is_recording_disabled),
         recording_motion_only: local.and_then(|value| value.is_recording_motion_only),
         audio_disabled: local.and_then(|value| value.disable_audio),
         recycling: local.and_then(|value| value.is_recycling),
-        corruption_state: local
-            .and_then(|value| value.corruption_state.clone())
-            .map(bounded_text),
-        hard_drive_state: local
-            .and_then(|value| value.hard_drive_state.clone())
-            .map(bounded_text),
+        corruption_state: local.and_then(|value| value.corruption_state.clone()),
+        hard_drive_state: local.and_then(|value| value.hard_drive_state.clone()),
         camera_utilization: local.and_then(|value| value.camera_utilization),
         max_camera_capacity: local
             .and_then(|value| value.max_camera_capacity.as_ref())
@@ -13198,39 +12535,33 @@ fn recorder_view(nvr: ProtectNvr, local: Option<&ProtectLocalNvr>) -> RecorderVi
 }
 
 fn recorder_storage_view(storage: &unifi_api::protect::ProtectStorageStats) -> RecorderStorageView {
-    let (recording_type_distribution, recording_type_distribution_truncated) = storage
+    let recording_type_distribution = storage
         .storage_distribution
         .as_ref()
         .and_then(|distribution| distribution.recording_type_distributions.as_ref())
-        .map_or((None, None), |distribution| {
-            let truncated = distribution.len() > STORAGE_DISTRIBUTION_CEILING;
-            let rows = distribution
+        .map(|distribution| {
+            distribution
                 .iter()
-                .take(STORAGE_DISTRIBUTION_CEILING)
                 .map(|row| RecorderDistributionView {
-                    category: row.recording_type.clone().map(bounded_text),
+                    category: row.recording_type.clone(),
                     size_bytes: row.size,
                     percentage: row.percentage,
                 })
-                .collect();
-            (Some(rows), truncated.then_some(true))
+                .collect()
         });
-    let (resolution_distribution, resolution_distribution_truncated) = storage
+    let resolution_distribution = storage
         .storage_distribution
         .as_ref()
         .and_then(|distribution| distribution.resolution_distributions.as_ref())
-        .map_or((None, None), |distribution| {
-            let truncated = distribution.len() > STORAGE_DISTRIBUTION_CEILING;
-            let rows = distribution
+        .map(|distribution| {
+            distribution
                 .iter()
-                .take(STORAGE_DISTRIBUTION_CEILING)
                 .map(|row| RecorderDistributionView {
-                    category: row.resolution.clone().map(bounded_text),
+                    category: row.resolution.clone(),
                     size_bytes: row.size,
                     percentage: row.percentage,
                 })
-                .collect();
-            (Some(rows), truncated.then_some(true))
+                .collect()
         });
     RecorderStorageView {
         capacity_ms: storage.capacity,
@@ -13245,9 +12576,7 @@ fn recorder_storage_view(storage: &unifi_api::protect::ProtectStorageStats) -> R
                 available_bytes: space.available,
             }),
         recording_type_distribution,
-        recording_type_distribution_truncated,
         resolution_distribution,
-        resolution_distribution_truncated,
     }
 }
 
@@ -13626,8 +12955,9 @@ pub(crate) fn parse<T: DeserializeOwned>(params: &CallToolRequestParams) -> Resu
 }
 
 pub(crate) fn structured<T: Serialize>(output: T) -> Result<CallToolResult, McpError> {
-    let value = serde_json::to_value(output)
-        .map_err(|_| McpError::internal_error("failed to serialize bounded result", None))?;
+    let value = serde_json::to_value(output).map_err(|error| {
+        McpError::internal_error(format!("failed to serialize bounded result: {error}"), None)
+    })?;
     Ok(CallToolResult::structured(value))
 }
 
@@ -13635,8 +12965,9 @@ pub(crate) fn structured<T: Serialize>(output: T) -> Result<CallToolResult, McpE
 /// source errors and, when necessary, the requested Activity page in content.
 fn structured_stats(output: StatsQueryOutput) -> Result<CallToolResult, McpError> {
     let has_source_errors = !output.source_errors.is_empty();
-    let mut value = serde_json::to_value(output)
-        .map_err(|_| McpError::internal_error("failed to serialize bounded result", None))?;
+    let mut value = serde_json::to_value(output).map_err(|error| {
+        McpError::internal_error(format!("failed to serialize bounded result: {error}"), None)
+    })?;
     let mut extra_content = Vec::new();
     if has_source_errors
         && value.to_string().len() > STRUCTURED_CONTENT_TARGET_BYTES
@@ -13661,6 +12992,9 @@ fn structured_stats(output: StatsQueryOutput) -> Result<CallToolResult, McpError
 
 fn traffic_read_result(mut output: TrafficReadOutput) -> Result<CallToolResult, McpError> {
     let failed = output.status == "failed";
+    if let Some(error) = &output.error {
+        tracing::warn!(tool = "traffic_read", error = %error, "tool call failed");
+    }
     let mut content = Vec::new();
     if structured(&output)?
         .structured_content
@@ -13690,8 +13024,9 @@ fn structured_with_mutation_readback_error<T: Serialize>(
     output: T,
     upstream_error: Option<&ApiError>,
 ) -> Result<CallToolResult, McpError> {
-    let mut value = serde_json::to_value(output)
-        .map_err(|_| McpError::internal_error("failed to serialize bounded result", None))?;
+    let mut value = serde_json::to_value(output).map_err(|error| {
+        McpError::internal_error(format!("failed to serialize bounded result: {error}"), None)
+    })?;
     let mut extra_content = Vec::new();
     if value.to_string().len() > STRUCTURED_CONTENT_TARGET_BYTES
         && let Value::Object(fields) = &mut value
@@ -13721,8 +13056,9 @@ fn structured_with_mutation_readback_error<T: Serialize>(
 /// Keep a confirmed action's accepted response and any later controller
 /// readback failure available when either exceeds the content formatting target.
 fn structured_with_accepted_response<T: Serialize>(output: T) -> Result<CallToolResult, McpError> {
-    let mut value = serde_json::to_value(output)
-        .map_err(|_| McpError::internal_error("failed to serialize bounded result", None))?;
+    let mut value = serde_json::to_value(output).map_err(|error| {
+        McpError::internal_error(format!("failed to serialize bounded result: {error}"), None)
+    })?;
     let mut content = Vec::new();
     for (field, marker) in [
         ("responseBody", "responseBodyInContent"),
@@ -13746,8 +13082,9 @@ fn structured_with_accepted_response<T: Serialize>(output: T) -> Result<CallTool
 fn structured_with_mutation_readback_errors<T: Serialize>(
     output: T,
 ) -> Result<CallToolResult, McpError> {
-    let mut value = serde_json::to_value(output)
-        .map_err(|_| McpError::internal_error("failed to serialize bounded result", None))?;
+    let mut value = serde_json::to_value(output).map_err(|error| {
+        McpError::internal_error(format!("failed to serialize bounded result: {error}"), None)
+    })?;
     let mut extra_content = Vec::new();
     if value.to_string().len() > STRUCTURED_CONTENT_TARGET_BYTES
         && let Value::Object(fields) = &mut value
@@ -13842,9 +13179,9 @@ fn viewer_settings_match(changes: &ProtectViewerSettingsChanges, after: &Value) 
 }
 
 fn validate_protect_action_id(field: &str, id: &str) -> Result<(), McpError> {
-    if id.is_empty() || id.len() > 256 || matches!(id, "." | "..") {
+    if id.is_empty() || matches!(id, "." | "..") {
         return Err(McpError::invalid_params(
-            format!("{field} must be a nonempty, non-dot id of at most 256 bytes"),
+            format!("{field} must be a nonempty, non-dot id"),
             None,
         ));
     }
@@ -14071,8 +13408,12 @@ fn device_settings_request(
         ProtectDeviceSettingsChanges::LinkStation { .. } => ProtectDeviceKind::LinkStation,
         ProtectDeviceSettingsChanges::AlarmHub { .. } => ProtectDeviceKind::AlarmHub,
     };
-    let mut request = serde_json::to_value(changes)
-        .map_err(|_| McpError::internal_error("device settings could not be encoded", None))?;
+    let mut request = serde_json::to_value(changes).map_err(|error| {
+        McpError::internal_error(
+            format!("device settings could not be encoded: {error}"),
+            None,
+        )
+    })?;
     let object = request
         .as_object_mut()
         .expect("tagged changes serialize to an object");
@@ -14081,12 +13422,6 @@ fn device_settings_request(
     if object.is_empty() {
         return Err(McpError::invalid_params(
             "changes names no field to change",
-            None,
-        ));
-    }
-    if request.to_string().len() > 1024 * 1024 {
-        return Err(McpError::invalid_params(
-            "device settings request exceeds 1 MiB",
             None,
         ));
     }
@@ -14208,10 +13543,8 @@ fn camera_settings_update_result(
         output.requested_in_content = Some(true);
         content.push(ContentBlock::text(format!(
             "requested: {}",
-            serde_json::to_value(requested).map_err(|_| McpError::internal_error(
-                "failed to serialize camera settings",
-                None
-            ))?
+            serde_json::to_value(requested)
+                .map_err(|error| McpError::internal_error(error.to_string(), None))?
         )));
     }
     if exceeds(&output)?
@@ -14319,14 +13652,12 @@ fn validate_arm_changes(changes: &ProtectArmProfileChanges) -> Result<(), McpErr
 }
 
 fn arm_changes_json(changes: &ProtectArmProfileChanges) -> Result<Value, McpError> {
-    let value = serde_json::to_value(changes)
-        .map_err(|_| McpError::internal_error("arm-profile changes could not be encoded", None))?;
-    if value.to_string().len() > 1024 * 1024 {
-        return Err(McpError::invalid_params(
-            "arm-profile request exceeds 1 MiB",
+    let value = serde_json::to_value(changes).map_err(|error| {
+        McpError::internal_error(
+            format!("arm-profile changes could not be encoded: {error}"),
             None,
-        ));
-    }
+        )
+    })?;
     Ok(value)
 }
 
@@ -14950,14 +14281,12 @@ fn liveview_configuration_request(changes: &LiveviewChanges) -> Result<Value, Mc
             None,
         ));
     }
-    let request = serde_json::to_value(changes)
-        .map_err(|_| McpError::internal_error("live-view changes could not be encoded", None))?;
-    if request.to_string().len() > 1024 * 1024 {
-        return Err(McpError::invalid_params(
-            "live-view request exceeds the 1 MiB input budget",
+    let request = serde_json::to_value(changes).map_err(|error| {
+        McpError::internal_error(
+            format!("live-view changes could not be encoded: {error}"),
             None,
-        ));
-    }
+        )
+    })?;
     Ok(request)
 }
 
@@ -15028,8 +14357,11 @@ fn liveview_configure_result(
         && let Some(requested) = output.requested.take()
     {
         output.requested_in_content = Some(true);
-        let requested = serde_json::to_value(requested).map_err(|_| {
-            McpError::internal_error("live-view changes could not be encoded", None)
+        let requested = serde_json::to_value(requested).map_err(|error| {
+            McpError::internal_error(
+                format!("live-view changes could not be encoded: {error}"),
+                None,
+            )
         })?;
         content.push(ContentBlock::text(format!("requested: {requested}")));
     }
@@ -15316,6 +14648,7 @@ mod tests {
                     status: super::CoverageStatus::Reported,
                     reason: "Returned hourly buckets.",
                     unrecognized_records: 0,
+                    unrecognized: Vec::new(),
                 },
                 counter_semantics: super::CounterSemantics::wan(0, 3_600_000),
                 total_applications: None,
@@ -15356,6 +14689,7 @@ mod tests {
                 status: super::CoverageStatus::Reported,
                 reason: "Returned hourly buckets.",
                 unrecognized_records: 0,
+                unrecognized: Vec::new(),
             },
             counter_semantics: super::CounterSemantics::wan(0, 3_600_000),
             total_applications: None,

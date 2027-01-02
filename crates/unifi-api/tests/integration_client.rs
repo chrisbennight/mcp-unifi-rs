@@ -3,6 +3,7 @@
 use std::time::Duration;
 
 use base64::{Engine as _, engine::general_purpose::STANDARD};
+use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use unifi_api::{
     ApiError, ControllerConfig, IntegrationClient, TlsMode,
     capability::{self, FirewallGeneration},
@@ -555,6 +556,82 @@ async fn rate_limited_reads_retry_once_after_the_named_delay() {
 }
 
 #[tokio::test]
+async fn a_rejection_whose_body_breaks_off_keeps_its_status() {
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0")
+        .await
+        .expect("loopback listener");
+    let address = listener.local_addr().expect("address");
+    tokio::spawn(async move {
+        let (mut stream, _) = listener.accept().await.expect("client connection");
+        let mut request = [0_u8; 4096];
+        let _ = stream.read(&mut request).await.expect("request");
+        stream
+            .write_all(b"HTTP/1.1 503 Service Unavailable\r\ncontent-length: 100\r\n\r\nbusy")
+            .await
+            .expect("partial response");
+    });
+    let client = IntegrationClient::new(&ControllerConfig {
+        name: "test".to_owned(),
+        base_url: Url::parse(&format!("http://{address}")).expect("URL"),
+        api_key: Zeroizing::new(API_KEY.to_owned()),
+        tls: TlsMode::SystemRoots,
+        timeout: Duration::from_secs(5),
+    })
+    .expect("client");
+
+    let error = client.info().await.expect_err("rejected");
+    assert!(
+        matches!(error, ApiError::Status { status: 503, .. }),
+        "{error:?}"
+    );
+}
+
+#[tokio::test]
+async fn a_rate_limited_read_does_not_wait_past_the_callers_deadline() {
+    let server = MockServer::start().await;
+    Mock::given(method("GET"))
+        .and(path(format!("{PREFIX}/info")))
+        .respond_with(
+            ResponseTemplate::new(429)
+                .insert_header("Retry-After", "1")
+                .set_body_json(serde_json::json!({"message":"controller says wait"})),
+        )
+        .expect(1)
+        .mount(&server)
+        .await;
+
+    let deadline = tokio::time::Instant::now() + Duration::from_millis(900);
+    let error = unifi_api::with_deadline(deadline, client_for(&server).info())
+        .await
+        .expect_err("rate limited");
+    assert!(
+        error.to_string().contains("controller says wait"),
+        "{error}"
+    );
+}
+
+#[tokio::test]
+async fn a_retry_after_date_is_read_like_a_number_of_seconds() {
+    let server = MockServer::start().await;
+    Mock::given(method("GET"))
+        .and(path(format!("{PREFIX}/info")))
+        .respond_with(
+            ResponseTemplate::new(429)
+                .insert_header("Retry-After", "Fri, 31 Dec 9999 23:59:59 GMT"),
+        )
+        .expect(1)
+        .mount(&server)
+        .await;
+
+    let error = client_for(&server).info().await.expect_err("rate limited");
+    assert!(
+        matches!(&error, ApiError::RateLimited { retry_after: Some(delay), .. } if delay.as_secs() > 1_000_000),
+        "{error:?}"
+    );
+    assert!(error.to_string().contains("(retry after "), "{error}");
+}
+
+#[tokio::test]
 async fn rate_limited_reads_without_an_acceptable_delay_surface_the_error() {
     let server = MockServer::start().await;
     Mock::given(method("GET"))
@@ -925,4 +1002,25 @@ async fn firewall_policy_delete_uses_the_typed_id_route_once() {
         .expect("delete");
     assert_eq!(status, 200);
     assert_eq!(body, b"controller deletion accepted");
+}
+
+#[tokio::test]
+async fn an_answer_over_the_memory_setting_is_refused_and_names_the_setting() {
+    let server = MockServer::start().await;
+    Mock::given(method("GET"))
+        .and(path(format!("{PREFIX}/info")))
+        .respond_with(ResponseTemplate::new(200).set_body_bytes(vec![
+            b' ';
+            unifi_api::DEFAULT_MAX_RESPONSE_BYTES
+                + 1
+        ]))
+        .mount(&server)
+        .await;
+
+    let error = client_for(&server).info().await.expect_err("oversized");
+    let message = error.to_string();
+    assert!(
+        message.contains("UNIFI_MCP_MAX_RESPONSE_BYTES") && message.contains("/info"),
+        "{message}"
+    );
 }

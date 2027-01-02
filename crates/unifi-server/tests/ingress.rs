@@ -50,6 +50,8 @@ fn handler() -> UnifiMcp {
 
 fn settings() -> Settings {
     Settings {
+        event_scan_rows: 1000,
+        max_response_bytes: unifi_api::DEFAULT_MAX_RESPONSE_BYTES,
         host: "127.0.0.1".into(),
         port: 8000,
         log_level: "info".into(),
@@ -164,6 +166,7 @@ async fn approval_adds_its_page_and_a_token_argument_to_writes_only() {
     let cancellation = CancellationToken::new();
     let mut configured = settings();
     configured.approval = Some(ApprovalSettings {
+        max_held_bytes: 4 * 1024 * 1024,
         public_url: Url::parse("https://approvals.example.test").expect("origin"),
         proxy_bearer: Zeroizing::new("approval-proxy-bearer-0123456789abcdef".into()),
         trusted_proxy_ips: vec!["127.0.0.1".parse().expect("address")],

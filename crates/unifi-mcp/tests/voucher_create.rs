@@ -616,15 +616,6 @@ async fn a_batch_that_cannot_be_satisfied_is_refused_before_it_is_minted() {
             serde_json::json!({"name": "", "count": 1, "timeLimitMinutes": 60}),
             "name must be nonempty",
         ),
-        // Bound the complete serialized request before calling the controller.
-        (
-            serde_json::json!({
-                "name": "\"".repeat(600_000),
-                "count": 1,
-                "timeLimitMinutes": 60,
-            }),
-            "serialized voucher request exceeds",
-        ),
     ] {
         let mut confirmed = arguments.clone();
         confirmed["confirm"] = serde_json::json!(true);
@@ -783,6 +774,7 @@ async fn slow_readback_returns_the_creation_response_before_the_tool_deadline() 
     }
 
     let output = handler_for(&server)
+        .with_request_limits(32, Duration::from_secs(2))
         .call(
             &create(&serde_json::json!({
                 "name": "guests", "count": 2, "timeLimitMinutes": 60, "confirm": true,

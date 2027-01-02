@@ -12,10 +12,6 @@ use std::collections::BTreeMap;
 use serde::{Deserialize, Deserializer};
 use serde_json::Value;
 
-/// Longest unrecognized wire text retained for diagnosis.
-const MAXIMUM_UNRECOGNIZED_BYTES: usize = 64;
-const TRUNCATION_MARKER: &str = " [truncated]";
-
 /// One numeric measurement as the controller reported it.
 #[derive(Debug, Clone, Default, PartialEq)]
 pub enum Reading {
@@ -24,7 +20,7 @@ pub enum Reading {
     Absent,
     /// A finite number.
     Value(f64),
-    /// Present but not a finite number. The text is truncated to a bound.
+    /// Present but not a finite number.
     Unrecognized(String),
 }
 
@@ -44,7 +40,7 @@ impl Reading {
             Value::Number(number) => number
                 .as_f64()
                 .filter(|parsed| parsed.is_finite())
-                .map_or_else(|| Self::unrecognized(&number.to_string()), Self::Value),
+                .map_or_else(|| Self::Unrecognized(number.to_string()), Self::Value),
             Value::String(text) => {
                 let trimmed = text.trim();
                 if trimmed.is_empty() {
@@ -54,29 +50,12 @@ impl Reading {
                         .parse::<f64>()
                         .ok()
                         .filter(|parsed| parsed.is_finite())
-                        .map_or_else(|| Self::unrecognized(trimmed), Self::Value)
+                        .map_or_else(|| Self::Unrecognized(trimmed.to_owned()), Self::Value)
                 }
             }
-            other => Self::unrecognized(&other.to_string()),
+            other => Self::Unrecognized(other.to_string()),
         }
     }
-
-    fn unrecognized(text: &str) -> Self {
-        Self::Unrecognized(bounded_text(text))
-    }
-}
-
-/// Keep at most [`MAXIMUM_UNRECOGNIZED_BYTES`] of the wire text and mark any
-/// cut, so a prefix is never mistaken for the complete value.
-fn bounded_text(text: &str) -> String {
-    if text.len() <= MAXIMUM_UNRECOGNIZED_BYTES {
-        return text.to_owned();
-    }
-    let mut end = MAXIMUM_UNRECOGNIZED_BYTES;
-    while !text.is_char_boundary(end) {
-        end -= 1;
-    }
-    format!("{}{TRUNCATION_MARKER}", &text[..end])
 }
 
 /// One whole-number counter or speed as the controller reported it. It keeps
@@ -89,7 +68,7 @@ pub enum Count {
     Absent,
     /// A non-negative whole number.
     Value(u64),
-    /// Present but not a non-negative whole number. The text is bounded.
+    /// Present but not a non-negative whole number.
     Unrecognized(String),
 }
 
@@ -109,20 +88,17 @@ impl Count {
             Value::Number(number) => number
                 .as_u64()
                 .or_else(|| number.as_f64().and_then(whole_number))
-                .map_or_else(
-                    || Self::Unrecognized(bounded_text(&number.to_string())),
-                    Self::Value,
-                ),
+                .map_or_else(|| Self::Unrecognized(number.to_string()), Self::Value),
             Value::String(text) => {
                 let trimmed = text.trim();
                 if trimmed.is_empty() {
                     Self::Absent
                 } else {
                     whole_number_text(trimmed)
-                        .map_or_else(|| Self::Unrecognized(bounded_text(trimmed)), Self::Value)
+                        .map_or_else(|| Self::Unrecognized(trimmed.to_owned()), Self::Value)
                 }
             }
-            other => Self::Unrecognized(bounded_text(&other.to_string())),
+            other => Self::Unrecognized(other.to_string()),
         }
     }
 }
@@ -344,15 +320,12 @@ mod tests {
     }
 
     #[test]
-    fn unrecognized_text_is_bounded_on_a_character_boundary() {
+    fn unrecognized_text_is_kept_complete() {
         let long = "é".repeat(100);
         let report: SwitchPortReport =
             serde_json::from_value(json!({"total_used_power": long})).expect("report");
         match report.total_used_power {
-            Reading::Unrecognized(text) => {
-                assert!(text.ends_with(" [truncated]"), "{text}");
-                assert!(long.starts_with(text.trim_end_matches(" [truncated]")));
-            }
+            Reading::Unrecognized(text) => assert_eq!(text, long),
             other => panic!("expected unrecognized, got {other:?}"),
         }
     }

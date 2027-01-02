@@ -1,11 +1,10 @@
 use reqwest::StatusCode;
 
 use super::{
-    CSRF_HEADER, ConsoleKind, LegacyClient, MAXIMUM_RETRY_AFTER, RequestClass, is_login_required,
-    translate_failure,
+    CSRF_HEADER, ConsoleKind, LegacyClient, RequestClass, is_login_required, translate_failure,
 };
 use crate::{
-    ApiError, BoundedMessage, http,
+    ApiError, http,
     system_log::{SystemLogPage, SystemLogQuery},
 };
 
@@ -57,7 +56,7 @@ impl LegacyClient {
             Err(ApiError::RateLimited {
                 retry_after: Some(delay),
                 ..
-            }) if delay <= MAXIMUM_RETRY_AFTER => {
+            }) if crate::http::retry_fits(delay, self.timeout) => {
                 tokio::time::sleep(delay).await;
                 self.execute_system_log(site, query).await
             }
@@ -71,6 +70,7 @@ impl LegacyClient {
             tracing::warn!(
                 endpoint = "network.system_log",
                 status,
+                error = %error,
                 "Network system-log read failed"
             );
         }
@@ -100,9 +100,10 @@ impl LegacyClient {
         if let Some(token) = csrf {
             request = request.header(CSRF_HEADER, token);
         }
-        let response = request.send().await.map_err(|error| {
-            ApiError::Transport(BoundedMessage::new(&error.without_url().to_string()))
-        })?;
+        let response = request
+            .send()
+            .await
+            .map_err(|error| http::transport_failure(&error))?;
         self.capture_csrf(&response).await;
         let status = response.status();
         if !status.is_success() {
@@ -116,7 +117,7 @@ impl LegacyClient {
         if status == StatusCode::TOO_MANY_REQUESTS {
             return Err(http::rate_limited(response).await?);
         }
-        let bytes = http::read_bounded_body(response).await?;
+        let bytes = http::read_body(response).await?;
         if !status.is_success() {
             return Err(translate_failure(
                 status.as_u16(),

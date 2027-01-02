@@ -23,6 +23,10 @@ function detail(list, label, value) { list.append(node('dt', label), node('dd', 
 function button(text, action, className) {
   const result = node('button', text, className); result.type = 'button'; result.addEventListener('click', action); return result;
 }
+async function refusal(response) {
+  const text = await response.text();
+  try { return JSON.parse(text).error ?? text; } catch { return text || `HTTP ${response.status}`; }
+}
 async function decide(id, decision, controls) {
   if (busy) return;
   busy = true; controls.querySelectorAll('button').forEach(item => { item.disabled = true; });
@@ -30,10 +34,10 @@ async function decide(id, decision, controls) {
     const response = await fetch(`/approval/api/requests/${encodeURIComponent(id)}`, {
       method: 'POST', credentials: 'same-origin', headers: { 'content-type': 'application/json', 'x-csrf-token': context.csrf }, body: JSON.stringify(decision),
     });
-    if (!response.ok) { message('Could not save your decision. Refresh to check the current status and your sign-in.', true); return; }
+    if (!response.ok) { message(`Could not save your decision: ${await refusal(response)}`, true); return; }
     message(decision.decision === 'deny' ? 'Request denied.' : decision.decision === 'revoke' ? 'Approval revoked. New writes are blocked.' : 'Approval saved. Return to the client and retry. This decision made no changes.');
     await load();
-  } catch { message('Could not reach the approval service. Refresh to check the current status.', true); }
+  } catch (error) { message(`Could not reach the approval service: ${error.message}. Refresh to check the current status.`, true); }
   finally { busy = false; controls.querySelectorAll('button').forEach(item => { item.disabled = false; }); }
 }
 function render(request) {
@@ -84,14 +88,14 @@ function inUse() {
 }
 async function load(automatic = false) {
   const response = await fetch('/approval/api', { credentials: 'same-origin', cache: 'no-store' });
-  if (!response.ok) throw new Error('Approval context unavailable');
+  if (!response.ok) throw new Error(await refusal(response));
   const latest = await response.json();
   if (automatic && inUse()) return;
   context = latest;
   document.querySelector('#identity').textContent = `Signed in as ${context.approver}`;
   requests.replaceChildren(...(context.requests.length ? context.requests.map(render) : [node('p', 'No requests.', 'muted')]));
 }
-function refresh(automatic = false) { return load(automatic).catch(() => message('Could not load approvals. Check your sign-in and refresh.', true)); }
+function refresh(automatic = false) { return load(automatic).catch(error => message(`Could not load approvals: ${error.message}`, true)); }
 document.querySelector('#refresh').addEventListener('click', () => refresh());
 refresh();
 setInterval(() => { if (!inUse()) refresh(true); }, 10000);

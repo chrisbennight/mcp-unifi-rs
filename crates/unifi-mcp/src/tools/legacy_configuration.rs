@@ -2,10 +2,9 @@
 
 use super::{
     ApiError, CallToolRequestParams, CallToolResult, ContentBlock, Deserialize, JsonSchema,
-    MAXIMUM_POLICY_REQUEST_BYTES, McpError, NETWORK_POLICY_READBACK_BUDGET,
-    NETWORK_POLICY_RESPONSE_RESERVE, NetworkPolicyWriteOperation, STRUCTURED_CONTENT_TARGET_BYTES,
-    Serialize, UnifiMcp, Value, api_error, legacy_wlan_request::LegacyWlanConfiguration, parse,
-    requested_json_matches, structured,
+    McpError, NetworkPolicyWriteOperation, STRUCTURED_CONTENT_TARGET_BYTES, Serialize, UnifiMcp,
+    Value, api_error, legacy_wlan_request::LegacyWlanConfiguration, parse, requested_json_matches,
+    structured,
 };
 
 #[derive(Debug, Deserialize, JsonSchema)]
@@ -172,9 +171,9 @@ struct ConfigurationRequest {
 }
 
 pub(super) fn validate_id(id: &str) -> Result<(), McpError> {
-    if id.is_empty() || id.len() > 256 || matches!(id, "." | "..") {
+    if id.is_empty() || matches!(id, "." | "..") {
         return Err(McpError::invalid_params(
-            "id must be nonempty, non-dot, and at most 256 bytes",
+            "id must be nonempty and not a dot segment",
             None,
         ));
     }
@@ -198,15 +197,6 @@ impl ConfigurationRequest {
         if !valid_shape {
             return Err(McpError::invalid_params(
                 "create requires configuration without id; update requires id and configuration; delete requires id without configuration",
-                None,
-            ));
-        }
-        if requested
-            .as_ref()
-            .is_some_and(|value| value.to_string().len() > MAXIMUM_POLICY_REQUEST_BYTES)
-        {
-            return Err(McpError::invalid_params(
-                "configuration exceeds the 1 MiB request bound",
                 None,
             ));
         }
@@ -432,11 +422,7 @@ impl UnifiMcp {
             output["readbackError"] = Value::String(error.to_string());
             return result(output);
         }
-        let budget = self
-            .request_timeout()
-            .saturating_sub(started.elapsed())
-            .saturating_sub(NETWORK_POLICY_RESPONSE_RESERVE)
-            .min(NETWORK_POLICY_READBACK_BUDGET);
+        let budget = self.readback_budget(started);
         if budget.is_zero() {
             output["readbackError"] = Value::String(format!(
                 "{} readback skipped near request deadline",

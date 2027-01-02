@@ -173,8 +173,7 @@ is not part of the public Integration API contract. The live checks verified
 the response shape, one-row total queries, HIGH/VERY_HIGH filtering, and
 client identifiers under `parameters.CLIENT.id`. That identifier is a MAC
 address for ordinary network clients, but VPN events can use other identifiers.
-Event rows populate `clientMac` only for valid unicast client MAC addresses;
-other events remain visible without `clientMac`.
+Event rows return that identifier unchanged in `clientMac`.
 [Unpoller's implementation](https://github.com/unpoller/unifi/blob/master/system_log.go)
 provided the initial route and field reference; the installed controller's
 bounded responses were the compatibility evidence.
@@ -187,8 +186,8 @@ count. `events_search` replaces `kind` with optional `severity`; rows expose
 uses system logs for recent events. Retired routes are not retried.
 
 System-log failures identify the operation in the tool error. The API logger
-records the fixed endpoint name `network.system_log` and the HTTP status for
-controller rejections, without response bodies, credentials, or event text.
+records the fixed endpoint name `network.system_log`, the HTTP status for
+controller rejections, and the full error with the controller's message.
 These records use the existing process logging pipeline and can be queried
 in Loki where the deployment collects the server's logs.
 
@@ -243,7 +242,7 @@ switches between devices and MACs, and direct membership edits use the native
 route to retain controller settings. Confirmed native updates verify both
 records. Creating a device policy uses a single native POST.
 On native writes, changed zone, network and IP or port list references require unique matching
-names in both APIs and a complete official inventory within 200 entries.
+names in both APIs.
 Native edits preserve unchanged VPN destinations and IPsec settings. Changing
 a VPN destination or setting unencrypted-only IPsec on that route is refused
 because no equivalent native representation has been verified.
@@ -308,9 +307,8 @@ two values are equal. That record's `metadata.origin` is `USER_DEFINED` or
 Because the official API has no VPN client list, a `vpn-client` record's origin
 is always unknown.
 
-The origin lookup scans at most 1000 official records and has at most three
-seconds to finish, never more than the call has left after reserving time for
-the response. A preview looks it up before answering; a confirmed update looks
+The origin lookup reads the official records until it finds a match, for as
+long as the call has left after reserving time for the response. A preview looks it up before answering; a confirmed update looks
 it up only after the write and its readback, so it never takes time the
 verification needs. It checks each page as it arrives, so a match is kept even
 if a later page fails, and it stops with a reason if a page does not start at

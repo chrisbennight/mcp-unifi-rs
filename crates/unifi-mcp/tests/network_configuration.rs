@@ -326,8 +326,7 @@ async fn a_large_accepted_identifier_keeps_the_response_when_readback_is_unusabl
             .content
             .iter()
             .filter_map(|block| block.as_text())
-            .any(|text| text.text.starts_with("readbackError: ")
-                && text.text.contains("at most 256 bytes"))
+            .any(|text| text.text.starts_with("readbackError: ") && text.text.contains("HTTP 404"))
     );
     assert!(
         result
@@ -336,7 +335,7 @@ async fn a_large_accepted_identifier_keeps_the_response_when_readback_is_unusabl
             .filter_map(|block| block.as_text())
             .any(|text| text.text.strip_prefix("responseBody: ") == Some(accepted.as_str()))
     );
-    assert_eq!(server.received_requests().await.expect("requests").len(), 2);
+    assert_eq!(server.received_requests().await.expect("requests").len(), 3);
     server.verify().await;
 }
 
@@ -439,7 +438,6 @@ async fn invalid_input_is_rejected_before_any_upstream_call() {
     for (name, args) in [
         ("networks_list", json!({"limit":0})),
         ("networks_list", json!({"offset":2_147_483_648_u64})),
-        ("networks_list", json!({"filter":"x".repeat(2049)})),
         ("networks_status", json!({"id":".."})),
         (
             "networks_configure",

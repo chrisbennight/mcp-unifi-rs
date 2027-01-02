@@ -41,20 +41,20 @@ use zeroize::Zeroizing;
 
 use crate::{IdentityPrincipal, ToolSpec};
 
-/// Memory of every held request together. This also bounds the size of one
-/// approval page response.
-const MAX_HELD_BYTES: usize = 4 * 1024 * 1024;
 const TOKEN_BYTES: usize = 32;
 /// Length of an encoded approval token. Tool schemas use it as the bound.
 const ENCODED_TOKEN_LEN: usize = 43;
 
 /// Time limits for deciding a request, for using a single approval, and for
-/// the longest period a person can choose.
+/// the longest period a person can choose, and the memory for held requests.
 #[derive(Clone, Copy, Debug)]
 pub struct ApprovalLimits {
     pub pending_ttl: Duration,
     pub once_ttl: Duration,
     pub max_duration: Duration,
+    /// Memory of every held request together. This also bounds the size of
+    /// one approval page response.
+    pub max_held_bytes: usize,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
@@ -91,7 +91,7 @@ pub enum ApprovalError {
     AlreadyDecided,
     NotActive,
     InvalidDuration,
-    Entropy,
+    Entropy(getrandom::Error),
 }
 
 impl ApprovalError {
@@ -109,7 +109,7 @@ impl ApprovalError {
             Self::AlreadyDecided => "alreadyDecided",
             Self::NotActive => "notActive",
             Self::InvalidDuration => "invalidDuration",
-            Self::Entropy => "entropyUnavailable",
+            Self::Entropy(_) => "entropyUnavailable",
         }
     }
 }
@@ -143,8 +143,11 @@ impl fmt::Display for ApprovalError {
             Self::AlreadyDecided => "this request is no longer waiting for a decision",
             Self::NotActive => "this approval is no longer active",
             Self::InvalidDuration => "choose a period within the configured maximum",
-            Self::Entropy => {
-                "the operating system could not generate an approval token; no change was sent to UniFi"
+            Self::Entropy(error) => {
+                return write!(
+                    formatter,
+                    "the operating system could not generate an approval token: {error}; no change was sent to UniFi"
+                );
             }
         })
     }
@@ -153,6 +156,7 @@ impl fmt::Display for ApprovalError {
 impl std::error::Error for ApprovalError {}
 
 /// Opaque credential kept by the calling host; only its SHA-256 digest is stored.
+#[derive(Debug)]
 pub struct ApprovalToken(Zeroizing<String>);
 
 impl ApprovalToken {
@@ -178,12 +182,6 @@ impl ApprovalToken {
 
     fn digest(&self) -> [u8; 32] {
         Sha256::digest(self.0.as_bytes()).into()
-    }
-}
-
-impl fmt::Debug for ApprovalToken {
-    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
-        formatter.write_str("ApprovalToken([REDACTED])")
     }
 }
 
@@ -215,14 +213,19 @@ struct ShownSummary {
 impl ShownSummary {
     /// `bytes` is what the request holds besides the summary. Returns `None`
     /// when the request alone is over the limit.
-    fn new(heading: &SummaryLine, summary: Vec<SummaryLine>, mut bytes: usize) -> Option<Self> {
+    fn new(
+        heading: &SummaryLine,
+        summary: Vec<SummaryLine>,
+        mut bytes: usize,
+        max_held_bytes: usize,
+    ) -> Option<Self> {
         let mut show = |line: &SummaryLine| {
             let line = SummaryLine {
                 label: escape(&line.label),
                 value: escape(&line.value),
             };
             bytes += size_of::<SummaryLine>() + line.label.len() + line.value.len();
-            (bytes <= MAX_HELD_BYTES).then_some(line)
+            (bytes <= max_held_bytes).then_some(line)
         };
         let heading = show(heading)?;
         let mut lines = Vec::with_capacity(summary.len());
@@ -389,7 +392,7 @@ impl ApprovalStore {
         let (mut sessions, now) = self.lock();
         let full = |sessions: &HashMap<[u8; 32], Session>| {
             let held: usize = sessions.values().map(|session| session.bytes).sum();
-            held + summary.bytes > MAX_HELD_BYTES
+            held + summary.bytes > self.limits.max_held_bytes
         };
         if full(&sessions) {
             // Finished requests are kept only to explain a refused retry.
@@ -558,7 +561,7 @@ impl ApprovalStore {
 
 fn random_id() -> Result<String, ApprovalError> {
     let mut bytes = Zeroizing::new([0_u8; TOKEN_BYTES]);
-    getrandom::fill(bytes.as_mut()).map_err(|_| ApprovalError::Entropy)?;
+    getrandom::fill(bytes.as_mut()).map_err(ApprovalError::Entropy)?;
     Ok(URL_SAFE_NO_PAD.encode(bytes.as_ref()))
 }
 
@@ -628,8 +631,9 @@ impl ApprovalService {
         let bytes = size_of::<([u8; 32], Session)>()
             + ENCODED_TOKEN_LEN
             + binding["caller"].to_string().len();
-        let Some(summary) = ShownSummary::new(heading, summary, bytes) else {
-            return approval_not_showable(tool);
+        let max_held_bytes = self.store.limits.max_held_bytes;
+        let Some(summary) = ShownSummary::new(heading, summary, bytes, max_held_bytes) else {
+            return approval_not_showable(tool, max_held_bytes);
         };
         match self.store.request(tool, binding, summary) {
             Ok((token, view)) => {
@@ -744,12 +748,17 @@ impl ApprovalService {
 }
 
 /// Refusal when the call is too large for the page to show in full.
-fn approval_not_showable(tool: &'static str) -> CallToolResult {
+fn approval_not_showable(tool: &'static str, max_held_bytes: usize) -> CallToolResult {
+    tracing::warn!(
+        tool,
+        max_held_bytes,
+        "the call needs more than UNIFI_MCP_APPROVAL_MAX_HELD_BYTES and was not shown for approval"
+    );
     refusal_result(&json!({
         "error": {
             "code": "approval_not_showable",
             "tool": tool,
-            "message": format!("this call cannot be shown in full to an approver because it needs more than {MAX_HELD_BYTES} bytes; no approval was requested and no change was sent to UniFi. Split it into smaller changes"),
+            "message": format!("this call cannot be shown in full to an approver because it needs more than the {max_held_bytes} bytes of UNIFI_MCP_APPROVAL_MAX_HELD_BYTES; no approval was requested and no change was sent to UniFi. Split it into smaller changes"),
         }
     }))
 }

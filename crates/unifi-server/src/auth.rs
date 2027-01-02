@@ -18,8 +18,6 @@ use url::Url;
 use zeroize::Zeroizing;
 
 const MINIMUM_BEARER_BYTES: usize = 32;
-const MAXIMUM_JWKS_BYTES: usize = 64 * 1024;
-const MAXIMUM_IDENTITY_ACTOR_BYTES: usize = 256;
 /// The one caller name for every request that sends only the shared key.
 const SHARED_KEY_CALLER: &str = "shared-key";
 const CLOCK_SKEW_SECONDS: i64 = 30;
@@ -73,10 +71,10 @@ pub enum AuthConfigError {
     UnsafeJwksUrl,
     #[error("identity issuer, actor, and timing bounds must be valid")]
     InvalidIdentitySettings,
-    #[error("failed to construct the identity verification client")]
-    IdentityClient,
-    #[error("the approval page could not get random bytes")]
-    ApprovalEntropy,
+    #[error("failed to construct the identity verification client: {0}")]
+    IdentityClient(String),
+    #[error("the approval page could not get random bytes: {0}")]
+    ApprovalEntropy(getrandom::Error),
 }
 
 fn validate_bearer(value: &str) -> Result<(), AuthConfigError> {
@@ -102,7 +100,7 @@ pub struct IdentityVerifierSettings {
     pub request_timeout: Duration,
 }
 
-/// Fetches a key set over a redirect-free client with a size limit.
+/// Fetches a key set over a redirect-free client.
 struct KeyFetcher {
     url: Url,
     client: reqwest::Client,
@@ -120,25 +118,23 @@ struct ActorClaim {
 /// `unifi_mcp` so the tool layer can read it from request extensions.
 pub use unifi_mcp::IdentityPrincipal;
 
+/// Why a token was refused. The text never contains the token.
 #[derive(Debug, Error)]
 pub enum IdentityError {
-    #[error("invalid gateway identity")]
-    Invalid,
-    #[error("gateway identity key is unavailable")]
-    KeyUnavailable,
-    #[error("gateway identity service is unavailable")]
-    Unavailable,
+    #[error("{0}")]
+    Invalid(String),
+    #[error("signing key {key_id} is not available: {cause}")]
+    KeyUnavailable { key_id: String, cause: String },
 }
 
 impl IdentityVerifierSettings {
-    /// Reject unsafe URLs, malformed trust anchors, and out-of-bounds
-    /// timing values. Shared by the settings load (fail closed at startup)
+    /// Reject unsafe URLs, malformed trust anchors, and a zero timeout. Shared by the settings load (fail closed at startup)
     /// and verifier construction, so both enforce one definition.
     ///
     /// # Errors
     ///
     /// Returns an error for unsafe URLs, empty issuers, padded or invalid
-    /// actors, or invalid bounds.
+    /// actors, or a zero timeout.
     pub fn validate(&self) -> Result<(), AuthConfigError> {
         validate_jwks_url(&self.jwks_url)?;
         if self.issuer.trim().is_empty()
@@ -147,10 +143,8 @@ impl IdentityVerifierSettings {
             || self.audience.trim() != self.audience
             || self.audience.is_empty()
             || self.audience.chars().any(char::is_control)
-            || self.actor.len() > MAXIMUM_IDENTITY_ACTOR_BYTES
             || self.actor.chars().any(char::is_control)
             || self.request_timeout.is_zero()
-            || self.request_timeout > Duration::from_secs(30)
         {
             return Err(AuthConfigError::InvalidIdentitySettings);
         }
@@ -166,36 +160,50 @@ impl KeyFetcher {
             .redirect(reqwest::redirect::Policy::none())
             .no_proxy()
             .build()
-            .map_err(|_| AuthConfigError::IdentityClient)?;
+            .map_err(|error| AuthConfigError::IdentityClient(error_chain(&error)))?;
         Ok(Self {
             url: settings.jwks_url.clone(),
             client,
         })
     }
 
-    async fn fetch_keys(&self) -> Result<JwkSet, IdentityError> {
-        let mut response = self
+    async fn fetch_keys(&self) -> Result<JwkSet, String> {
+        let response = self
             .client
             .get(self.url.clone())
             .send()
             .await
-            .map_err(|_| IdentityError::Unavailable)?;
-        if !response.status().is_success() {
-            return Err(IdentityError::Unavailable);
+            .map_err(|error| error_chain(&error))?;
+        let status = response.status();
+        let body = response.bytes().await.map_err(|error| {
+            format!(
+                "{} returned {status}, but its body could not be read: {}",
+                self.url,
+                error_chain(&error)
+            )
+        })?;
+        if !status.is_success() {
+            return Err(format!(
+                "{} returned {status}: {}",
+                self.url,
+                String::from_utf8_lossy(&body)
+            ));
         }
-        let mut body = Vec::new();
-        while let Some(chunk) = response
-            .chunk()
-            .await
-            .map_err(|_| IdentityError::Unavailable)?
-        {
-            if body.len().saturating_add(chunk.len()) > MAXIMUM_JWKS_BYTES {
-                return Err(IdentityError::Unavailable);
-            }
-            body.extend_from_slice(&chunk);
-        }
-        serde_json::from_slice(&body).map_err(|_| IdentityError::Unavailable)
+        serde_json::from_slice(&body)
+            .map_err(|error| format!("{} returned an unreadable key set: {error}", self.url))
     }
+}
+
+/// An error with every cause below it.
+fn error_chain(error: &dyn std::error::Error) -> String {
+    let mut text = error.to_string();
+    let mut source = error.source();
+    while let Some(cause) = source {
+        text.push_str(": ");
+        text.push_str(&cause.to_string());
+        source = cause.source();
+    }
+    text
 }
 
 #[derive(Debug, Deserialize)]
@@ -250,8 +258,13 @@ impl EarlyRefresh {
     }
 }
 
-/// A fetched key set and when it was fetched.
-type FetchedKeys = Option<(Arc<JwkSet>, tokio::time::Instant)>;
+/// The last fetched key set and when it was fetched, with the error of the
+/// newest fetch when that one failed.
+#[derive(Default)]
+struct FetchedKeys {
+    set: Option<(Arc<JwkSet>, tokio::time::Instant)>,
+    failure: Option<String>,
+}
 
 /// Verifies Authentik access tokens exchanged by Tyk for this server.
 ///
@@ -291,7 +304,7 @@ impl AuthentikVerifier {
         cancellation: tokio_util::sync::CancellationToken,
     ) -> Result<Self, AuthConfigError> {
         let fetcher = KeyFetcher::new(&settings)?;
-        let (sender, keys) = tokio::sync::watch::channel(None);
+        let (sender, keys) = tokio::sync::watch::channel(FetchedKeys::default());
         let early_refresh = Arc::new(EarlyRefresh::default());
         tokio::spawn(refresh_authentik_keys(
             fetcher,
@@ -308,47 +321,78 @@ impl AuthentikVerifier {
         })
     }
 
-    fn cached_key(&self, key_id: &str) -> Option<jsonwebtoken::jwk::Jwk> {
-        self.keys
-            .borrow()
-            .as_ref()
-            .filter(|(_, fetched_at)| fetched_at.elapsed() <= self.max_key_age)
-            .and_then(|(keys, _)| keys.find(key_id))
-            .cloned()
+    fn cached_key(&self, key_id: &str) -> Result<jsonwebtoken::jwk::Jwk, IdentityError> {
+        let keys = self.keys.borrow();
+        let cause = match &keys.set {
+            Some((set, fetched_at)) if fetched_at.elapsed() <= self.max_key_age => {
+                match set.find(key_id) {
+                    Some(key) => return Ok(key.clone()),
+                    None => "the issuer's key set does not contain it",
+                }
+            }
+            Some(_) => "the cached key set is too old",
+            None => "no key set has been fetched",
+        };
+        Err(IdentityError::KeyUnavailable {
+            key_id: key_id.to_owned(),
+            cause: match &keys.failure {
+                Some(failure) => format!("{cause}; the last key fetch failed: {failure}"),
+                None => cause.to_owned(),
+            },
+        })
     }
 
     fn verify(&self, token: &str) -> Result<IdentityPrincipal, IdentityError> {
-        let header = decode_header(token).map_err(|_| IdentityError::Invalid)?;
+        let invalid = |reason: String| Err(IdentityError::Invalid(reason));
+        let header = match decode_header(token) {
+            Ok(header) => header,
+            Err(error) => {
+                return invalid(format!(
+                    "the bearer is not an accepted shared key and not a readable token: {error}"
+                ));
+            }
+        };
         if header.alg != Algorithm::RS256 {
-            return Err(IdentityError::Invalid);
+            return invalid(format!("token algorithm is {:?}, not RS256", header.alg));
         }
-        let key_id = header.kid.ok_or(IdentityError::Invalid)?;
-        let Some(key) = self.cached_key(&key_id) else {
+        let Some(key_id) = header.kid else {
+            return invalid("the token names no signing key".into());
+        };
+        let key = self.cached_key(&key_id).inspect_err(|_| {
             // Misses are coalesced into one early refresh, and the refresh
             // task enforces the spacing; the request itself never fetches.
             self.early_refresh.request();
-            return Err(IdentityError::KeyUnavailable);
-        };
+        })?;
         if !matches!(key.algorithm, AlgorithmParameters::RSA(_))
             || key
                 .common
                 .key_algorithm
                 .is_some_and(|algorithm| algorithm != KeyAlgorithm::RS256)
         {
-            return Err(IdentityError::Invalid);
+            return invalid(format!("signing key {key_id} is not an RS256 key"));
         }
-        let decoding = DecodingKey::from_jwk(&key).map_err(|_| IdentityError::Invalid)?;
+        let decoding = match DecodingKey::from_jwk(&key) {
+            Ok(decoding) => decoding,
+            Err(error) => return invalid(format!("signing key {key_id} is unusable: {error}")),
+        };
         let mut validation = Validation::new(Algorithm::RS256);
         validation.set_issuer(&[self.settings.issuer.as_str()]);
         validation.set_audience(&[self.settings.audience.as_str()]);
         validation.set_required_spec_claims(&["exp", "iss", "aud", "sub"]);
         validation.validate_nbf = true;
         validation.leeway = CLOCK_SKEW_SECONDS.unsigned_abs();
-        let claims = decode::<AuthentikClaims>(token, &decoding, &validation)
-            .map_err(|_| IdentityError::Invalid)?
-            .claims;
-        if claims.sub.is_empty() || claims.act.sub != self.settings.actor {
-            return Err(IdentityError::Invalid);
+        let claims = match decode::<AuthentikClaims>(token, &decoding, &validation) {
+            Ok(token) => token.claims,
+            Err(error) => return invalid(format!("token check failed: {error}")),
+        };
+        if claims.sub.is_empty() {
+            return invalid("the token subject is empty".into());
+        }
+        if claims.act.sub != self.settings.actor {
+            return invalid(format!(
+                "token actor is {}, not {}",
+                claims.act.sub, self.settings.actor
+            ));
         }
         Ok(IdentityPrincipal {
             issuer: self.settings.issuer.clone(),
@@ -384,20 +428,30 @@ async fn refresh_authentik_keys(
         early_refresh
             .requested
             .store(false, std::sync::atomic::Ordering::Release);
-        let wait = if let Ok(set) = result {
-            keys.send_replace(Some((Arc::new(set), tokio::time::Instant::now())));
-            if !loaded {
-                tracing::info!("Authentik key set loaded");
+        let wait = match result {
+            Ok(set) => {
+                keys.send_replace(FetchedKeys {
+                    set: Some((Arc::new(set), tokio::time::Instant::now())),
+                    failure: None,
+                });
+                if !loaded {
+                    tracing::info!("Authentik key set loaded");
+                }
+                loaded = true;
+                retry = refresh.first_retry;
+                refresh.interval
             }
-            loaded = true;
-            retry = refresh.first_retry;
-            refresh.interval
-        } else {
-            tracing::warn!("Authentik key set is unavailable; retrying in the background");
-            loaded = false;
-            let wait = retry;
-            retry = retry.saturating_mul(2).min(refresh.interval);
-            wait
+            Err(error) => {
+                tracing::warn!(
+                    error,
+                    "Authentik key set is unavailable; retrying in the background"
+                );
+                keys.send_modify(|keys| keys.failure = Some(error));
+                loaded = false;
+                let wait = retry;
+                retry = retry.saturating_mul(2).min(refresh.interval);
+                wait
+            }
         };
         let scheduled = tokio::time::Instant::now() + wait;
         loop {
@@ -485,6 +539,7 @@ impl IngressAuth {
 #[derive(Serialize)]
 struct AuthFailure {
     error: &'static str,
+    reason: String,
 }
 
 pub async fn require_gateway(
@@ -502,42 +557,55 @@ pub async fn require_gateway(
             request.extensions_mut().insert(principal);
             next.run(request).await
         }
-        Err(()) => (
-            StatusCode::UNAUTHORIZED,
-            Json(AuthFailure {
-                error: "gateway authentication required",
-            }),
-        )
-            .into_response(),
+        Err(reason) => {
+            tracing::warn!(reason, "gateway login refused");
+            (
+                StatusCode::UNAUTHORIZED,
+                Json(AuthFailure {
+                    error: "gateway authentication required",
+                    reason,
+                }),
+            )
+                .into_response()
+        }
     }
 }
 
 fn authenticate(
     auth: &IngressAuth,
     headers: &axum::http::HeaderMap,
-) -> Result<IdentityPrincipal, ()> {
+) -> Result<IdentityPrincipal, String> {
     let host = headers
         .get(header::HOST)
         .and_then(|value| value.to_str().ok())
         .map(str::to_ascii_lowercase)
-        .ok_or(())?;
+        .ok_or("the Host header is missing or unreadable")?;
     if !auth.allowed_hosts.iter().any(|allowed| allowed == &host) {
-        return Err(());
+        return Err(format!("host {host} is not in UNIFI_MCP_ALLOWED_HOSTS"));
     }
     if let Some(origin) = headers.get(header::ORIGIN) {
-        let origin = origin.to_str().map_err(|_| ())?;
+        let origin = origin
+            .to_str()
+            .map_err(|error| format!("the Origin header is unreadable: {error}"))?;
         if !auth.allowed_origins.iter().any(|allowed| allowed == origin) {
-            return Err(());
+            return Err(format!(
+                "origin {origin} is not in UNIFI_MCP_ALLOWED_ORIGINS"
+            ));
         }
     }
     let bearer = headers
         .get(header::AUTHORIZATION)
-        .and_then(|value| value.to_str().ok())
+        .ok_or("the Authorization header is missing")?
+        .to_str()
+        .ok()
         .and_then(|value| value.strip_prefix("Bearer "))
-        .ok_or(())?;
+        .ok_or("the Authorization header is not a bearer credential")?;
     if !auth.bearers.accepts(bearer.as_bytes()) {
-        let authentik = auth.authentik.as_ref().ok_or(())?;
-        return authentik.verify(bearer).map_err(|_| ());
+        let authentik = auth
+            .authentik
+            .as_ref()
+            .ok_or("the bearer is not an accepted shared key, and token sign-in is not set up")?;
+        return authentik.verify(bearer).map_err(|error| error.to_string());
     }
     Ok(IdentityPrincipal {
         // Configured issuers are never empty, so no token can name this caller.
@@ -572,8 +640,7 @@ mod tests {
 
     use super::{
         AuthConfigError, AuthentikRefresh, AuthentikVerifier, GatewayBearers, IdentityError,
-        IdentityVerifierSettings, IngressAuth, KeyFetcher, MAXIMUM_IDENTITY_ACTOR_BYTES,
-        MAXIMUM_JWKS_BYTES, authenticate,
+        IdentityVerifierSettings, IngressAuth, KeyFetcher, authenticate,
     };
 
     const CURRENT_BEARER: &str = "0123456789abcdef0123456789abcdef";
@@ -647,7 +714,6 @@ mod tests {
         for (issuer, request_timeout) in [
             ("", Duration::from_secs(2)),
             ("https://gateway.test", Duration::ZERO),
-            ("https://gateway.test", Duration::from_secs(31)),
         ] {
             let settings = IdentityVerifierSettings {
                 issuer: issuer.into(),
@@ -662,7 +728,6 @@ mod tests {
             " leading-space".into(),
             "trailing-space ".into(),
             "control\ncharacter".into(),
-            "x".repeat(MAXIMUM_IDENTITY_ACTOR_BYTES + 1),
         ] {
             let settings = IdentityVerifierSettings {
                 actor,
@@ -673,18 +738,26 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn fetched_key_sets_are_bounded() {
-        for (size, accepted) in [(MAXIMUM_JWKS_BYTES, true), (MAXIMUM_JWKS_BYTES + 1, false)] {
-            let mut body = br#"{"keys": []}"#.to_vec();
-            body.resize(size, b' ');
+    async fn a_failed_key_fetch_names_its_cause() {
+        for (response, cause) in [
+            (
+                ResponseTemplate::new(503).set_body_string("issuer is restarting"),
+                "issuer is restarting",
+            ),
+            (
+                ResponseTemplate::new(200).set_body_string("no key set"),
+                "unreadable key set",
+            ),
+        ] {
             let server = MockServer::start().await;
             Mock::given(method("GET"))
-                .respond_with(ResponseTemplate::new(200).set_body_bytes(body))
+                .respond_with(response)
                 .mount(&server)
                 .await;
             let fetcher =
                 KeyFetcher::new(&authentik_settings(&server.uri(), "unifi")).expect("fetcher");
-            assert_eq!(fetcher.fetch_keys().await.is_ok(), accepted);
+            let error = fetcher.fetch_keys().await.expect_err("failed fetch");
+            assert!(error.contains(cause), "{error}");
         }
     }
 
@@ -719,15 +792,29 @@ mod tests {
         );
         assert!(authenticate(&auth, &previous).is_ok());
 
-        for (header_name, value) in [
-            (header::HOST, "other:8000"),
-            (header::ORIGIN, "https://other.test"),
-            (header::AUTHORIZATION, "Bearer wrong"),
-            (header::AUTHORIZATION, CURRENT_BEARER),
+        for (header_name, value, reason) in [
+            (header::HOST, "other:8000", "UNIFI_MCP_ALLOWED_HOSTS"),
+            (
+                header::ORIGIN,
+                "https://other.test",
+                "UNIFI_MCP_ALLOWED_ORIGINS",
+            ),
+            (
+                header::AUTHORIZATION,
+                "Bearer wrong",
+                "not an accepted shared key",
+            ),
+            (
+                header::AUTHORIZATION,
+                CURRENT_BEARER,
+                "not a bearer credential",
+            ),
         ] {
             let mut invalid = valid.clone();
             invalid.insert(header_name, HeaderValue::from_static(value));
-            assert!(authenticate(&auth, &invalid).is_err());
+            let error = authenticate(&auth, &invalid).expect_err("refused");
+            assert!(error.contains(reason), "{error}");
+            assert!(!error.contains(CURRENT_BEARER), "{error}");
         }
         for missing in [header::HOST, header::AUTHORIZATION] {
             let mut invalid = valid.clone();
@@ -893,7 +980,7 @@ mod tests {
         .expect("Authentik verifier");
         assert!(matches!(
             verifier.verify(&authentik_token(&authentik_claims())),
-            Err(IdentityError::KeyUnavailable)
+            Err(IdentityError::KeyUnavailable { .. })
         ));
         wait_for_fetch_count(&server, 3).await;
         // Two failed fetches wait 50 ms and then a doubled 100 ms; constant
@@ -930,7 +1017,7 @@ mod tests {
         for _ in 0..5 {
             assert!(matches!(
                 verifier.verify(&rotated),
-                Err(IdentityError::KeyUnavailable)
+                Err(IdentityError::KeyUnavailable { .. })
             ));
         }
         // The early refresh waits out the spacing after the startup fetch.
@@ -1010,7 +1097,7 @@ mod tests {
         tokio::time::sleep(Duration::from_millis(500)).await;
         assert!(matches!(
             verifier.verify(&authentik_token(&authentik_claims())),
-            Err(IdentityError::KeyUnavailable)
+            Err(IdentityError::KeyUnavailable { .. })
         ));
     }
 
@@ -1159,7 +1246,7 @@ mod tests {
         for (index, token) in invalid.iter().enumerate() {
             let result = verifier.verify(token);
             assert!(
-                matches!(result, Err(IdentityError::Invalid)),
+                matches!(result, Err(IdentityError::Invalid(_))),
                 "token {index} should be refused as invalid: {result:?}"
             );
         }

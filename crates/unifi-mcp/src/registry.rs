@@ -531,8 +531,7 @@ pub const TOOL_REGISTRY: &[ToolSpec] = &[
          with their match semantics, plus port forwards, traffic rules, and \
          traffic routes. An unsupported zone API returns the original \
          controller rejection. Port forwards, traffic rules and traffic routes \
-         remain readable on either generation. Narrow with section, and continue a \
-         truncated zone or policy section with sectionOffset.",
+         remain readable on either generation. Narrow with section.",
     ),
     sensitive_read_spec(
         ToolKind::CamerasSearch,
@@ -1065,7 +1064,7 @@ pub const TOOL_REGISTRY: &[ToolSpec] = &[
     sensitive_read_spec(
         ToolKind::PortForwardsList,
         "port_forwards_list",
-        "Page complete legacy port-forward records and controller envelope metadata. Collection reads are bounded by the transport body limit; offset and limit select records without changing their fields.",
+        "Page complete legacy port-forward records and controller envelope metadata. Offset and limit select records without changing their fields.",
     ),
     sensitive_read_spec(
         ToolKind::PortForwardsStatus,

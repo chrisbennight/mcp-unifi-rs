@@ -8,9 +8,6 @@ use zeroize::Zeroizing;
 
 use crate::auth::{AuthConfigError, GatewayBearers, IdentityVerifierSettings};
 
-const MAXIMUM_SECRET_BYTES: usize = 16 * 1024;
-/// Ceiling on a custom CA bundle read from disk.
-const MAXIMUM_CA_BYTES: u64 = 64 * 1024;
 type EnvironmentLookup<'a> = dyn Fn(&'static str) -> Result<String, env::VarError> + 'a;
 
 /// Complete runtime configuration, including the gateway ingress credentials
@@ -24,6 +21,9 @@ pub struct Settings {
     pub request_timeout: Duration,
     pub max_concurrent_requests: usize,
     pub max_body_bytes: usize,
+    /// Newest system-log rows read by one event search.
+    pub event_scan_rows: usize,
+    pub max_response_bytes: usize,
     pub bearers: Arc<GatewayBearers>,
     /// Optional acceptance of Authentik tokens exchanged by Tyk; `None` keeps
     /// only the static bearer path.
@@ -46,6 +46,8 @@ pub struct ApprovalSettings {
     pub once_ttl: Duration,
     /// Longest period an approver can choose.
     pub max_duration: Duration,
+    /// Memory all held requests may use together.
+    pub max_held_bytes: usize,
 }
 
 /// Upstream configuration for the one console family this process serves.
@@ -114,8 +116,8 @@ pub enum SettingsError {
         variable: &'static str,
         message: String,
     },
-    #[error("secret environment variable {0} is unavailable or invalid")]
-    SecretEnvironment(&'static str),
+    #[error("secret environment variable {0} {1}")]
+    SecretEnvironment(&'static str, &'static str),
     #[error(transparent)]
     Auth(#[from] AuthConfigError),
 }
@@ -184,26 +186,35 @@ impl Settings {
             allowed_origins: parse_csv(
                 &environment("UNIFI_MCP_ALLOWED_ORIGINS").unwrap_or_default(),
             ),
-            request_timeout: Duration::from_secs(parse_number(
+            request_timeout: Duration::from_secs(u64::from(parse_number(
                 environment,
                 "UNIFI_MCP_REQUEST_TIMEOUT_SECONDS",
-                30_u64,
+                30_u32,
                 1,
-                120,
-            )?),
+            )?)),
             max_concurrent_requests: parse_number(
                 environment,
                 "UNIFI_MCP_MAX_CONCURRENT_REQUESTS",
-                32_usize,
+                32_u32,
                 1,
-                256,
-            )?,
+            )? as usize,
             max_body_bytes: parse_number(
                 environment,
                 "UNIFI_MCP_MAX_BODY_BYTES",
                 1024_usize * 1024,
-                1024,
-                4 * 1024 * 1024,
+                1,
+            )?,
+            event_scan_rows: parse_number(
+                environment,
+                "UNIFI_MCP_EVENT_SCAN_ROWS",
+                unifi_mcp::DEFAULT_EVENT_SCAN_ROWS,
+                1,
+            )?,
+            max_response_bytes: parse_number(
+                environment,
+                "UNIFI_MCP_MAX_RESPONSE_BYTES",
+                unifi_api::DEFAULT_MAX_RESPONSE_BYTES,
+                1,
             )?,
             approval: approval_settings(environment)?,
             bearers,
@@ -234,7 +245,7 @@ impl Settings {
     ) -> Result<ListenerSettings, SettingsError> {
         Ok(ListenerSettings {
             host: value_or(environment, "UNIFI_MCP_HOST", "0.0.0.0"),
-            port: parse_number(environment, "UNIFI_MCP_PORT", 8000_u16, 1, u16::MAX)?,
+            port: parse_number(environment, "UNIFI_MCP_PORT", 8000_u16, 1)?,
         })
     }
 }
@@ -390,27 +401,30 @@ fn approval_settings(
         proxy_bearer,
         trusted_proxy_ips,
         approver_users,
-        pending_ttl: Duration::from_secs(parse_number(
+        pending_ttl: Duration::from_secs(u64::from(parse_number(
             environment,
             "UNIFI_MCP_APPROVAL_PENDING_TTL_SECONDS",
-            900,
+            900_u32,
             1,
-            86_400,
-        )?),
-        once_ttl: Duration::from_secs(parse_number(
+        )?)),
+        once_ttl: Duration::from_secs(u64::from(parse_number(
             environment,
             "UNIFI_MCP_APPROVAL_ONCE_TTL_SECONDS",
-            300,
+            300_u32,
             1,
-            3_600,
-        )?),
-        max_duration: Duration::from_secs(parse_number(
+        )?)),
+        max_duration: Duration::from_secs(u64::from(parse_number(
             environment,
             "UNIFI_MCP_APPROVAL_MAX_DURATION_SECONDS",
-            86_400,
+            86_400_u32,
             1,
-            31_536_000,
-        )?),
+        )?)),
+        max_held_bytes: parse_number(
+            environment,
+            "UNIFI_MCP_APPROVAL_MAX_HELD_BYTES",
+            4_usize * 1024 * 1024,
+            1,
+        )?,
     }))
 }
 
@@ -466,13 +480,12 @@ fn controller_from_environment(
         username: required(environment, "UNIFI_MCP_CONTROLLER_USERNAME")?,
         password: required_secret(environment, "UNIFI_MCP_CONTROLLER_PASSWORD")?,
         tls,
-        timeout: Duration::from_secs(parse_number(
+        timeout: Duration::from_secs(u64::from(parse_number(
             environment,
             "UNIFI_MCP_CONTROLLER_TIMEOUT_SECONDS",
-            15_u64,
+            15_u32,
             1,
-            60,
-        )?),
+        )?)),
         site: {
             let site = value_or(environment, "UNIFI_MCP_CONTROLLER_SITE", "default");
             // Request construction refuses these path segments; malformed
@@ -514,6 +527,7 @@ fn protect_from_environment(
         (Some(_), None) => {
             return Err(SettingsError::SecretEnvironment(
                 "UNIFI_MCP_PROTECT_PASSWORD",
+                "is not set",
             ));
         }
         (None, Some(_)) => {
@@ -525,13 +539,12 @@ fn protect_from_environment(
         base_url,
         api_key: required_secret(environment, "UNIFI_MCP_PROTECT_API_KEY")?,
         tls,
-        timeout: Duration::from_secs(parse_number(
+        timeout: Duration::from_secs(u64::from(parse_number(
             environment,
             "UNIFI_MCP_PROTECT_TIMEOUT_SECONDS",
-            15_u64,
+            15_u32,
             1,
-            60,
-        )?),
+        )?)),
         legacy,
     })
 }
@@ -610,7 +623,11 @@ fn controller_tls(
         "accept-invalid" => Ok(TlsMode::AcceptInvalid),
         "custom-ca" => {
             let path = required(environment, vars.ca_file)?;
-            Ok(TlsMode::CustomCa(read_bounded_ca(&path, vars.ca_file)?))
+            let pem = std::fs::read(&path).map_err(|error| SettingsError::Invalid {
+                variable: vars.ca_file,
+                message: format!("{path}: {error}"),
+            })?;
+            Ok(TlsMode::CustomCa(pem))
         }
         "pinned" => Ok(TlsMode::Pinned(controller_pins(environment, vars)?)),
         _ => Err(SettingsError::Invalid {
@@ -651,25 +668,6 @@ fn controller_pins(
     Ok(pins)
 }
 
-/// Read the CA bundle through a hard byte ceiling. The bound is enforced on
-/// the read itself, so a special file or one that grows after any check
-/// yields a deterministic error instead of unbounded memory growth.
-fn read_bounded_ca(path: &str, variable: &'static str) -> Result<Vec<u8>, SettingsError> {
-    use std::io::Read;
-    let invalid = |message: String| SettingsError::Invalid { variable, message };
-    let file = std::fs::File::open(path).map_err(|error| invalid(error.to_string()))?;
-    let mut pem = Vec::new();
-    file.take(MAXIMUM_CA_BYTES + 1)
-        .read_to_end(&mut pem)
-        .map_err(|error| invalid(error.to_string()))?;
-    if pem.len() as u64 > MAXIMUM_CA_BYTES {
-        return Err(invalid(
-            "certificate bundle exceeds the supported size".into(),
-        ));
-    }
-    Ok(pem)
-}
-
 fn is_loopback_host(url: &Url) -> bool {
     match url.host() {
         Some(url::Host::Ipv4(address)) => address.is_loopback(),
@@ -683,7 +681,16 @@ fn required_secret(
     environment: &EnvironmentLookup<'_>,
     variable: &'static str,
 ) -> Result<Zeroizing<String>, SettingsError> {
-    let value = environment(variable).map_err(|_| SettingsError::SecretEnvironment(variable))?;
+    let value = environment(variable).map_err(|error| {
+        // The lookup error holds the value itself, so it is named, not shown.
+        SettingsError::SecretEnvironment(
+            variable,
+            match error {
+                env::VarError::NotPresent => "is not set",
+                env::VarError::NotUnicode(_) => "is not valid Unicode",
+            },
+        )
+    })?;
     validate_secret(variable, value)
 }
 
@@ -695,7 +702,10 @@ fn optional_secret(
         Ok(value) if value.is_empty() => Ok(None),
         Ok(value) => validate_secret(variable, value).map(Some),
         Err(env::VarError::NotPresent) => Ok(None),
-        Err(env::VarError::NotUnicode(_)) => Err(SettingsError::SecretEnvironment(variable)),
+        Err(env::VarError::NotUnicode(_)) => Err(SettingsError::SecretEnvironment(
+            variable,
+            "is not valid Unicode",
+        )),
     }
 }
 
@@ -703,8 +713,8 @@ fn validate_secret(
     variable: &'static str,
     value: String,
 ) -> Result<Zeroizing<String>, SettingsError> {
-    if value.is_empty() || value.len() > MAXIMUM_SECRET_BYTES {
-        return Err(SettingsError::SecretEnvironment(variable));
+    if value.is_empty() {
+        return Err(SettingsError::SecretEnvironment(variable, "is empty"));
     }
     Ok(Zeroizing::new(value))
 }
@@ -732,14 +742,13 @@ fn parse_number<T>(
     variable: &'static str,
     default: T,
     minimum: T,
-    maximum: T,
 ) -> Result<T, SettingsError>
 where
-    T: Copy + PartialOrd + std::str::FromStr,
+    T: Copy + PartialOrd + std::fmt::Display + std::str::FromStr,
     T::Err: std::fmt::Display,
 {
     let raw = optional(environment, variable);
-    parse_number_value(variable, raw.as_deref(), default, minimum, maximum)
+    parse_number_value(variable, raw.as_deref(), default, minimum)
 }
 
 fn parse_number_value<T>(
@@ -747,10 +756,9 @@ fn parse_number_value<T>(
     raw: Option<&str>,
     default: T,
     minimum: T,
-    maximum: T,
 ) -> Result<T, SettingsError>
 where
-    T: Copy + PartialOrd + std::str::FromStr,
+    T: Copy + PartialOrd + std::fmt::Display + std::str::FromStr,
     T::Err: std::fmt::Display,
 {
     let value = raw.map_or(Ok(default), |raw| {
@@ -759,10 +767,10 @@ where
             message: error.to_string(),
         })
     })?;
-    if value < minimum || value > maximum {
+    if value < minimum {
         return Err(SettingsError::Invalid {
             variable,
-            message: "value is outside the supported range".into(),
+            message: format!("must be at least {minimum}"),
         });
     }
     Ok(value)
@@ -807,6 +815,8 @@ pub(crate) mod test_support {
             request_timeout: Duration::from_secs(2),
             max_concurrent_requests: 4,
             max_body_bytes: 16 * 1024,
+            event_scan_rows: 1000,
+            max_response_bytes: unifi_api::DEFAULT_MAX_RESPONSE_BYTES,
             bearers: Arc::new(
                 GatewayBearers::new("0123456789abcdef0123456789abcdef".into(), None)
                     .expect("bearer"),
@@ -834,8 +844,8 @@ pub(crate) mod test_support {
 #[cfg(test)]
 mod tests {
     use super::{
-        MAXIMUM_SECRET_BYTES, RuntimeSettings, Settings, SettingsError, TlsMode, controller_tls,
-        parse_csv, parse_number_value, validate_secret,
+        RuntimeSettings, Settings, SettingsError, TlsMode, controller_tls, parse_csv,
+        parse_number_value, validate_secret,
     };
     use std::env;
 
@@ -996,7 +1006,8 @@ mod tests {
             (USERS, ""),
             (USERS, "zoë"),
             ("UNIFI_MCP_APPROVAL_PENDING_TTL_SECONDS", "0"),
-            ("UNIFI_MCP_APPROVAL_ONCE_TTL_SECONDS", "3601"),
+            ("UNIFI_MCP_APPROVAL_ONCE_TTL_SECONDS", "0"),
+            ("UNIFI_MCP_APPROVAL_MAX_HELD_BYTES", "0"),
         ] {
             assert!(load(variable, value).is_err(), "{variable}={value:?}");
         }
@@ -1081,7 +1092,8 @@ mod tests {
         assert!(matches!(
             Settings::from_environment(&username_only),
             Err(SettingsError::SecretEnvironment(
-                "UNIFI_MCP_PROTECT_PASSWORD"
+                "UNIFI_MCP_PROTECT_PASSWORD",
+                _
             ))
         ));
 
@@ -1148,7 +1160,8 @@ mod tests {
         assert!(matches!(
             Settings::from_environment(&environment),
             Err(SettingsError::SecretEnvironment(
-                "UNIFI_MCP_GATEWAY_BEARER_CURRENT"
+                "UNIFI_MCP_GATEWAY_BEARER_CURRENT",
+                _
             ))
         ));
     }
@@ -1185,7 +1198,8 @@ mod tests {
         assert!(matches!(
             Settings::from_environment(&missing_key),
             Err(SettingsError::SecretEnvironment(
-                "UNIFI_MCP_CONTROLLER_API_KEY"
+                "UNIFI_MCP_CONTROLLER_API_KEY",
+                _
             ))
         ));
 
@@ -1261,47 +1275,23 @@ mod tests {
     }
 
     #[test]
-    fn oversized_ca_bundles_fail_closed_on_the_bounded_read() {
-        let path =
-            std::env::temp_dir().join(format!("unifi-mcp-ca-test-{}.pem", std::process::id()));
-        std::fs::write(&path, vec![b'-'; 80 * 1024]).expect("write CA fixture");
-        let path_value = path.to_str().expect("utf-8 path").to_owned();
-        let custom = move |variable: &'static str| match variable {
-            "UNIFI_MCP_CONTROLLER_TLS" => Ok("custom-ca".to_owned()),
-            "UNIFI_MCP_CONTROLLER_CA_FILE" => Ok(path_value.clone()),
-            other => complete_environment(other),
-        };
-        let result = Settings::from_environment(&custom);
-        std::fs::remove_file(&path).expect("remove CA fixture");
-        assert!(matches!(
-            result,
-            Err(SettingsError::Invalid {
-                variable: "UNIFI_MCP_CONTROLLER_CA_FILE",
-                ..
-            })
-        ));
-    }
-
-    #[test]
     fn environment_secrets_are_bounded_nonempty_and_preserve_values() {
         let valid = validate_secret("TEST_SECRET", " secret-value ".into()).expect("valid secret");
         assert_eq!(valid.as_str(), " secret-value ");
-        for value in [String::new(), "x".repeat(MAXIMUM_SECRET_BYTES + 1)] {
-            assert!(matches!(
-                validate_secret("TEST_SECRET", value),
-                Err(SettingsError::SecretEnvironment("TEST_SECRET"))
-            ));
-        }
+        assert!(matches!(
+            validate_secret("TEST_SECRET", String::new()),
+            Err(SettingsError::SecretEnvironment("TEST_SECRET", _))
+        ));
     }
 
     #[test]
     fn bounded_numbers_accept_only_the_inclusive_contract() {
         assert_eq!(
-            parse_number_value("TEST_NUMBER", None, 20_u64, 1, 120).expect("default"),
+            parse_number_value("TEST_NUMBER", None, 20_u64, 1).expect("default"),
             20
         );
-        for invalid in ["0", "121", "not-a-number"] {
-            assert!(parse_number_value("TEST_NUMBER", Some(invalid), 20_u64, 1, 120).is_err());
+        for invalid in ["0", "not-a-number"] {
+            assert!(parse_number_value("TEST_NUMBER", Some(invalid), 20_u64, 1).is_err());
         }
     }
 

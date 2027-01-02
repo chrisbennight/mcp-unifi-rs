@@ -33,17 +33,17 @@ quiet windows, closure, failure, and count or byte limits separately.
 
 ## Crates
 
-- **`unifi-api`** — bounded HTTP clients for both UniFi API generations,
+- **`unifi-api`** — HTTP clients for both UniFi API generations,
   compact response models, complete source records, and per-controller
   capability detection
   (application version, and whether the firewall is zone-based). Consumers can
   always distinguish "unsupported on this console" from an empty result.
 - **`unifi-mcp`** — everything model-visible: typed flat parameter structs
-  rejecting unknown fields, normalized bounded responses, the executable tool
+  rejecting unknown fields, normalized responses, the executable tool
   registry with MCP annotations, dispatch, and mutation
   handling (preview/confirm, read-back verification).
 - **`unifi-server`** — environment configuration, gateway or direct bearer
-  authentication, bounded stdio, the stateless Streamable HTTP mount, `/healthz`, the
+  authentication, stdio, the stateless Streamable HTTP mount, `/healthz`, the
   `--healthcheck` probe, and gateway manifest emission.
 
 ## Tool surface
@@ -212,29 +212,14 @@ capability limits.
 
 | Bound | Value | Applies to | Contract | Signal / recovery | Rationale |
 |---|---|---|---|---|---|
-| Search page count | positive, default 50 | clients/devices/events search | caller-paged | `totalMatches`, `nextOffset`; genuine inventory and event scans remain signaled | caller selects rows within existing byte and scan budgets |
-| Search filter length | 128 UTF-8 bytes | compact search filters | fail-loud | input error; surrounding whitespace normalized | bounds local matching work; complete inventory reads have their own typed filters |
-| Voucher creation request | native API field ranges; complete serialized body at most 1 MiB | vouchers_create | fail-loud before controller access | error names the invalid native field or request bound | labels are forwarded unchanged; count and bandwidth fields match the upstream contract |
+| Search page count | positive, default 50 | clients/devices/events search | caller-paged | `totalMatches`, `nextOffset`; event scans remain signaled | caller selects rows |
+| Voucher creation request | native API field ranges | vouchers_create | fail-loud before controller access | error names the invalid native field | labels are forwarded unchanged; count and bandwidth fields match the upstream contract |
 | Structured content formatting target | 48 KiB | formatters that move large fields to labeled MCP content | complete values preserved | `...InContent` flags locate moved fields; structured results may exceed the target | avoids repeating large values in structured and text content |
-| Device inventory scan | 1000 rows | compact device searches and AP name joins | signaled | `inventoryTruncated`; complete inventory reads remain caller-pageable | bounds diagnostic scans and joining work |
-| Firewall zone scan | 400 rows per call | firewall_read | signaled + continuable | `sectionsTruncated`; continue with `section: zones` and `sectionOffset` from `nextSectionOffset` | ceiling-limited section still fits the budget |
-| Firewall policy scan | 200 rows per call | firewall_read | signaled + continuable | `sectionsTruncated`; continue with `section: policies` and `sectionOffset` from `nextSectionOffset` | full policy rows near the budget at this count |
-| AP detail scan | 16 devices | wifi_diagnose | signaled | `accessPointsTruncated`; client-carrying devices scanned first | one upstream call per device makes this the fan-out bound of the whole surface. Complete adopted-device inventory pages remain available through `network_inventory_list` |
-| Rogue AP list | 100 rows | wifi_diagnose | signaled | `rogueApsTruncated`; `network_source_read` pages complete neighboring AP records | bounds diagnostic output; omissions are explicitly signaled |
-| Weak-client list | 50 rows | wifi_diagnose | declared top-N | "the 50 weakest, worst first" is the contract | diagnosis needs the worst cases, not a census |
-| Port table | 128 rows | devices_status, devices_ports, per device | signaled | `portsTruncated` | bounds the compact status and port diagnostic tables; complete device statistics remain available |
-| Radio table | 16 rows | devices_status, wifi_diagnose | signaled | `radiosTruncated` | bounds the compact diagnostic table; complete source records remain available |
-| Recent client events | 20 rows | clients_context | signaled | `recentEventsTruncated` when more matches were omitted | context summarizes the bounded site-wide scan |
-| Client-event scan | 200 rows over 24 hours | clients_context | signaled | `recentEventsTruncated` when controller totals exceed the scan | one bounded system-log page balances freshness against fan-out |
-| AP-name join | inherits device inventory scan | clients_search, clients_context | signaled | `apLookupTruncated`; wifi_diagnose folds it into `accessPointsTruncated` | a join can only be as complete as its scan |
-| Event fetch window | 1000 system logs | events_search | signaled | `fetchWindowTruncated`; `events_read` pages complete source records | bounds compact search work |
-| Protect event page | positive request, effective at most 999 rows plus one lookahead, default 50 | protect_events | caller-paged | `nextCursor` freezes the window and filters, then advances by a time key without splitting an equal-timestamp group; an oversized group fails loudly | each call stays within the response budget and never presents a bounded prefix as complete |
-| Protect event window | positive relative hours or ordered fixed bounds, default latest 24 h | protect_events | caller-windowed | ordered bounds required; name resolution may read inventory first; controller responses determine retained history | row and transport bounds limit each call |
-| Event message text | 256 chars | events_search, clients_context | marked | `…` appended only when cut | one line of context, never a silent excerpt |
+| Event scan | newest rows of the window, default 1000, set by `UNIFI_MCP_EVENT_SCAN_ROWS` | events_search, clients_context | signaled | `fetchWindowTruncated` or `recentEventsTruncated`; `events_read` pages complete source records | reading a busy window in full takes longer than the request deadline |
+| Protect event page | positive request, effective at most 999 rows plus one lookahead, default 50 | protect_events | caller-paged | `nextCursor` freezes the window and filters, then advances by a time key without splitting an equal-timestamp group; an oversized group fails loudly | each call never presents a bounded prefix as complete |
+| Protect event window | positive relative hours or ordered fixed bounds, default latest 24 h | protect_events | caller-windowed | ordered bounds required; name resolution may read inventory first; controller responses determine retained history | the row count limits each call |
 | Overview event counts | two one-row queries over 24 hours | network_overview | controller totals | `recentEvents` gives the window, total, and HIGH/VERY_HIGH count | response totals avoid count saturation; the two reads are not atomic |
-| Network event window | positive hours, default 24 | events_search | caller-chosen | ordered bounds; events_read provides complete controller pages | page and transport bounds limit each call |
-| WAN report window | positive hours or ordered hourly bounds, default 24 h | stats_query, traffic_read | caller-chosen | controller responses determine supported history | transport bounds limit each response |
-| Top applications | positive, default 10 | stats_query | caller-chosen | validated; `traffic_read` and `network_source_read` provide complete Activity and DPI source records | caller selects ranking output within the existing read budget |
-| Weak-signal floor | -100..-30 dBm, default -75 | wifi_diagnose | caller-chosen | validated | -75 dBm is the usual roaming threshold |
-| Transport response | 4 MiB | every upstream read | fail-loud | bounded-read error | protects the process from a hostile upstream |
-| Client id resolution scan | 1000 rows | guests_authorize | fail-loud | a scan that ended at its ceiling says the address may exist beyond it, rather than reporting it unknown | the client reads address clients by hardware address while the authorization endpoint needs the controller's own id |
+| Network event window | positive hours, default 24 | events_search | caller-chosen | ordered bounds; events_read provides complete controller pages | the page count limits each call |
+| WAN report window | positive hours or ordered hourly bounds, default 24 h | stats_query, traffic_read | caller-chosen | controller responses determine supported history | the caller chooses the window |
+| Top applications | positive, default 10 | stats_query | caller-chosen | validated; `traffic_read` and `network_source_read` provide complete Activity and DPI source records | caller selects ranking output |
+| Weak-signal floor | default -75 dBm | wifi_diagnose | caller-chosen | lists every client below it, weakest first | -75 dBm is the usual roaming threshold |

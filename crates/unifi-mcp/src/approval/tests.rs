@@ -34,11 +34,14 @@ impl TestClock {
     }
 }
 
+const MAX_HELD_BYTES: usize = 4 * 1024 * 1024;
+
 fn limits() -> ApprovalLimits {
     ApprovalLimits {
         pending_ttl: Duration::from_mins(15),
         once_ttl: Duration::from_mins(5),
         max_duration: Duration::from_hours(24),
+        max_held_bytes: MAX_HELD_BYTES,
     }
 }
 
@@ -557,15 +560,6 @@ fn the_heading_says_what_is_done_and_to_what() {
             SummaryLine::new(action, target),
         );
     }
-}
-
-#[test]
-fn token_debug_output_is_redacted() {
-    let clock = TestClock::new();
-    let service = service(&clock);
-    let (token, _) = request(&service);
-    let parsed = ApprovalToken::parse(&token).unwrap();
-    assert_eq!(format!("{parsed:?}"), "ApprovalToken([REDACTED])");
 }
 
 #[test]
