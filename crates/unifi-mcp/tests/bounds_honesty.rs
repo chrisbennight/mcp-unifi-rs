@@ -183,8 +183,20 @@ async fn large_port_and_radio_tables_are_complete() {
         .await
         .expect("status");
     let output = result.structured_content.expect("structured");
-    assert_eq!(output["ports"].as_array().expect("ports").len(), 129);
-    assert_eq!(output["radios"].as_array().expect("radios").len(), 17);
+    assert_eq!(
+        output["device"]["interfaces"]["ports"]
+            .as_array()
+            .expect("ports")
+            .len(),
+        129
+    );
+    assert_eq!(
+        output["device"]["interfaces"]["radios"]
+            .as_array()
+            .expect("radios")
+            .len(),
+        17
+    );
 }
 
 #[tokio::test]
@@ -355,8 +367,8 @@ async fn client_context_returns_every_matching_event() {
         .unwrap();
     assert!(result.get("recentEventsTruncated").is_none());
     assert_eq!(result["recentEvents"].as_array().unwrap().len(), 21);
-    assert_eq!(result["recentEvents"][0]["key"], "event-1");
-    assert_eq!(result["recentEvents"][19]["key"], "event-20");
+    assert_eq!(result["recentEvents"][0]["record"]["key"], "event-1");
+    assert_eq!(result["recentEvents"][19]["record"]["key"], "event-20");
 }
 
 #[tokio::test]
@@ -406,7 +418,13 @@ async fn a_large_diagnose_radio_table_is_complete() {
         .expect("diagnose");
     let output = result.structured_content.expect("structured");
     let ap = &output["accessPoints"][0];
-    assert_eq!(ap["radios"].as_array().expect("radios").len(), 17);
+    assert_eq!(
+        ap["device"]["interfaces"]["radios"]
+            .as_array()
+            .expect("radios")
+            .len(),
+        17
+    );
 }
 
 #[tokio::test]

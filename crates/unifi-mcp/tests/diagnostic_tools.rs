@@ -267,22 +267,21 @@ async fn wifi_diagnose_summarizes_access_points_weak_clients_and_rogues() {
     // with zero load, and the radio-less switch is excluded.
     let aps = output["accessPoints"].as_array().expect("aps");
     assert_eq!(aps.len(), 2);
-    assert_eq!(aps[0]["name"], "Living Room AP");
+    assert_eq!(aps[0]["device"]["name"], "Living Room AP");
     assert_eq!(aps[0]["clients"], 2);
     assert_eq!(aps[0]["weakClients"], 1);
-    assert_eq!(aps[0]["radios"][0]["channel"], 44);
-    assert_eq!(aps[1]["name"], "Bedroom AP");
+    assert_eq!(aps[0]["device"]["interfaces"]["radios"][0]["channel"], 44);
+    assert_eq!(aps[1]["device"]["name"], "Bedroom AP");
     assert_eq!(aps[1]["clients"], 0);
     // The weakest clients rank worst first, including the below-threshold
     // client that reports no access point at all.
     let weak = output["weakClients"].as_array().expect("weak");
     assert_eq!(weak.len(), 2);
-    assert_eq!(weak[0]["name"], "orphan");
-    assert_eq!(weak[0]["signalDbm"], -85);
-    assert!(weak[0].get("apName").is_none() || weak[0]["apName"].is_null());
-    assert_eq!(weak[1]["name"], "laptop");
-    assert_eq!(weak[1]["apName"], "Living Room AP");
-    assert_eq!(output["rogueAps"][0]["ssid"], "NeighborNet");
+    assert_eq!(weak[0]["hostname"], "orphan");
+    assert_eq!(weak[0]["signal"], -85);
+    assert_eq!(weak[1]["hostname"], "laptop");
+    assert_eq!(weak[1]["ap_mac"], aps[0]["device"]["macAddress"]);
+    assert_eq!(output["rogueAps"][0]["essid"], "NeighborNet");
 }
 
 #[tokio::test]
@@ -332,8 +331,8 @@ async fn events_search_windows_filters_and_paginates() {
         .expect("search");
     let output = result.structured_content.expect("structured");
     assert_eq!(output["totalMatches"], 3);
-    assert_eq!(output["rows"][0]["key"], "EVT_WU_Roam");
-    assert_eq!(output["rows"][1]["severity"], "HIGH");
+    assert_eq!(output["rows"][0]["record"]["key"], "EVT_WU_Roam");
+    assert_eq!(output["rows"][1]["record"]["severity"], "HIGH");
     assert_eq!(output["rows"][0]["message"], "laptop roamed");
     assert!(output.get("fetchWindowTruncated").is_none());
 
@@ -347,7 +346,7 @@ async fn events_search_windows_filters_and_paginates() {
         .expect("category search");
     let output = result.structured_content.expect("structured");
     assert_eq!(output["totalMatches"], 1);
-    assert_eq!(output["rows"][0]["key"], "EVT_GW_WANTransition");
+    assert_eq!(output["rows"][0]["record"]["key"], "EVT_GW_WANTransition");
 
     let result = handler
         .call(
@@ -361,7 +360,10 @@ async fn events_search_windows_filters_and_paginates() {
         .expect("client search");
     let output = result.structured_content.expect("structured");
     assert_eq!(output["totalMatches"], 1);
-    assert_eq!(output["rows"][0]["clientMac"], "aa:bb:cc:dd:ee:01");
+    assert_eq!(
+        output["rows"][0]["record"]["parameters"]["CLIENT"]["id"],
+        "aa:bb:cc:dd:ee:01"
+    );
 
     // Severity is filtered by the controller before the bounded read.
     let result = handler
@@ -373,7 +375,7 @@ async fn events_search_windows_filters_and_paginates() {
         .expect("severity search");
     let output = result.structured_content.expect("structured");
     assert_eq!(output["totalMatches"], 1);
-    assert_eq!(output["rows"][0]["key"], "EVT_IPS_IpsAlert");
+    assert_eq!(output["rows"][0]["record"]["key"], "EVT_IPS_IpsAlert");
 
     // Pagination walks the three-row result one row at a time in
     // time order, and the final page reports no continuation.
@@ -394,7 +396,7 @@ async fn events_search_windows_filters_and_paginates() {
         assert_eq!(output["totalMatches"], 3);
         let rows = output["rows"].as_array().expect("rows");
         assert_eq!(rows.len(), 1);
-        seen_keys.push(rows[0]["key"].as_str().expect("key").to_owned());
+        seen_keys.push(rows[0]["record"]["key"].as_str().expect("key").to_owned());
         match output.get("nextOffset") {
             Some(next) => offset = next.as_u64().expect("offset"),
             None => break,

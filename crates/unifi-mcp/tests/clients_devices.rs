@@ -261,7 +261,7 @@ async fn clients_search_filters_paginates_and_resolves_ap_names() {
     let server = console_fixture().await;
     let handler = handler_for(&server);
 
-    // SSID filter with concise detail: identity plus the resolved AP name.
+    // SSID filter: the complete record plus the resolved access point name.
     let result = handler
         .call(
             &call("clients_search", &serde_json::json!({"ssid": "homenet"})),
@@ -272,9 +272,9 @@ async fn clients_search_filters_paginates_and_resolves_ap_names() {
     let output = result.structured_content.expect("structured");
     assert_eq!(output["totalMatches"], 1);
     assert_eq!(output["clients"][0]["hostname"], "laptop");
-    assert_eq!(output["clients"][0]["connection"], "wireless");
-    assert_eq!(output["clients"][0]["apName"], "Living Room AP");
-    assert!(output["clients"][0].get("signalDbm").is_none());
+    assert_eq!(output["clients"][0]["is_wired"], false);
+    assert_eq!(output["clients"][0]["signal"], -52);
+    assert_eq!(output["accessPointNames"][AP_MAC], "Living Room AP");
 
     // Wired filter never needs the device inventory.
     let result = handler
@@ -305,8 +305,7 @@ async fn clients_search_filters_paginates_and_resolves_ap_names() {
     let output = result.structured_content.expect("structured");
     assert_eq!(output["totalMatches"], 2);
 
-    // An unfiltered search reports the omitted type as unknown, never a
-    // fabricated one.
+    // A connection type the controller leaves out is not invented.
     let result = handler
         .call(
             &call("clients_search", &serde_json::json!({"query": "mystery"})),
@@ -315,16 +314,12 @@ async fn clients_search_filters_paginates_and_resolves_ap_names() {
         .await
         .expect("unknown search");
     let output = result.structured_content.expect("structured");
-    assert_eq!(output["clients"][0]["connection"], "unknown");
+    assert!(output["clients"][0].get("is_wired").is_none());
 
-    // Full detail exposes association fields; pagination reports the next
-    // offset over the name-sorted result.
+    // Pagination reports the next offset over the name-sorted result.
     let result = handler
         .call(
-            &call(
-                "clients_search",
-                &serde_json::json!({"detail": "full", "limit": 1}),
-            ),
+            &call("clients_search", &serde_json::json!({"limit": 1})),
             None,
         )
         .await
@@ -333,8 +328,7 @@ async fn clients_search_filters_paginates_and_resolves_ap_names() {
     assert_eq!(output["totalMatches"], 4);
     assert_eq!(output["nextOffset"], 1);
     assert_eq!(output["clients"][0]["hostname"], "laptop");
-    assert_eq!(output["clients"][0]["signalDbm"], -52);
-    assert_eq!(output["clients"][0]["fixedIp"], "192.168.1.50");
+    assert_eq!(output["clients"][0]["fixed_ip"], "192.168.1.50");
 }
 
 #[tokio::test]
@@ -350,16 +344,16 @@ async fn clients_context_returns_one_client_with_its_events() {
         .await
         .expect("context");
     let output = result.structured_content.expect("structured");
-    assert_eq!(output["mac"], LAPTOP_MAC);
-    assert_eq!(output["ssid"], "HomeNet");
+    assert_eq!(output["client"]["mac"], LAPTOP_MAC);
+    assert_eq!(output["client"]["essid"], "HomeNet");
     assert_eq!(output["apName"], "Living Room AP");
-    assert_eq!(output["useFixedIp"], true);
-    assert_eq!(output["signalDbm"], -52);
+    assert_eq!(output["client"]["use_fixedip"], true);
+    assert_eq!(output["client"]["signal"], -52);
     // Only this client's events, matched case-insensitively, newest first.
     let events = output["recentEvents"].as_array().expect("events");
     assert_eq!(events.len(), 2);
-    assert_eq!(events[0]["key"], "EVT_WU_Roam");
-    assert_eq!(events[1]["key"], "EVT_WU_Connected");
+    assert_eq!(events[0]["record"]["key"], "EVT_WU_Roam");
+    assert_eq!(events[1]["record"]["key"], "EVT_WU_Connected");
 
     // An ambiguous or unknown selector is a caller error.
     let error = handler
@@ -373,7 +367,7 @@ async fn clients_context_returns_one_client_with_its_events() {
 }
 
 #[tokio::test]
-async fn devices_search_and_status_summarize_the_inventory() {
+async fn devices_search_and_status_return_complete_records() {
     let server = console_fixture().await;
     let statistics_failure = format!(
         "statistics read unavailable: {}controller-stats-detail",
@@ -434,9 +428,10 @@ async fn devices_search_and_status_summarize_the_inventory() {
         .await
         .expect("device status");
     let output = result.structured_content.expect("structured");
-    assert_eq!(output["state"], "ONLINE");
-    assert_eq!(output["ports"].as_array().expect("ports").len(), 2);
-    assert_eq!(output["ports"][0]["speedMbps"], 1000);
+    assert_eq!(output["device"]["state"], "ONLINE");
+    let ports = &output["device"]["interfaces"]["ports"];
+    assert_eq!(ports.as_array().expect("ports").len(), 2);
+    assert_eq!(ports[0]["speedMbps"], 1000);
     assert!(output.get("statistics").is_none());
     assert_eq!(
         output["statisticsError"],
@@ -487,8 +482,8 @@ async fn an_identifier_selector_is_never_shadowed_by_a_colliding_name() {
         .await
         .expect("mac selection");
     let output = result.structured_content.expect("structured");
-    assert_eq!(output["hostname"], "victim");
-    assert_eq!(output["mac"], "aa:bb:cc:dd:ee:10");
+    assert_eq!(output["client"]["hostname"], "victim");
+    assert_eq!(output["client"]["mac"], "aa:bb:cc:dd:ee:10");
 }
 
 #[tokio::test]
@@ -523,8 +518,8 @@ async fn rows_without_an_access_point_never_trigger_the_inventory_read() {
         .expect("legacy-only search");
     let output = result.structured_content.expect("structured");
     assert_eq!(output["totalMatches"], 2);
-    assert_eq!(output["clients"][0]["connection"], "unknown");
-    assert_eq!(output["clients"][1]["connection"], "wired");
+    assert!(output["clients"][0].get("is_wired").is_none());
+    assert_eq!(output["clients"][1]["is_wired"], true);
 }
 
 #[tokio::test]
@@ -557,24 +552,25 @@ async fn search_page_limits_and_nonnegative_offsets_are_enforced() {
 }
 
 #[tokio::test]
-async fn wired_counter_selection_preserves_missing_values_and_pagination() {
+async fn client_counters_keep_their_source_and_say_which_pair_applies() {
     let server = console_fixture().await;
+    let rows = serde_json::json!([
+        {"name":"a","mac":"aa:bb:cc:dd:ee:21","is_wired":true,"wired-rx_bytes":0,"wired-tx_bytes":20,"rx_bytes":99,"tx_bytes":99},
+        {"name":"b","mac":"aa:bb:cc:dd:ee:22","is_wired":true,"wired-rx_bytes":30,"tx_bytes":99},
+        {"name":"c","mac":"aa:bb:cc:dd:ee:23","is_wired":true,"rx_bytes":40,"tx_bytes":50},
+        {"name":"d","mac":"aa:bb:cc:dd:ee:24","is_wired":true},
+        {"name":"e","mac":"aa:bb:cc:dd:ee:25","is_wired":false,"rx_bytes":60,"tx_bytes":70,"wired-rx_bytes":99}
+    ]);
     Mock::given(method("GET"))
         .and(path("/proxy/network/api/s/default/stat/sta"))
-        .respond_with(ResponseTemplate::new(200).set_body_json(ok_envelope(&serde_json::json!([
-            {"name":"a","mac":LAPTOP_MAC,"is_wired":true,"wired-rx_bytes":0,"wired-tx_bytes":20,"rx_bytes":99,"tx_bytes":99},
-            {"name":"b","is_wired":true,"wired-rx_bytes":30,"tx_bytes":99},
-            {"name":"c","is_wired":true,"rx_bytes":40,"tx_bytes":50},
-            {"name":"d","is_wired":true},
-            {"name":"e","is_wired":false,"rx_bytes":60,"tx_bytes":70,"wired-rx_bytes":99,"wired-tx_bytes":99}
-        ])))).with_priority(1).mount(&server).await;
+        .respond_with(ResponseTemplate::new(200).set_body_json(ok_envelope(&rows)))
+        .with_priority(1)
+        .mount(&server)
+        .await;
     let handler = handler_for(&server);
     let output = handler
         .call(
-            &call(
-                "clients_search",
-                &serde_json::json!({"detail":"full","limit":2}),
-            ),
+            &call("clients_search", &serde_json::json!({"limit":2})),
             None,
         )
         .await
@@ -583,108 +579,61 @@ async fn wired_counter_selection_preserves_missing_values_and_pagination() {
         .expect("structured");
     assert_eq!(output["totalMatches"], 5);
     assert_eq!(output["nextOffset"], 2);
-    assert_eq!(output["clients"][0]["rxBytes"], 0);
-    assert_eq!(output["clients"][0]["txBytes"], 20);
-    assert_eq!(
-        output["clients"][0]["counterCoverage"]["status"],
-        "reported"
-    );
-    assert_eq!(output["clients"][1]["rxBytes"], 30);
-    assert!(output["clients"][1].get("txBytes").is_none());
-    assert_eq!(output["clients"][1]["counterCoverage"]["status"], "partial");
+    assert_eq!(output["clients"][0], rows[0]);
+    assert_eq!(output["clients"][1], rows[1]);
     assert!(
         output["counterSemantics"]["scope"]
             .as_str()
             .expect("scope")
             .contains("LAN versus WAN is not distinguished")
     );
-    let second = handler
-        .call(
-            &call(
-                "clients_search",
-                &serde_json::json!({"detail":"full","offset":2}),
-            ),
-            None,
-        )
-        .await
-        .expect("second page")
-        .structured_content
-        .expect("structured");
-    assert_eq!(second["clients"][0]["rxBytes"], 40);
-    assert_eq!(second["clients"][0]["txBytes"], 50);
-    assert!(second["clients"][1].get("rxBytes").is_none());
-    assert_eq!(
-        second["clients"][1]["counterCoverage"]["status"],
-        "unavailable"
-    );
-    assert_eq!(second["clients"][2]["rxBytes"], 60);
-    assert_eq!(second["clients"][2]["txBytes"], 70);
-    let context = handler
-        .call(
-            &call("clients_context", &serde_json::json!({"client":LAPTOP_MAC})),
-            None,
-        )
-        .await
-        .expect("context")
-        .structured_content
-        .expect("structured");
-    assert_eq!(context["rxBytes"], 0);
-    assert_eq!(context["txBytes"], 20);
-    assert_eq!(
-        context["counterCoverage"],
-        output["clients"][0]["counterCoverage"]
-    );
-    assert_eq!(context["counterSemantics"], output["counterSemantics"]);
-    let compact = handler
-        .call(&call("clients_search", &serde_json::json!({})), None)
-        .await
-        .expect("compact")
-        .structured_content
-        .expect("structured");
-    assert!(compact.get("counterSemantics").is_none());
-    assert!(compact["clients"][0].get("counterCoverage").is_none());
-    assert!(compact["clients"][0].get("rxBytes").is_none());
+    for (client, status) in [
+        ("a", "reported"),
+        ("b", "partial"),
+        ("c", "reported"),
+        ("d", "unavailable"),
+        ("e", "reported"),
+    ] {
+        let context = handler
+            .call(
+                &call("clients_context", &serde_json::json!({"client":client})),
+                None,
+            )
+            .await
+            .expect("context")
+            .structured_content
+            .expect("structured");
+        assert_eq!(context["counterCoverage"]["status"], status, "{client}");
+        assert_eq!(context["counterSemantics"], output["counterSemantics"]);
+    }
 }
 
 #[tokio::test]
-async fn observed_network_traffic_fields_preserve_large_wired_and_wireless_counters() {
+async fn client_rows_equal_the_controller_records_whatever_their_types() {
     let observed: serde_json::Value =
         serde_json::from_str(include_str!("fixtures/network_10_6_106_traffic.json"))
             .expect("synthetic controller fixture");
+    let mut rows = observed["clients"]["data"].clone();
+    rows[0]["vlan"] = serde_json::json!("not a number");
+    rows[0]["note"] = serde_json::json!("");
+    rows[1]["futureField"] = serde_json::json!({"nested": [null, 1]});
     let server = console_fixture().await;
     Mock::given(method("GET"))
         .and(path("/proxy/network/api/s/default/stat/sta"))
-        .respond_with(ResponseTemplate::new(200).set_body_json(&observed["clients"]))
+        .respond_with(ResponseTemplate::new(200).set_body_json(ok_envelope(&rows)))
         .with_priority(1)
         .mount(&server)
         .await;
     let output = handler_for(&server)
-        .call(
-            &call("clients_search", &serde_json::json!({"detail":"full"})),
-            None,
-        )
+        .call(&call("clients_search", &serde_json::json!({})), None)
         .await
-        .expect("observed traffic shape")
+        .expect("client records")
         .structured_content
         .expect("structured");
-    let clients = output["clients"].as_array().expect("clients");
-    assert_eq!(clients.len(), 2);
-    for (connection, tx, rx, fields) in [
-        (
-            "wired",
-            5_000_000_000_000_u64,
-            2_800_000_000_000_u64,
-            "wired-tx_bytes, wired-rx_bytes",
-        ),
-        ("wireless", 1000, 16000, "tx_bytes, rx_bytes"),
-    ] {
-        let client = clients
-            .iter()
-            .find(|row| row["connection"] == connection)
-            .expect("connection");
-        assert_eq!(client["txBytes"], tx);
-        assert_eq!(client["rxBytes"], rx);
-        assert_eq!(client["counterCoverage"]["status"], "reported");
-        assert_eq!(client["counterCoverage"]["fields"], fields);
+    let returned = output["clients"].as_array().expect("clients");
+    let sent = rows.as_array().expect("rows");
+    assert_eq!(returned.len(), sent.len());
+    for row in sent {
+        assert!(returned.contains(row), "{row}");
     }
 }

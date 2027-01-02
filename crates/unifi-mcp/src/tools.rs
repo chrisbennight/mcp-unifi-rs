@@ -345,6 +345,7 @@ struct ClientContextOutput {
     counter_coverage: ClientCounterCoverage,
     counter_semantics: CounterSemantics,
     /// Complete controller record.
+    #[schemars(extend("type" = "object"))]
     client: Value,
     /// Name of the access point in the record's `ap_mac`.
     ap_name: Option<String>,
@@ -376,10 +377,12 @@ struct DevicesSearchOutput {
 #[serde(rename_all = "camelCase")]
 struct DeviceStatusOutput {
     /// Complete controller record, with port and radio tables.
+    #[schemars(extend("type" = "object"))]
     device: Value,
     /// Complete latest statistics record. Absent when that read fails, such as
     /// for an offline device; the device record remains authoritative.
     #[serde(skip_serializing_if = "Option::is_none")]
+    #[schemars(extend("type" = ["object", "null"]))]
     statistics: Option<Value>,
     /// Controller error from the optional statistics read, if that read failed.
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -493,6 +496,7 @@ struct ProtectDevicesStatusInput {
 #[serde(rename_all = "camelCase")]
 struct ProtectDevicesStatusOutput {
     kind: ProtectDeviceKind,
+    #[schemars(extend("type" = "object"))]
     device: Value,
 }
 
@@ -1925,9 +1929,11 @@ struct CameraView {
     connection: Option<CameraConnectionView>,
     /// Complete camera record from the official API.
     #[serde(skip_serializing_if = "Option::is_none")]
+    #[schemars(extend("type" = ["object", "null"]))]
     record: Option<Value>,
     /// Complete camera record from the optional local session.
     #[serde(skip_serializing_if = "Option::is_none")]
+    #[schemars(extend("type" = ["object", "null"]))]
     local_record: Option<Value>,
     /// The local record fields a status call named in `detailFields`.
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -2078,9 +2084,11 @@ struct RecorderView {
     storage: Option<RecorderStorageView>,
     enriched: bool,
     /// Complete recorder record from the official API.
+    #[schemars(extend("type" = "object"))]
     record: Value,
     /// Complete recorder record from the optional local session.
     #[serde(skip_serializing_if = "Option::is_none")]
+    #[schemars(extend("type" = ["object", "null"]))]
     local_record: Option<Value>,
 }
 
@@ -3543,6 +3551,7 @@ struct GuestStatusOutput {
     client: String,
     authorized: bool,
     /// Complete controller record of the connected client.
+    #[schemars(extend("type" = "object"))]
     record: Value,
 }
 
@@ -3777,6 +3786,7 @@ struct VouchersRevokeMatchingOutput {
 struct VoucherRevokeOutput {
     voucher_id: String,
     /// Complete controller record before the deletion.
+    #[schemars(extend("type" = "object"))]
     voucher: Value,
     applied: bool,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -3799,6 +3809,7 @@ struct VoucherRevokeOutput {
 #[serde(rename_all = "camelCase")]
 struct VoucherStatusOutput {
     /// Complete controller record, including the redeemable code.
+    #[schemars(extend("type" = "object"))]
     voucher: Value,
 }
 
@@ -4086,6 +4097,7 @@ struct WifiDiagnoseInput {
 #[serde(rename_all = "camelCase")]
 struct AccessPointHealth {
     /// Complete controller record, with the radio table.
+    #[schemars(extend("type" = "object"))]
     device: Value,
     /// Connected wireless clients associated to this access point.
     clients: u32,
@@ -4144,6 +4156,7 @@ struct EventRow {
     /// The record's message with its entity names filled in; untrusted.
     message: Option<String>,
     /// Complete controller record.
+    #[schemars(extend("type" = "object"))]
     record: Value,
 }
 
@@ -4716,7 +4729,7 @@ impl UnifiMcp {
         else {
             return self.run(spec, params).await;
         };
-        let refusal = match approval.check(spec, params, principal)? {
+        let refusal = match approval.check(spec, params, principal) {
             Check::Run(call, None) => return self.run(spec, &call).await,
             Check::Run(call, Some(guard)) => {
                 return unifi_api::with_submission_guard(guard, self.run(spec, &call)).await;
@@ -11003,7 +11016,10 @@ fn client_matches(
         && ssid.is_none_or(|ssid| {
             text(client, "essid").is_some_and(|essid| essid.to_lowercase() == ssid)
         })
-        && vlan.is_none_or(|vlan| client["vlan"] == vlan || client["vlan"] == vlan.to_string())
+        && vlan.is_none_or(|vlan| {
+            client["vlan"] == vlan
+                || text(client, "vlan").is_some_and(|value| value.parse() == Ok(vlan))
+        })
 }
 
 /// A connection filter matches only rows that state their type; rows with

@@ -160,6 +160,7 @@ pub(super) struct PortDiagnostics {
     #[schemars(default)]
     unrecognized_values: BTreeMap<&'static str, String>,
     /// The port exactly as the controller reported it.
+    #[schemars(extend("type" = "object"))]
     record: serde_json::Value,
 }
 
@@ -459,7 +460,15 @@ mod tests {
     use crate::registry::TOOL_REGISTRY;
 
     fn report(value: &Value) -> SwitchPortReport {
-        serde_json::from_value(value.clone()).expect("report")
+        let mut report: SwitchPortReport = serde_json::from_value(value.clone()).expect("report");
+        for (port, record) in report
+            .port_table
+            .iter_mut()
+            .zip(value["port_table"].as_array().expect("port table"))
+        {
+            port.record = record.clone();
+        }
+        report
     }
 
     /// The gateway validates every result against the published output

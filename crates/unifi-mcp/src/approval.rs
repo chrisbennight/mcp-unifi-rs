@@ -880,12 +880,12 @@ impl ApprovalService {
         spec: &ToolSpec,
         params: &CallToolRequestParams,
         caller: Option<&IdentityPrincipal>,
-    ) -> Result<Check, McpError> {
+    ) -> Check {
         let mut call = params.clone();
         let arguments = call.arguments.get_or_insert_default();
         let token = arguments.remove(TOKEN_ARGUMENT);
         let confirmed = arguments.get("confirm") == Some(&Value::Bool(true));
-        Ok(match token {
+        match token {
             _ if !confirmed => Check::Run(call, None),
             None => Check::Ask(call),
             Some(token) => match self.admit(
@@ -902,7 +902,7 @@ impl ApprovalService {
                 }
                 Err(refusal) => Check::Refuse(refusal),
             },
-        })
+        }
     }
 
     /// Create the pending request for a confirmed call.

@@ -321,7 +321,7 @@ async fn direct_transport_previews_writes_and_returns_wifi_passphrase() {
     )
     .await;
     assert_eq!(
-        response["result"]["structuredContent"]["wlans"][0]["passphrase"],
+        response["result"]["structuredContent"]["wlans"][0]["x_passphrase"],
         "synthetic-wifi-passphrase",
         "{response}"
     );

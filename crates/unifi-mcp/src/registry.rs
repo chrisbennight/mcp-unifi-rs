@@ -475,37 +475,36 @@ pub const TOOL_REGISTRY: &[ToolSpec] = &[
         "network_overview",
         "One bounded controller snapshot: application version, per-subsystem \
          health, 24-hour system-log totals, and device and client totals. Cheap enough \
-         for monitoring loops; never returns raw controller records.",
+         for monitoring loops.",
     ),
     read_spec(
         ToolKind::ClientsSearch,
         "clients_search",
         "Find currently connected clients by name, hostname, MAC, IP, SSID, \
-         VLAN, or wired/wireless, with pagination and a concise or full \
-         detail level. Returns semantic fields such as hostnames and access \
-         point names, never raw controller records.",
+         VLAN, or wired/wireless, with pagination. Returns each complete \
+         controller record and the names of the access points.",
     ),
     read_spec(
         ToolKind::ClientsContext,
         "clients_context",
-        "One connected client end to end: identity, connection and access \
-         point, signal, addressing including fixed-IP, usage, and its recent \
-         controller events, selected by MAC, name, or hostname.",
+        "One connected client end to end: the complete controller record, \
+         the access point name, and its recent controller events, selected \
+         by MAC, name, or hostname.",
     ),
     read_spec(
         ToolKind::DevicesSearch,
         "devices_search",
         "Find adopted devices by name, model, MAC, or IP, optionally filtered \
-         by state, with pagination. Returns the bounded inventory row per \
-         device, never the raw controller record.",
+         by state, with pagination. Returns each complete controller record.",
     ),
     read_spec(
         ToolKind::DevicesStatus,
         "devices_status",
-        "One device's bounded status: identity, state, firmware, uptime, CPU \
-         and memory utilization, uplink rates, and summarized port and radio \
-         tables, selected by id, MAC, or name. Per-port counters, PoE power, \
-         and optical module readings come from devices_ports.",
+        "One device's complete controller record with its port and radio \
+         tables, and its latest statistics such as uptime, CPU and memory \
+         use and uplink rates, selected by id, MAC, or name. Per-port \
+         counters, PoE power, and optical module readings come from \
+         devices_ports.",
     ),
     read_spec(
         ToolKind::DevicesPorts,
@@ -515,7 +514,8 @@ pub const TOOL_REGISTRY: &[ToolSpec] = &[
          and amps with the device's PoE budget and draw, and optical module \
          identity with receive and transmit power, temperature, voltage, bias \
          current and fault flags. Values a device or module does not report \
-         are omitted, never zero; some modules report presence only. Counters \
+         are omitted, never zero; some modules report presence only. Each port \
+         also carries its complete controller record. Counters \
          are cumulative since the device last reset. Filter with onlyProblems \
          or sfpOnly. Requires the local session credential.",
     ),
@@ -527,8 +527,8 @@ pub const TOOL_REGISTRY: &[ToolSpec] = &[
     sensitive_read_spec(
         ToolKind::FirewallRead,
         "firewall_read",
-        "The normalized firewall audit view: zone-based zones and policies \
-         with their match semantics, plus port forwards, traffic rules, and \
+        "The firewall audit view: complete controller records of zone-based \
+         zones and policies, port forwards, traffic rules, and \
          traffic routes. An unsupported zone API returns the original \
          controller rejection. Port forwards, traffic rules and traffic routes \
          remain readable on either generation. Narrow with section.",
@@ -537,9 +537,9 @@ pub const TOOL_REGISTRY: &[ToolSpec] = &[
         ToolKind::CamerasSearch,
         "cameras_search",
         "Cameras on the Protect console by id, name, reported state, hardware \
-         model, or functional class. Public inventory is enriched with bounded \
-         local device, connection, recording, audio, and feature state when a \
-         local session is configured. Paged and bounded. Hardware-model and \
+         model, or functional class. Returns the complete official record and, when \
+         a local session is configured, the complete local record with \
+         device, connection, recording, audio, and feature state. Paged. Hardware-model and \
          class filters fail explicitly when their source is unavailable. A \
          missing Protect integration API returns the original controller error.",
     ),
@@ -547,10 +547,10 @@ pub const TOOL_REGISTRY: &[ToolSpec] = &[
         ToolKind::CamerasStatus,
         "cameras_status",
         "One camera on the Protect console, selected by id or exact reported \
-         display name. Public identity and state remain authoritative; bounded \
-         local enrichment supplies hardware, connection, firmware, recording, \
-         audio, and feature facts. Request includeDetails for the complete local
-         camera record or detailFields for selected original fields. Use
+         display name. Returns the complete official record and, when a \
+         local session is configured, the complete local record with hardware, \
+         connection, firmware, recording, audio, and feature facts. Request \
+         detailFields for selected local fields only. Use \
          cameras_snapshot to fetch an image.",
     ),
     sensitive_read_spec(
@@ -742,7 +742,7 @@ pub const TOOL_REGISTRY: &[ToolSpec] = &[
         "protect_events",
         "Search historical Protect detections in a bounded window, filtered \
          by camera or detection kind, newest first with pagination. Returns \
-         compact event facts, or the controller's complete event records when includeDetails is true. Use protect_event_thumbnail to fetch an event image.",
+         the controller's complete event records, or only the fields named in detailFields. Use protect_event_thumbnail to fetch an event image.",
     ),
     sensitive_read_spec(
         ToolKind::ProtectEventThumbnail,
@@ -757,22 +757,22 @@ pub const TOOL_REGISTRY: &[ToolSpec] = &[
     read_spec(
         ToolKind::WifiDiagnose,
         "wifi_diagnose",
-        "One bounded wireless health snapshot: per-access-point radios and \
-         client load, the weakest-signal clients with their access points, \
+        "One wireless health snapshot: each access point's complete record \
+         and client load, the weakest-signal clients with their access points, \
          and neighboring rogue access points. The place to start on \
          slow-wifi questions.",
     ),
     read_spec(
         ToolKind::EventsSearch,
         "events_search",
-        "Search Network system logs in one bounded \
+        "Search Network system logs in one \
          window, filtered by time, severity, category, or client MAC, newest first \
-         with pagination.",
+         with pagination. Returns each complete controller record with its readable message.",
     ),
     sensitive_read_spec(
         ToolKind::EventsRead,
         "events_read",
-        "Read a complete Network system-log page with fixed startMs/endMs, controller page and positive pageSize (default 100). Returns every original record and metadata field, including unknown parameters. Follow nextPage for additional pages; large pages remain in labeled MCP content. Use events_search for compact filtered summaries.",
+        "Read a complete Network system-log page with fixed startMs/endMs, controller page and positive pageSize (default 100). Returns every original record and metadata field, including unknown parameters. Follow nextPage for additional pages; large pages remain in labeled MCP content. Use events_search to filter records.",
     ),
     read_spec(
         ToolKind::StatsQuery,
@@ -790,7 +790,7 @@ pub const TOOL_REGISTRY: &[ToolSpec] = &[
     sensitive_read_spec(
         ToolKind::NetworksRead,
         "networks_read",
-        "Configured networks and wireless networks: VLANs, subnets, DHCP \
+        "Complete controller records of networks and wireless networks: VLANs, subnets, DHCP \
          scopes, SSIDs, security modes, RADIUS profile ids, and controller-reported passphrases. \
          The result is sensitive and the gateway decides who can read it.",
     ),

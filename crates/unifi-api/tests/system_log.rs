@@ -172,12 +172,6 @@ async fn inconsistent_pages_and_invalid_records_fail_loudly() {
         response[key] = value;
         invalid_pages.push(response);
     }
-    let mut missing_timestamp = page();
-    missing_timestamp["data"][0]
-        .as_object_mut()
-        .unwrap()
-        .remove("timestamp");
-    invalid_pages.push(missing_timestamp);
     let mut oversized = page();
     oversized["data"]
         .as_array_mut()

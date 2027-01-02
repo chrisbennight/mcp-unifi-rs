@@ -385,14 +385,17 @@ async fn firewall_read_labels_a_zone_based_console() {
     );
     assert_eq!(output["zones"].as_array().expect("zones").len(), 2);
     assert_eq!(output["policies"][0]["action"], "ALLOW");
-    // The audit view carries what the policy governs, not just its name.
-    assert_eq!(output["policies"][0]["sourceZoneId"], "zone-internal");
-    assert_eq!(output["policies"][0]["sourcePort"], "1024-65535");
-    assert_eq!(output["policies"][0]["destinationZoneId"], "zone-external");
-    assert_eq!(output["policies"][0]["destinationPort"], "443");
+    // Each record arrives as the controller sent it.
+    assert_eq!(output["policies"][0]["source"]["zoneId"], "zone-internal");
+    assert_eq!(output["policies"][0]["source"]["port"], "1024-65535");
+    assert_eq!(
+        output["policies"][0]["destination"]["zoneId"],
+        "zone-external"
+    );
+    assert_eq!(output["policies"][0]["destination"]["port"], "443");
     assert_eq!(output["policies"][0]["index"], 3);
-    assert_eq!(output["portForwards"][0]["forwardPort"], "32400");
-    assert_eq!(output["trafficRules"][0]["matchingTarget"], "INTERNET");
+    assert_eq!(output["portForwards"][0]["fwd_port"], "32400");
+    assert_eq!(output["trafficRules"][0]["matching_target"], "INTERNET");
 }
 
 #[tokio::test]
@@ -427,8 +430,11 @@ async fn firewall_read_accepts_structured_action_protocol_scope_and_signed_order
         .expect("current API read")
         .structured_content
         .expect("structured");
-    assert_eq!(result["policies"][0]["action"], "ALLOW");
-    assert_eq!(result["policies"][0]["ipProtocolScope"], "IPV4_AND_IPV6");
+    assert_eq!(result["policies"][0]["action"]["type"], "ALLOW");
+    assert_eq!(
+        result["policies"][0]["ipProtocolScope"]["ipVersion"],
+        "IPV4_AND_IPV6"
+    );
     assert_eq!(result["policies"][0]["loggingEnabled"], true);
     assert_eq!(result["policies"][0]["index"], -10);
 }
@@ -509,11 +515,11 @@ async fn networks_read_returns_passphrases() {
         .expect("networks read");
     let output = result.structured_content.expect("structured");
     assert_eq!(output["networks"][0]["vlan"], 10);
-    assert_eq!(output["networks"][0]["dhcpStart"], "192.168.10.100");
-    assert_eq!(output["wlans"][0]["ssid"], "HomeNet");
-    assert_eq!(output["wlans"][0]["network"], "LAN");
-    assert_eq!(output["wlans"][0]["passphrase"], WIFI_PASSPHRASE);
-    assert_eq!(output["wlans"][0]["radiusProfileId"], "radius-office");
+    assert_eq!(output["networks"][0]["dhcpd_start"], "192.168.10.100");
+    assert_eq!(output["wlans"][0]["name"], "HomeNet");
+    assert_eq!(output["networkNames"]["net-1"], "LAN");
+    assert_eq!(output["wlans"][0]["x_passphrase"], WIFI_PASSPHRASE);
+    assert_eq!(output["wlans"][0]["radius_profile_id"], "radius-office");
     assert!(output.to_string().contains(WIFI_PASSPHRASE));
 }
 
@@ -533,7 +539,7 @@ async fn the_section_filter_narrows_the_response() {
     let output = result.structured_content.expect("structured");
     assert_eq!(output["networks"], serde_json::json!([]));
     // Name resolution still works in the narrowed section.
-    assert_eq!(output["wlans"][0]["network"], "LAN");
+    assert_eq!(output["networkNames"]["net-1"], "LAN");
 
     let result = handler
         .call(
@@ -561,7 +567,7 @@ async fn network_values_do_not_depend_on_identity_groups() {
             .await
             .expect("network values");
         let output = result.structured_content.expect("structured");
-        assert_eq!(output["wlans"][0]["passphrase"], WIFI_PASSPHRASE);
+        assert_eq!(output["wlans"][0]["x_passphrase"], WIFI_PASSPHRASE);
     }
 }
 
@@ -702,7 +708,7 @@ async fn narrowing_isolates_a_section_from_unrelated_endpoint_failures() {
         .expect("narrowed read");
     let output = result.structured_content.expect("structured");
     assert_eq!(output["section"], "portForwards");
-    assert_eq!(output["portForwards"][0]["forwardPort"], "32400");
+    assert_eq!(output["portForwards"][0]["fwd_port"], "32400");
 
     // The composite read returns what was read together with the failure.
     let output = handler
@@ -775,7 +781,7 @@ async fn a_generation_agnostic_narrowing_needs_no_integration_call() {
         .await
         .expect("narrowed read");
     let output = result.structured_content.expect("structured");
-    assert_eq!(output["portForwards"][0]["forwardPort"], "32400");
+    assert_eq!(output["portForwards"][0]["fwd_port"], "32400");
     assert!(output.get("generation").is_none());
     assert!(output.get("generationNote").is_none());
 

@@ -34,7 +34,7 @@ quiet windows, closure, failure, and count or byte limits separately.
 ## Crates
 
 - **`unifi-api`** — HTTP clients for both UniFi API generations,
-  compact response models, complete source records, and per-controller
+  complete source records, response models where a tool interprets values, and per-controller
   capability detection
   (application version, and whether the firewall is zone-based). Consumers can
   always distinguish "unsupported on this console" from an empty result.
@@ -184,8 +184,8 @@ A rejected call sends no write and returns an `approval.reason`: `pending`,
 `capacity` (too many pending requests), or `entropyUnavailable`. A request too
 large to display in full is rejected with `approval_not_showable`.
 
-The page displays every argument. Credentials show only as present with their
-length, and uploaded files as the length and SHA-256 of their base64 text.
+The page displays every argument in full, including credentials and uploaded
+text. An uploaded file that is not text shows its size and SHA-256.
 Requests are stored in memory, and decisions are logged with the approver's
 name.
 
@@ -221,5 +221,5 @@ capability limits.
 | Overview event counts | two one-row queries over 24 hours | network_overview | controller totals | `recentEvents` gives the window, total, and HIGH/VERY_HIGH count | response totals avoid count saturation; the two reads are not atomic |
 | Network event window | positive hours, default 24 | events_search | caller-chosen | ordered bounds; events_read provides complete controller pages | the page count limits each call |
 | WAN report window | positive hours or ordered hourly bounds, default 24 h | stats_query, traffic_read | caller-chosen | controller responses determine supported history | the caller chooses the window |
-| Top applications | positive, default 10 | stats_query | caller-chosen | validated; `traffic_read` and `network_source_read` provide complete Activity and DPI source records | caller selects ranking output |
+| Top applications | positive, all when omitted | stats_query | caller-chosen | validated; `traffic_read` and `network_source_read` provide complete Activity and DPI source records | caller selects ranking output |
 | Weak-signal floor | default -75 dBm | wifi_diagnose | caller-chosen | lists every client below it, weakest first | -75 dBm is the usual roaming threshold |

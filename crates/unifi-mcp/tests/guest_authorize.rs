@@ -406,8 +406,7 @@ async fn guest_status_reports_current_grant_and_usage() {
         .structured_content
         .expect("structured");
     assert_eq!(output["authorized"], true);
-    assert_eq!(output["authorization"]["dataUsageLimitMBytes"], 500);
-    assert_eq!(output["authorization"]["usage"]["bytes"], 10);
+    assert_eq!(output["record"], current);
 }
 
 #[tokio::test]
