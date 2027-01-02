@@ -52,6 +52,17 @@ pub struct SiteSummary {
     pub internal_reference: Option<String>,
 }
 
+/// Read an optional field that only adds detail. A value of another type is
+/// treated as absent here, so that it does not fail the whole record; the
+/// complete record returned beside the typed fields still holds it.
+pub(crate) fn value_or_absent<'de, D, T>(deserializer: D) -> Result<Option<T>, D::Error>
+where
+    D: serde::Deserializer<'de>,
+    T: serde::de::DeserializeOwned,
+{
+    serde_json::Value::deserialize(deserializer).map(|value| serde_json::from_value(value).ok())
+}
+
 /// Connected client detail from the official Integration API.
 #[derive(Debug, Clone, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -70,6 +81,7 @@ pub struct ClientAccess {
     #[serde(rename = "type")]
     pub kind: String,
     pub authorized: Option<bool>,
+    #[serde(default, deserialize_with = "value_or_absent")]
     pub authorization: Option<GuestAuthorization>,
 }
 

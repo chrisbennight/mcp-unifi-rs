@@ -2328,9 +2328,11 @@ async fn partial_local_inventory_never_turns_model_filter_into_a_false_empty_res
 }
 
 #[tokio::test]
-async fn a_blank_local_market_name_is_passed_on() {
+async fn blank_text_and_unexpected_types_are_passed_on() {
     let server = MockServer::start().await;
-    console_with(&server, sample_cameras()).await;
+    let mut cameras = sample_cameras();
+    cameras[2]["micVolume"] = serde_json::json!("loud");
+    console_with(&server, cameras.clone()).await;
     let mut bootstrap = sample_bootstrap();
     bootstrap["cameras"][2]["marketName"] = serde_json::json!("  ");
     bootstrap["cameras"][2]["recordingSettings"]["mode"] = serde_json::json!("future-mode");
@@ -2347,6 +2349,7 @@ async fn a_blank_local_market_name_is_passed_on() {
         .structured_content
         .expect("structured");
     assert_eq!(camera["hardwareModel"], "  ");
+    assert_eq!(camera["record"], cameras[2]);
     assert_eq!(camera["recordingMode"], "future-mode");
     assert!(camera.get("recordingConfigured").is_none());
     assert!(camera.get("recordingEnabled").is_none());

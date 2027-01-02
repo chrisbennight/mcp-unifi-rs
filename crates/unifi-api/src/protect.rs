@@ -127,16 +127,26 @@ pub struct ProtectCamera {
     pub state: String,
     /// Optional product type reported by some Integration API releases.
     #[serde(rename = "type")]
+    #[serde(default, deserialize_with = "crate::models::value_or_absent")]
     pub device_type: Option<String>,
+    #[serde(default, deserialize_with = "crate::models::value_or_absent")]
     pub guid: Option<String>,
+    #[serde(default, deserialize_with = "crate::models::value_or_absent")]
     pub mac: Option<String>,
+    #[serde(default, deserialize_with = "crate::models::value_or_absent")]
     pub is_mic_enabled: Option<bool>,
+    #[serde(default, deserialize_with = "crate::models::value_or_absent")]
     pub mic_volume: Option<u8>,
+    #[serde(default, deserialize_with = "crate::models::value_or_absent")]
     pub osd_settings: Option<ProtectOsdSettings>,
+    #[serde(default, deserialize_with = "crate::models::value_or_absent")]
     pub led_settings: Option<ProtectLedSettings>,
     pub lcd_message: Option<Value>,
+    #[serde(default, deserialize_with = "crate::models::value_or_absent")]
     pub video_mode: Option<String>,
+    #[serde(default, deserialize_with = "crate::models::value_or_absent")]
     pub hdr_type: Option<String>,
+    #[serde(default, deserialize_with = "crate::models::value_or_absent")]
     pub smart_detect_settings: Option<ProtectSmartDetectSettings>,
     /// Distinguishes an idle patrol from a console that did not report the
     /// field, so readback never claims a stopped patrol without evidence.
@@ -216,9 +226,11 @@ fn patrol_state<'de, D>(deserializer: D) -> Result<ProtectPatrolState, D::Error>
 where
     D: Deserializer<'de>,
 {
-    Ok(match Option::<u8>::deserialize(deserializer)? {
-        Some(slot) => ProtectPatrolState::Running(slot),
-        None => ProtectPatrolState::Stopped,
+    let value = Value::deserialize(deserializer)?;
+    Ok(match serde_json::from_value::<Option<u8>>(value) {
+        Ok(Some(slot)) => ProtectPatrolState::Running(slot),
+        Ok(None) => ProtectPatrolState::Stopped,
+        Err(_) => ProtectPatrolState::Unreported,
     })
 }
 

@@ -114,7 +114,8 @@ measurements, so `opticalReadingsReported` is false for them. Text the
 controller sends for a numeric field that is not a number, including a speed or
 counter, is returned in the port's `unrecognizedValues` (or the device-level
 `poe.unrecognizedValues`) rather than dropped or converted, and it does not
-prevent the other ports from being reported. `record` holds the complete
+prevent the other ports from being reported. Any other field of an unexpected
+type appears only in `record`. `record` holds the complete
 controller record of the port.
 
 Counters accumulate since the device last reset and are not rates.
