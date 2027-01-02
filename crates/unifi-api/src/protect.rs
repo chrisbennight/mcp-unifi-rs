@@ -331,41 +331,73 @@ impl<'de> Deserialize<'de> for ProtectBootstrap {
 pub struct ProtectLocalCamera {
     pub id: String,
     pub model_key: String,
+    #[serde(default, deserialize_with = "crate::models::value_or_absent")]
     pub guid: Option<String>,
+    #[serde(default, deserialize_with = "crate::models::value_or_absent")]
     pub mac: Option<String>,
+    #[serde(default, deserialize_with = "crate::models::value_or_absent")]
     pub name: Option<String>,
     #[serde(rename = "type")]
+    #[serde(default, deserialize_with = "crate::models::value_or_absent")]
     pub device_type: Option<String>,
+    #[serde(default, deserialize_with = "crate::models::value_or_absent")]
     pub market_name: Option<String>,
+    #[serde(default, deserialize_with = "crate::models::value_or_absent")]
     pub state: Option<String>,
+    #[serde(default, deserialize_with = "crate::models::value_or_absent")]
     pub firmware_version: Option<String>,
+    #[serde(default, deserialize_with = "crate::models::value_or_absent")]
     pub latest_firmware_version: Option<String>,
+    #[serde(default, deserialize_with = "crate::models::value_or_absent")]
     pub hardware_revision: Option<String>,
+    #[serde(default, deserialize_with = "crate::models::value_or_absent")]
     pub connected_since: Option<u64>,
+    #[serde(default, deserialize_with = "crate::models::value_or_absent")]
     pub last_seen: Option<u64>,
+    #[serde(default, deserialize_with = "crate::models::value_or_absent")]
     pub last_disconnect: Option<u64>,
+    #[serde(default, deserialize_with = "crate::models::value_or_absent")]
     pub uptime: Option<u64>,
+    #[serde(default, deserialize_with = "crate::models::value_or_absent")]
     pub is_updating: Option<bool>,
     #[serde(rename = "isDownloadingFW")]
+    #[serde(default, deserialize_with = "crate::models::value_or_absent")]
     pub is_downloading_fw: Option<bool>,
+    #[serde(default, deserialize_with = "crate::models::value_or_absent")]
     pub is_rebooting: Option<bool>,
+    #[serde(default, deserialize_with = "crate::models::value_or_absent")]
     pub is_restoring: Option<bool>,
+    #[serde(default, deserialize_with = "crate::models::value_or_absent")]
     pub is_attempting_to_connect: Option<bool>,
+    #[serde(default, deserialize_with = "crate::models::value_or_absent")]
     pub is_recording: Option<bool>,
+    #[serde(default, deserialize_with = "crate::models::value_or_absent")]
     pub is_mic_enabled: Option<bool>,
+    #[serde(default, deserialize_with = "crate::models::value_or_absent")]
     pub mic_volume: Option<u8>,
+    #[serde(default, deserialize_with = "crate::models::value_or_absent")]
     pub has_recordings: Option<bool>,
+    #[serde(default, deserialize_with = "crate::models::value_or_absent")]
     pub is_poor_network: Option<bool>,
+    #[serde(default, deserialize_with = "crate::models::value_or_absent")]
     pub video_mode: Option<String>,
     #[serde(rename = "is2K")]
+    #[serde(default, deserialize_with = "crate::models::value_or_absent")]
     pub is_2k: Option<bool>,
     #[serde(rename = "is4K")]
+    #[serde(default, deserialize_with = "crate::models::value_or_absent")]
     pub is_4k: Option<bool>,
+    #[serde(default, deserialize_with = "crate::models::value_or_absent")]
     pub is_third_party_camera: Option<bool>,
+    #[serde(default, deserialize_with = "crate::models::value_or_absent")]
     pub is_paired_with_ai_port: Option<bool>,
+    #[serde(default, deserialize_with = "crate::models::value_or_absent")]
     pub recording_settings: Option<ProtectRecordingSettings>,
+    #[serde(default, deserialize_with = "crate::models::value_or_absent")]
     pub feature_flags: Option<ProtectCameraFeatureFlags>,
+    #[serde(default, deserialize_with = "crate::models::value_or_absent")]
     pub wired_connection_state: Option<ProtectWiredConnectionState>,
+    #[serde(default, deserialize_with = "crate::models::value_or_absent")]
     pub wifi_connection_state: Option<ProtectWifiConnectionState>,
 }
 
@@ -373,6 +405,7 @@ pub struct ProtectLocalCamera {
 #[derive(Debug, Clone, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct ProtectRecordingSettings {
+    #[serde(default, deserialize_with = "crate::models::value_or_absent")]
     pub mode: Option<String>,
 }
 
@@ -381,17 +414,28 @@ pub struct ProtectRecordingSettings {
 #[derive(Debug, Clone, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct ProtectCameraFeatureFlags {
+    #[serde(default, deserialize_with = "crate::models::value_or_absent")]
     pub is_doorbell: Option<bool>,
+    #[serde(default, deserialize_with = "crate::models::value_or_absent")]
     pub has_mic: Option<bool>,
+    #[serde(default, deserialize_with = "crate::models::value_or_absent")]
     pub has_speaker: Option<bool>,
+    #[serde(default, deserialize_with = "crate::models::value_or_absent")]
     pub has_wifi: Option<bool>,
+    #[serde(default, deserialize_with = "crate::models::value_or_absent")]
     pub has_hdr: Option<bool>,
+    #[serde(default, deserialize_with = "crate::models::value_or_absent")]
     pub has_package_camera: Option<bool>,
+    #[serde(default, deserialize_with = "crate::models::value_or_absent")]
     pub has_smart_detect: Option<bool>,
+    #[serde(default, deserialize_with = "crate::models::value_or_absent")]
     pub has_led_status: Option<bool>,
+    #[serde(default, deserialize_with = "crate::models::value_or_absent")]
     pub can_optical_zoom: Option<bool>,
     #[serde(rename = "hasAutoICROnly")]
+    #[serde(default, deserialize_with = "crate::models::value_or_absent")]
     pub has_auto_icr_only: Option<bool>,
+    #[serde(default, deserialize_with = "crate::models::value_or_absent")]
     pub is_ptz: Option<bool>,
     #[serde(default)]
     pub smart_detect_types: Vec<String>,
@@ -403,6 +447,7 @@ pub struct ProtectCameraFeatureFlags {
 #[derive(Debug, Clone, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct ProtectWiredConnectionState {
+    #[serde(default, deserialize_with = "crate::models::value_or_absent")]
     pub phy_rate: Option<f64>,
 }
 
@@ -410,13 +455,21 @@ pub struct ProtectWiredConnectionState {
 #[derive(Debug, Clone, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct ProtectWifiConnectionState {
+    #[serde(default, deserialize_with = "crate::models::value_or_absent")]
     pub signal_quality: Option<i32>,
+    #[serde(default, deserialize_with = "crate::models::value_or_absent")]
     pub signal_strength: Option<i32>,
+    #[serde(default, deserialize_with = "crate::models::value_or_absent")]
     pub phy_rate: Option<f64>,
+    #[serde(default, deserialize_with = "crate::models::value_or_absent")]
     pub tx_rate: Option<f64>,
+    #[serde(default, deserialize_with = "crate::models::value_or_absent")]
     pub channel: Option<u16>,
+    #[serde(default, deserialize_with = "crate::models::value_or_absent")]
     pub frequency: Option<u32>,
+    #[serde(default, deserialize_with = "crate::models::value_or_absent")]
     pub experience: Option<String>,
+    #[serde(default, deserialize_with = "crate::models::value_or_absent")]
     pub connectivity: Option<String>,
 }
 
@@ -426,25 +479,43 @@ pub struct ProtectWifiConnectionState {
 pub struct ProtectLocalNvr {
     pub id: String,
     pub model_key: String,
+    #[serde(default, deserialize_with = "crate::models::value_or_absent")]
     pub guid: Option<String>,
+    #[serde(default, deserialize_with = "crate::models::value_or_absent")]
     pub mac: Option<String>,
+    #[serde(default, deserialize_with = "crate::models::value_or_absent")]
     pub name: Option<String>,
     #[serde(rename = "type")]
+    #[serde(default, deserialize_with = "crate::models::value_or_absent")]
     pub device_type: Option<String>,
+    #[serde(default, deserialize_with = "crate::models::value_or_absent")]
     pub market_name: Option<String>,
+    #[serde(default, deserialize_with = "crate::models::value_or_absent")]
     pub version: Option<String>,
     #[serde(rename = "ucoreVersion")]
+    #[serde(default, deserialize_with = "crate::models::value_or_absent")]
     pub ucore_version: Option<String>,
+    #[serde(default, deserialize_with = "crate::models::value_or_absent")]
     pub is_db_available: Option<bool>,
+    #[serde(default, deserialize_with = "crate::models::value_or_absent")]
     pub is_recording_disabled: Option<bool>,
+    #[serde(default, deserialize_with = "crate::models::value_or_absent")]
     pub is_recording_motion_only: Option<bool>,
+    #[serde(default, deserialize_with = "crate::models::value_or_absent")]
     pub disable_audio: Option<bool>,
+    #[serde(default, deserialize_with = "crate::models::value_or_absent")]
     pub is_recycling: Option<bool>,
+    #[serde(default, deserialize_with = "crate::models::value_or_absent")]
     pub corruption_state: Option<String>,
+    #[serde(default, deserialize_with = "crate::models::value_or_absent")]
     pub hard_drive_state: Option<String>,
+    #[serde(default, deserialize_with = "crate::models::value_or_absent")]
     pub last_drive_slow_event: Option<u64>,
+    #[serde(default, deserialize_with = "crate::models::value_or_absent")]
     pub camera_utilization: Option<u16>,
+    #[serde(default, deserialize_with = "crate::models::value_or_absent")]
     pub max_camera_capacity: Option<ProtectCameraCapacity>,
+    #[serde(default, deserialize_with = "crate::models::value_or_absent")]
     pub storage_stats: Option<ProtectStorageStats>,
 }
 
@@ -452,10 +523,13 @@ pub struct ProtectLocalNvr {
 #[derive(Debug, Clone, Deserialize)]
 pub struct ProtectCameraCapacity {
     #[serde(rename = "4K")]
+    #[serde(default, deserialize_with = "crate::models::value_or_absent")]
     pub four_k: Option<u16>,
     #[serde(rename = "2K")]
+    #[serde(default, deserialize_with = "crate::models::value_or_absent")]
     pub two_k: Option<u16>,
     #[serde(rename = "HD")]
+    #[serde(default, deserialize_with = "crate::models::value_or_absent")]
     pub hd: Option<u16>,
 }
 
@@ -463,41 +537,57 @@ pub struct ProtectCameraCapacity {
 #[derive(Debug, Clone, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct ProtectStorageStats {
+    #[serde(default, deserialize_with = "crate::models::value_or_absent")]
     pub capacity: Option<u64>,
+    #[serde(default, deserialize_with = "crate::models::value_or_absent")]
     pub remaining_capacity: Option<u64>,
+    #[serde(default, deserialize_with = "crate::models::value_or_absent")]
     pub utilization: Option<f64>,
+    #[serde(default, deserialize_with = "crate::models::value_or_absent")]
     pub recording_space: Option<ProtectStorageSpace>,
+    #[serde(default, deserialize_with = "crate::models::value_or_absent")]
     pub storage_distribution: Option<ProtectStorageDistribution>,
 }
 
 #[derive(Debug, Clone, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct ProtectStorageSpace {
+    #[serde(default, deserialize_with = "crate::models::value_or_absent")]
     pub total: Option<u64>,
+    #[serde(default, deserialize_with = "crate::models::value_or_absent")]
     pub used: Option<u64>,
+    #[serde(default, deserialize_with = "crate::models::value_or_absent")]
     pub available: Option<u64>,
 }
 
 #[derive(Debug, Clone, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct ProtectStorageDistribution {
+    #[serde(default, deserialize_with = "crate::models::value_or_absent")]
     pub recording_type_distributions: Option<Vec<ProtectRecordingTypeDistribution>>,
+    #[serde(default, deserialize_with = "crate::models::value_or_absent")]
     pub resolution_distributions: Option<Vec<ProtectResolutionDistribution>>,
 }
 
 #[derive(Debug, Clone, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct ProtectRecordingTypeDistribution {
+    #[serde(default, deserialize_with = "crate::models::value_or_absent")]
     pub recording_type: Option<String>,
+    #[serde(default, deserialize_with = "crate::models::value_or_absent")]
     pub size: Option<u64>,
+    #[serde(default, deserialize_with = "crate::models::value_or_absent")]
     pub percentage: Option<f64>,
 }
 
 #[derive(Debug, Clone, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct ProtectResolutionDistribution {
+    #[serde(default, deserialize_with = "crate::models::value_or_absent")]
     pub resolution: Option<String>,
+    #[serde(default, deserialize_with = "crate::models::value_or_absent")]
     pub size: Option<u64>,
+    #[serde(default, deserialize_with = "crate::models::value_or_absent")]
     pub percentage: Option<f64>,
 }
 
@@ -526,11 +616,14 @@ struct ProtectEventFields {
     #[serde(rename = "type")]
     kind: String,
     start: u64,
+    #[serde(default, deserialize_with = "crate::models::value_or_absent")]
     end: Option<u64>,
+    #[serde(default, deserialize_with = "crate::models::value_or_absent")]
     score: Option<u32>,
+    #[serde(default, deserialize_with = "crate::models::value_or_absent")]
     camera: Option<String>,
-    #[serde(default)]
-    smart_detect_types: Vec<String>,
+    #[serde(default, deserialize_with = "crate::models::value_or_absent")]
+    smart_detect_types: Option<Vec<String>>,
 }
 
 impl<'de> Deserialize<'de> for ProtectEvent {
@@ -546,7 +639,7 @@ impl<'de> Deserialize<'de> for ProtectEvent {
             end: fields.end,
             score: fields.score,
             camera: fields.camera,
-            smart_detect_types: fields.smart_detect_types,
+            smart_detect_types: fields.smart_detect_types.unwrap_or_default(),
             details,
         })
     }

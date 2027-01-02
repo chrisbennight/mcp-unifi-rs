@@ -2335,6 +2335,7 @@ async fn blank_text_and_unexpected_types_are_passed_on() {
     console_with(&server, cameras.clone()).await;
     let mut bootstrap = sample_bootstrap();
     bootstrap["cameras"][2]["marketName"] = serde_json::json!("  ");
+    bootstrap["cameras"][2]["micVolume"] = serde_json::json!("loud");
     bootstrap["cameras"][2]["recordingSettings"]["mode"] = serde_json::json!("future-mode");
     local_console_with(&server, bootstrap).await;
     let handler = handler_with_events(&server);
@@ -2350,6 +2351,7 @@ async fn blank_text_and_unexpected_types_are_passed_on() {
         .expect("structured");
     assert_eq!(camera["hardwareModel"], "  ");
     assert_eq!(camera["record"], cameras[2]);
+    assert_eq!(camera["localRecord"]["micVolume"], "loud");
     assert_eq!(camera["recordingMode"], "future-mode");
     assert!(camera.get("recordingConfigured").is_none());
     assert!(camera.get("recordingEnabled").is_none());
@@ -2427,7 +2429,7 @@ async fn protect_events_filters_and_continues_without_a_hidden_scan_ceiling() {
         .and(query_param("offset", "0"))
         .and(query_param("types", "motion"))
         .respond_with(ResponseTemplate::new(200).set_body_json(serde_json::json!([
-            {"id": "event-3", "type": "smartDetectZone", "start": 1900,
+            {"id": "event-3", "type": "smartDetectZone", "start": 1900, "score": "high",
              "camera": "cam-front", "smartDetectTypes": detection_types},
             {"id": "event-2", "type": "motion", "start": 1800,
              "camera": "cam-back"},
@@ -2472,7 +2474,7 @@ async fn protect_events_filters_and_continues_without_a_hidden_scan_ceiling() {
         .expect("first page");
     let output = first.structured_content.expect("structured");
     assert_eq!(output["rows"].as_array().expect("rows").len(), 1);
-    assert!(output["rows"][0]["details"].is_object());
+    assert_eq!(output["rows"][0]["details"]["score"], "high");
     assert_eq!(output["rows"][0]["cameraName"], " Front Door ");
     assert_eq!(
         output["rows"][0]["detectionTypes"]
